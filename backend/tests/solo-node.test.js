@@ -20,8 +20,9 @@ function sources(dir) {
 }
 
 describe('the server runs on a Node without ICU (Solo)', () => {
-  it('has no \p{…} Unicode property escapes', () => {
-    const found = sources(root).filter((f) => /\p\{/.test(fs.readFileSync(f, 'utf8'))).map((f) => path.relative(root, f))
+  it('has no Unicode property escapes', () => {
+    const ESCAPE = String.fromCharCode(92) + 'p{'   // a backslash, then p{
+    const found = sources(root).filter((f) => fs.readFileSync(f, 'utf8').includes(ESCAPE)).map((f) => path.relative(root, f))
     expect(found).toEqual([])
   })
 })

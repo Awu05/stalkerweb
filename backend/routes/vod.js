@@ -13,6 +13,7 @@
 'use strict';
 
 const express = require('express');
+const { compareText } = require('../lib/text');
 const router  = express.Router();
 const sessionMiddleware = require('../middleware/session');
 const { visibleVodCategories, isAllCategory } = require('../lib/vodCategoryFilter');
@@ -156,7 +157,7 @@ module.exports = function vodRoutes(appState, config, { watchStore = null, skipS
     let items = c.done.slice();
     const q = String(search).trim().toLowerCase();
     if (q) items = items.filter((i) => (i.name ?? '').toLowerCase().includes(q));
-    if (sort === 'name') items.sort((a, b) => (a.name ?? '').localeCompare(b.name ?? '', undefined, { sensitivity: 'base' }));
+    if (sort === 'name') items.sort((a, b) => compareText(a.name ?? '', b.name ?? '', { sensitivity: 'base' }));
     const n = Math.max(1, parseInt(page, 10) || 1);
     const totalPages = Math.max(1, Math.ceil(items.length / COMBINED_PAGE)) + (c.complete ? 0 : 1);
     appState.touchActivity?.();

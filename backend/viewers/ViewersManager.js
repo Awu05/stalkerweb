@@ -200,6 +200,7 @@ class ViewersManager {
     // The control characters (Unicode's Cc: C0, DEL, C1), spelled out: Solo's
     // Node has no ICU, and a Unicode property escape there stops this file
     // from loading (tests/solo-node.test.js).
+    // eslint-disable-next-line no-control-regex -- finding control characters is the point
     if (/[\u0000-\u001f\u007f-\u009f]/.test(n)) throw new ViewerError(400, 'A name cannot contain line breaks or control characters.');
     if (d.viewers.some((v) => v.id !== exceptId && v.name.toLowerCase() === n.toLowerCase())) {
       throw new ViewerError(409, `There is already a viewer called "${n}".`);

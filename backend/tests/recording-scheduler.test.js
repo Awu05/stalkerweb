@@ -245,7 +245,7 @@ describe('RecordingScheduler — when things go wrong', () => {
       const d = new Date(clock.t)
       const p2 = (n) => String(n).padStart(2, '0')
       const local = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}.${p2(d.getMinutes())}`
-      expect(started[0].o.filePath).toMatch(new RegExp(`Sports 1 – Match – ${local.replace('.', '\.')}\.ts$`))
+      expect(path.basename(started[0].o.filePath)).toBe(`Sports 1 – Match – ${local}.ts`)
     } finally {
       globalThis.Intl = intl
     }

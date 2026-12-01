@@ -5,6 +5,7 @@
 // Mirrors the logic in plugin.video.stalkervod (api.py) ported to Node.js.
 
 const log = require('../logger');
+const { compareText } = require('../lib/text');
 const TAG = 'VodManager';
 
 // Seasons and episodes from the first, whatever order the portal lists them in
@@ -17,7 +18,7 @@ function firstToLast(numberField) {
     if (na !== null && nb !== null) return na - nb;
     if (na !== null) return -1;
     if (nb !== null) return 1;
-    return String(a.name).localeCompare(String(b.name), undefined, { numeric: true, sensitivity: 'base' });
+    return compareText(String(a.name), String(b.name), { numeric: true, sensitivity: 'base' });
   };
 }
 
