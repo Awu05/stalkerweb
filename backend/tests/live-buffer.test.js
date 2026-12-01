@@ -25,6 +25,7 @@ describe('LiveBuffer', () => {
       download: async (url) => (failing.has(Number(/seg(\d+)/.exec(url)[1])) ? null : Buffer.from(url)),
       logger: { info: (_t, m) => logs.push(m), warn: (_t, m) => logs.push(m) },
       channel: '7',
+      numbers: new Map(),
     })
   })
 
@@ -128,6 +129,39 @@ describe('LiveBuffer', () => {
     await after.queue
     const first = Number(header(after.playlist(), '#EXT-X-MEDIA-SEQUENCE').split(':')[1])
     expect(first).toBeGreaterThan(lastBefore)
+  })
+
+  const dseqOf = (body) => {
+    const line = header(body, '#EXT-X-DISCONTINUITY-SEQUENCE')
+    expect(line).toBeDefined()
+    return Number(line.split(':')[1])
+  }
+  const seqOf = (body) => Number(header(body, '#EXT-X-MEDIA-SEQUENCE').split(':')[1])
+  const clocked = (now, numbers = new Map()) =>
+    new LiveBuffer({ seconds: 30, now: () => now, download: async (u) => Buffer.from(u), logger: { info() {}, warn() {} }, key: 'k', numbers })
+
+  it('keeps the discontinuity sequence within a 32-bit int (ExoPlayer parses it as one)', async () => {
+    const real = clocked(Date.UTC(2026, 11, 1))
+    real.feed(source(100, 8), BASE)
+    await real.queue
+    expect(dseqOf(real.playlist())).toBeLessThanOrEqual(2 ** 31 - 1)
+  })
+
+  it('numbers a buffer rebuilt within the same second above the old one, discontinuities too', async () => {
+    const numbers = new Map()
+    const clock = Date.UTC(2026, 11, 1)
+    const before = clocked(clock, numbers)
+    // A window of 8 with a break before every segment: its start releases a burst of them.
+    before.feed(source(100, 8, { disc: [101, 102, 103, 104, 105, 106, 107] }), BASE)
+    await before.queue
+    const old = before.playlist()
+    const after = clocked(clock + 500, numbers)   // the buffer length changed
+    after.feed(source(108, 8), BASE)
+    await after.queue
+    const fresh = after.playlist()
+    const lastOld = parsePlaylist(old).segments.reduce((d, s) => d + (s.disc ? 1 : 0), dseqOf(old))
+    expect(dseqOf(fresh)).toBeGreaterThan(lastOld)
+    expect(seqOf(fresh)).toBeGreaterThan(seqOf(old) + parsePlaylist(old).segments.length - 1)
   })
 
   it('says when the cushion runs out, and players wait', async () => {

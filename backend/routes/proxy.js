@@ -467,7 +467,7 @@ module.exports = function proxyModule(appState, { segmentRetryMs = SEGMENT_RETRY
     if (f && f.buffer.seconds !== seconds) { stopFeeder(f, 'buffer length changed'); f = null; }
     if (!f) {
       f = { key, channelId: String(channelId), url: realUrl, lastAccess: Date.now(), timer: null, failures: 0, stopped: false };
-      f.buffer = new LiveBuffer({ seconds, channel: f.channelId, download: (url) => downloadSegment(url, f.channelId) });
+      f.buffer = new LiveBuffer({ seconds, channel: f.channelId, key, download: (url) => downloadSegment(url, f.channelId) });
       feeders.set(key, f);
       log.info('live-buffer', `ch ${f.channelId}: buffering up to ${seconds}s`);
       await pollFeeder(f);

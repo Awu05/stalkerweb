@@ -28,6 +28,21 @@ const KEEP_RELEASED = 10;   // released segments whose bytes stay for players a 
 const MAX_SEEN = 2000;
 const RATE_WINDOW_MS = 60_000;   // how far back "ran dry" looks at what the source sent
 const SEQ_UNIT_MS = 100;         // the clock the numbers start from
+// The discontinuity sequence starts from a coarser clock: ExoPlayer (the
+// Android TV app) reads it as a 32-bit int, and tenths of a second since 1970
+// are far past that — every playlist failed to parse ("Source error"). Seconds
+// since 2024 stay within it until 2092. It rises at most one per released
+// segment, so a buffer made after a server restart carries on above the old
+// one's.
+const DSEQ_EPOCH_MS = Date.UTC(2024, 0, 1);
+const DSEQ_UNIT_MS = 1000;
+
+// The next numbers each buffer would have given out, by key (the proxy's feeder
+// key). A buffer rebuilt in the same process (the buffer length changed) can
+// come seconds after the old one, which may have released a burst of segments
+// or discontinuities faster than the clock moved: it starts above these, so
+// players never see either number go back.
+const lastNumbers = new Map();
 
 const pathOf = (url) => { try { const u = new URL(url); return u.host + u.pathname; } catch { return url; } };
 const headerNumber = (parsed, tag) => Number(parsed.header.find((l) => l.startsWith(`${tag}:`))?.split(':')[1]) || 0;
@@ -38,19 +53,24 @@ class LiveBuffer {
    * @param {number} opts.seconds            cushion to build up and hold, beyond what was released
    * @param {(url: string) => Promise<Buffer|null>} opts.download  a segment's bytes, null on failure
    */
-  constructor({ seconds, download, now = Date.now, logger = log, channel = '' }) {
+  constructor({ seconds, download, now = Date.now, logger = log, channel = '', key = channel, numbers = lastNumbers }) {
     this.seconds = seconds;
     this.download = download;
     this.now = now;
     this.log = logger;
     this.channel = channel;
+    this.key = key;
+    this.numbers = key ? numbers : null;
     this.segs = [];          // in source order: { path, url, dur, dseq, bytes, at, failed, released, out, disc, rdseq }
     this.seen = new Set();   // segment paths queued
     this.target = 6;
     this.nextAt = null;      // when the next segment is due for release
-    const seed = Math.floor(now() / SEQ_UNIT_MS);
-    this.out = seed;         // number of the next released segment
-    this.rdiscs = seed;      // discontinuity sequence of the next released segment
+    const prev = this.numbers?.get(key);
+    // number of the next released segment
+    this.out = Math.max(Math.floor(now() / SEQ_UNIT_MS), prev ? prev.out : 0);
+    // discontinuity sequence of the next released segment (the old buffer's
+    // last one + 1: the switch between them is a break)
+    this.rdiscs = Math.max(Math.floor((now() - DSEQ_EPOCH_MS) / DSEQ_UNIT_MS), prev ? prev.rdiscs + 1 : 0, 0);
     this.gap = false;        // a segment was skipped or failed since the last release
     this.started = false;
     this.unsupported = false;
@@ -138,6 +158,7 @@ class LiveBuffer {
     s.rdseq = this.rdiscs;
     s.released = at;
     s.out = this.out++;
+    this.numbers?.set(this.key, { out: this.out, rdiscs: this.rdiscs });
     this.gap = false;
     this.nextAt = at + s.dur * 1000;
     this.dry = false;

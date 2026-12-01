@@ -47,9 +47,11 @@ android {
             applicationIdSuffix = ".solo"
             resValue("string", "app_name", "StalkerWeb Solo")
             buildConfigField("Boolean", "IS_SOLO", "true")
-            // Node runs inside Solo (nodejs-mobile), for the two ABIs Solo ships;
+            // Node runs inside Solo (nodejs-mobile), for the ABIs Solo ships;
             // its native bridge is the :solonative module, a Solo dependency only.
-            ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+            // x86_64 is for the emulator, in debug APKs only (dropped from
+            // release ones below).
+            ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
         }
     }
 
@@ -63,7 +65,9 @@ android {
     // changes next to nothing.
     packaging {
         jniLibs {
-            pickFirsts += "lib/*/libnode.so"
+            // By ABI, not lib/*/: a pickFirst wins over an exclude, and release
+            // builds exclude x86_64 (androidComponents below).
+            pickFirsts += listOf("lib/arm64-v8a/libnode.so", "lib/armeabi-v7a/libnode.so")
             useLegacyPackaging = true
         }
     }
@@ -109,6 +113,17 @@ android {
         // False positive on Compose apps using registerForActivityResult on ComponentActivity
         // without Fragments. The Fragment version constraint doesn't apply here.
         disable += "InvalidFragmentVersionForActivityResult"
+    }
+}
+
+// Solo's x86_64 Node is for running a debug build on the Android emulator: a
+// release APK ships ARM only (~65 MB less, and no device it's for is x86).
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        variant.packaging.jniLibs.excludes.add("lib/x86_64/**")
+    }
+    onVariants(selector().withBuildType("debug")) { variant ->
+        variant.packaging.jniLibs.pickFirsts.add("lib/x86_64/libnode.so")
     }
 }
 

@@ -11,8 +11,9 @@ android {
 
     defaultConfig {
         minSdk = 26
-        // The two ABIs Solo ships (libnode.so from android/scripts/fetch-libnode.sh).
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        // The ABIs Solo ships (libnode.so from android/scripts/fetch-libnode.sh).
+        // x86_64 is for the emulator; the app drops it from release APKs.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
         externalNativeBuild {
             cmake { arguments += listOf("-DSTALKERWEB_SOLO=ON", "-DANDROID_STL=c++_shared") }
         }

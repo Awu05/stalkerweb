@@ -139,7 +139,8 @@ jobs:
           aapt2="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/aapt2"
           check() {
             apk="$1"; id="$2"
-            for entry in lib/arm64-v8a/libnode.so lib/armeabi-v7a/libnode.so lib/arm64-v8a/libnode-bridge.so lib/armeabi-v7a/libnode-bridge.so assets/server.zip; do
+            # x86_64 too: debug builds run on the Android emulator.
+            for entry in lib/arm64-v8a/libnode.so lib/armeabi-v7a/libnode.so lib/x86_64/libnode.so lib/arm64-v8a/libnode-bridge.so lib/armeabi-v7a/libnode-bridge.so lib/x86_64/libnode-bridge.so assets/server.zip; do
               unzip -l "$apk" | grep -q " $entry\$" || { echo "$apk: no $entry"; exit 1; }
               echo "$apk: $entry"
             done
@@ -188,6 +189,8 @@ jobs:
               unzip -l "$apk" | grep -q " $entry\$" || { echo "$apk: no $entry"; exit 1; }
               echo "$apk: $entry"
             done
+            # The emulator's x86_64 Node is for debug builds only.
+            if unzip -l "$apk" | grep -q ' lib/x86_64/'; then echo "$apk: has x86_64 libraries"; unzip -l "$apk" | grep ' lib/x86_64/'; exit 1; fi
           done
 
       - name: Upload mobile APK artifact
