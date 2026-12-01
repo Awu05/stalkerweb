@@ -15,6 +15,7 @@
 // applied (`offset`, seconds: + later, − earlier).
 
 const crypto = require('crypto');
+const { compareText } = require('./text');
 const fs = require('fs');
 const path = require('path');
 const log = require('../logger');
@@ -196,7 +197,7 @@ function resultsOf(body) {
 
 // By language, people-made first, the most downloaded first.
 const inOrder = (list) => list.slice().sort((x, y) =>
-  x.language.localeCompare(y.language) || Number(x.machine) - Number(y.machine) || y.downloads - x.downloads);
+  compareText(x.language, y.language) || Number(x.machine) - Number(y.machine) || y.downloads - x.downloads);
 
 // A subtitle file's id: OpenSubtitles' number, or "w" and our hash for Wyzie's.
 const FILE_ID = /^(?:\d{1,12}|w[0-9a-f]{16})$/;

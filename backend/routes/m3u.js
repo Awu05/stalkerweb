@@ -12,6 +12,7 @@
 'use strict';
 
 const express = require('express');
+const { compareText } = require('../lib/text');
 const log = require('../logger');
 const { baseUrl } = require('../lib/publicUrl');
 const { exportFilterFor } = require('../lib/exportFilter');
@@ -52,7 +53,7 @@ function groupChannels(channels, groups) {
     }))
     .sort((a, b) =>
       rank(a.group) - rank(b.group) ||
-      a.group.localeCompare(b.group) ||
+      compareText(a.group, b.group) ||
       (a.ch.number || Infinity) - (b.ch.number || Infinity) ||
       a.i - b.i)
     .map(({ ch, group }) => ({ ch, group }));

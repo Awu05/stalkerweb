@@ -1,4 +1,5 @@
 'use strict';
+const { stripAccents } = require('./text');
 
 // Standard programme categories for the XMLTV guide.
 //
@@ -30,8 +31,7 @@ const ORDER = ['News', 'Sports', 'Kids', 'Movie'];
 const LOOKUP = new Map(ORDER.flatMap((name) => WORDS[name].map((w) => [w, name])));
 
 function words(text) {
-  return String(text ?? '')
-    .normalize('NFD').replace(/[̀-ͯ]/g, '')   // drop accents
+  return stripAccents(text)   // without accents (lib/text.js: the same on Solo, without ICU)
     .toLowerCase()
     .replace(/([a-z])(\d)|(\d)([a-z])/g, '$1$3 $2$4')    // News18 → news 18
     .split(/[^a-z0-9]+/)

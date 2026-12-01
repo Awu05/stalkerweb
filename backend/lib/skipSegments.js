@@ -15,6 +15,7 @@
 // the next title asks again.
 
 const fs = require('fs');
+const { stripAccents } = require('./text');
 const log = require('../logger');
 const { writeJsonAtomic, DebouncedSave } = require('./jsonFile');
 const TAG = 'skip';
@@ -72,7 +73,7 @@ function cleanTitle(name) {
 }
 
 // Without case, accents or punctuation: what IMDb's search is asked.
-const searchText = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '')
+const searchText = (t) => stripAccents(t)
   .toLowerCase().replace(/[^a-z0-9&]+/g, ' ').trim();
 // Names compared as that, "&" as "and", and without a leading "The".
 const plain = (t) => searchText(t).replace(/&/g, ' and ').replace(/\s+/g, ' ').trim().replace(/^the /, '');

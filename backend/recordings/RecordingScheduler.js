@@ -45,8 +45,16 @@ function cutBytes(s, max) {
   return out.trimEnd();
 }
 
-/** "YYYY-MM-DD HH.MM" in `timeZone` (the system's when it's not one Intl knows). */
+/**
+ * "YYYY-MM-DD HH.MM" in `timeZone` (the system's when it's not one Intl knows,
+ * or on a Node without Intl: Solo's, built without ICU).
+ */
 function whenOf(at, timeZone) {
+  if (typeof Intl === 'undefined') {
+    const d = new Date(at);
+    const p2 = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}.${p2(d.getMinutes())}`;
+  }
   const opts = { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
   let fmt;
   try { fmt = new Intl.DateTimeFormat('en-CA', { ...opts, timeZone }); } catch { fmt = new Intl.DateTimeFormat('en-CA', opts); }
@@ -90,6 +98,10 @@ function freeName(file, reserved = new Set()) {
 /** The zone, when Intl knows it; else undefined (the system's), said once in the log. */
 function checkedZone(timeZone) {
   if (timeZone == null) return undefined;
+  if (typeof Intl === 'undefined') {
+    log.info(TAG, `this server has no time-zone data — recordings are named in the system's time zone, not "${timeZone}"`);
+    return undefined;
+  }
   try {
     new Intl.DateTimeFormat('en-CA', { timeZone });
     return timeZone;
