@@ -25,6 +25,8 @@ import com.stalkerweb.android.ui.utils.rememberIsTV
 fun PortalScreen(
     viewModel: PortalViewModel,
     onBack: () -> Unit,
+    // Solo: offers to copy the connections a StalkerWeb server already has.
+    copyConnections: CopyConnectionsViewModel? = null,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val isTV  = rememberIsTV()
@@ -32,6 +34,10 @@ fun PortalScreen(
     // landing here via a TV remote (no touchscreen) leaves the screen looking
     // unresponsive since nothing is focused yet.
     val firstFocusRequester = remember { FocusRequester() }
+    var copying by remember { mutableStateOf(false) }
+    if (copying && copyConnections != null) {
+        CopyConnectionsDialog(copyConnections) { copied -> copying = false; if (copied) viewModel.refresh() }
+    }
 
     Scaffold(
         topBar = {
@@ -126,6 +132,19 @@ fun PortalScreen(
                                         focusRequester = if (index == 0) firstFocusRequester else null,
                                     )
                                 }
+                            } else if (copyConnections != null) {
+                                // Solo has no web UI: bring the connections over from one.
+                                Text(
+                                    "No IPTV connections yet.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Button(
+                                    onClick = { copying = true },
+                                    enabled = !state.busy,
+                                    modifier = Modifier.fillMaxWidth().height(48.dp).focusRequester(firstFocusRequester),
+                                ) { Text("Copy from a StalkerWeb server") }
                             } else {
                                 Text(
                                     "No saved portals. Add one from the stalkerweb web UI.",
@@ -181,7 +200,7 @@ fun PortalScreen(
                                     .then(
                                         // Only claim initial focus when no profile
                                         // row above already took it.
-                                        if (state.profiles.isEmpty()) Modifier.focusRequester(firstFocusRequester)
+                                        if (state.profiles.isEmpty() && copyConnections == null) Modifier.focusRequester(firstFocusRequester)
                                         else Modifier
                                     ),
                             ) {

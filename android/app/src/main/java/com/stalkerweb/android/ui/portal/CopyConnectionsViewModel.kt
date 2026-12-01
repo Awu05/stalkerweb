@@ -1,0 +1,84 @@
+package com.stalkerweb.android.ui.portal
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.stalkerweb.android.data.repo.CopyChoice
+import com.stalkerweb.android.data.repo.CopyOutcome
+import com.stalkerweb.android.data.repo.ServerRepository
+import com.stalkerweb.android.data.repo.SettingsRepository
+import com.stalkerweb.android.data.repo.connectionsToCopy
+import com.stalkerweb.android.data.repo.copyConnections
+import com.stalkerweb.android.data.repo.copyErrorMessage
+import com.stalkerweb.android.data.repo.copyResultMessage
+import com.stalkerweb.android.data.repo.serverAddress
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+enum class CopyStep { Address, Choose, Done }
+
+data class CopyState(
+    val step: CopyStep = CopyStep.Address,
+    val choice: CopyChoice? = null,
+    val selected: Set<Int> = emptySet(),   // indexes into choice.toCopy
+    val busy: Boolean = false,
+    val error: String? = null,
+    val result: String? = null,
+    val copied: Boolean = false,
+)
+
+/**
+ * Solo: copies IPTV connections from another StalkerWeb server into Solo's
+ * own (CopyConnectionsDialog). Only reads from that server.
+ */
+class CopyConnectionsViewModel(
+    private val server: ServerRepository,
+    private val settings: SettingsRepository,
+) : ViewModel() {
+    private val _state = MutableStateFlow(CopyState())
+    val state: StateFlow<CopyState> = _state.asStateFlow()
+
+    /** Reads [address]'s connections and offers those Solo doesn't have. */
+    fun look(address: String, key: String) {
+        if (_state.value.busy) return
+        _state.value = _state.value.copy(busy = true, error = null)
+        viewModelScope.launch {
+            try {
+                val source = server.profilesFrom(serverAddress(address), key)
+                val choice = connectionsToCopy(source, server.getProfiles().profiles)
+                _state.value = when {
+                    source.isEmpty() -> CopyState(step = CopyStep.Done, result = "That server has no IPTV connections.")
+                    choice.toCopy.isEmpty() -> CopyState(step = CopyStep.Done, result = copyResultMessage(CopyOutcome(0, choice.alreadyHere.size)))
+                    else -> CopyState(step = CopyStep.Choose, choice = choice, selected = choice.toCopy.indices.toSet())
+                }
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(busy = false, error = copyErrorMessage(e))
+            }
+        }
+    }
+
+    fun toggle(index: Int) {
+        val s = _state.value
+        _state.value = s.copy(selected = if (index in s.selected) s.selected - index else s.selected + index)
+    }
+
+    /** Saves the ticked connections into Solo, in the order listed. */
+    fun copy() {
+        val s = _state.value
+        val choice = s.choice ?: return
+        if (s.busy || s.selected.isEmpty()) return
+        _state.value = s.copy(busy = true)
+        viewModelScope.launch {
+            val chosen = choice.toCopy.filterIndexed { i, _ -> i in s.selected }
+            val outcome = copyConnections(chosen, skipped = choice.alreadyHere.size) { settings.createProfile(it) }
+            _state.value = CopyState(step = CopyStep.Done, result = copyResultMessage(outcome), copied = outcome.copied > 0)
+        }
+    }
+
+    /** From the list back to the address, keeping what was typed (the dialog holds it). */
+    fun back() { _state.value = CopyState() }
+
+    /** Ready for the next time the dialog opens. */
+    fun reset() { _state.value = CopyState() }
+}
