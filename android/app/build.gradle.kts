@@ -65,7 +65,9 @@ android {
     // changes next to nothing.
     packaging {
         jniLibs {
-            pickFirsts += "lib/*/libnode.so"
+            // By ABI, not lib/*/: a pickFirst wins over an exclude, and release
+            // builds exclude x86_64 (androidComponents below).
+            pickFirsts += listOf("lib/arm64-v8a/libnode.so", "lib/armeabi-v7a/libnode.so")
             useLegacyPackaging = true
         }
     }
@@ -119,6 +121,9 @@ android {
 androidComponents {
     onVariants(selector().withBuildType("release")) { variant ->
         variant.packaging.jniLibs.excludes.add("lib/x86_64/**")
+    }
+    onVariants(selector().withBuildType("debug")) { variant ->
+        variant.packaging.jniLibs.pickFirsts.add("lib/x86_64/libnode.so")
     }
 }
 
