@@ -233,6 +233,24 @@ describe('RecordingScheduler — when things go wrong', () => {
     expect(started[0].o.filePath).toMatch(/Sports 1 – Match – \d{4}-\d\d-\d\d \d\d\.\d\d\.ts$/)
   })
 
+  // Solo's Node (nodejs-mobile) is built without ICU: there is no Intl at all.
+  it('names files on a Node without Intl (in the system zone)', () => {
+    const intl = globalThis.Intl
+    try {
+      delete globalThis.Intl
+      expect(globalThis.Intl).toBeUndefined()
+      sched = new RecordingScheduler({ store, start: fakeStart(), now: () => clock.t, tickMs: 1_000_000, urlFor: (id) => `http://x/${id}`, dirFor: () => dir, timeZone: 'Europe/London' })
+      const r = sched.startNow({ viewerId: 'view_a', channelId: '9', channelName: 'Sports 1', title: 'Match' })
+      expect(r.status).toBe('recording')
+      const d = new Date(clock.t)
+      const p2 = (n) => String(n).padStart(2, '0')
+      const local = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}.${p2(d.getMinutes())}`
+      expect(started[0].o.filePath).toMatch(new RegExp(`Sports 1 – Match – ${local.replace('.', '\.')}\.ts$`))
+    } finally {
+      globalThis.Intl = intl
+    }
+  })
+
   it('two identical bookings due in one tick record to two files', async () => {
     const a = book()
     const b = book()

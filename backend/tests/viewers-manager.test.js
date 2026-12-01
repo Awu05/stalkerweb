@@ -76,7 +76,10 @@ describe('viewers', () => {
     expect(statusOf(() => viewers.create({ name: 42 }))).toBe(400)
     expect(statusOf(() => viewers.create({ name: 'An\ndy' }))).toBe(400)
     expect(statusOf(() => viewers.create({ name: 'Andy\u0007' }))).toBe(400)
+    expect(statusOf(() => viewers.create({ name: 'Andy\u007f' }))).toBe(400)   // DEL
+    expect(statusOf(() => viewers.create({ name: 'Andy\u0085' }))).toBe(400)   // a C1 control
     expect(viewers.create({ name: 'Zoë' }).name).toBe('Zoë')
+    expect(viewers.create({ name: 'Andy B' }).name).toBe('Andy B')    // just past them: fine
   })
 
   it('still finds a renamed viewer by its old name, unless someone now has that name', () => {
