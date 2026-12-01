@@ -15,7 +15,9 @@ set -euo pipefail
 VERSION="v18.20.4"
 URL="https://github.com/nodejs-mobile/nodejs-mobile/releases/download/${VERSION}/nodejs-mobile-${VERSION}-android.zip"
 SHA256="bd7321eaa1a7602fbe0bb87302df2d79d87835cf4363fbdd17c350dbb485c2af"
-ABIS=("arm64-v8a" "armeabi-v7a")
+# x86_64 is for the Android emulator: only Solo debug APKs keep it
+# (app/build.gradle.kts drops it from release ones).
+ABIS=("arm64-v8a" "armeabi-v7a" "x86_64")
 
 app="$(cd "$(dirname "$0")/.." && pwd)/app"
 out="$app/libnode"
