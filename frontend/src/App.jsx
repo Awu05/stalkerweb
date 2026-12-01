@@ -4,11 +4,12 @@ import { Tv2, Settings, Loader2, Film, LayoutGrid, Download, CircleDot, PanelLef
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import { AppContext } from '@/lib/appContext'
-import { getStatus, getSettings, getAccessStatus, accessLogout, ACCESS_REQUIRED, VIEWER_GONE, getViewers, createViewer, getMyViewer } from './stalkerApi'
+import { getStatus, getSettings, getAccessStatus, accessLogout, ACCESS_REQUIRED, VIEWER_GONE, REQUEST_DONE, getViewers, createViewer, getMyViewer } from './stalkerApi'
 import LoginPage from './pages/LoginPage'
 import { loadWatch } from '@/lib/vodProgress'
 import { fetchProfiles, getCachedProfiles } from '@/lib/profiles'
 import { connectionLabel, connectionBadge, portalUsable } from '@/lib/connection'
+import { wakeWatch } from '@/lib/wakeWatch'
 import ViewerPicker, { ViewerAvatar } from '@/components/ViewerPicker'
 import { getViewerId, setViewerId, chooseViewer } from '@/lib/viewer'
 import { invalidateFavoritesCache } from '@/lib/useFavorites'
@@ -402,6 +403,30 @@ function AppInner() {
     load().then(ok => { if (ok && !cancelled) id = setInterval(poll, 30_000) })
     return () => { cancelled = true; clearInterval(id) }
   }, [])
+
+  // Asleep (or a wake that failed): each request someone makes is followed by a
+  // status check, so the badge shows the wake at once, not at the 30 s poll.
+  const [wake] = useState(() => wakeWatch({
+    getStatus,
+    onStatus: (s) => {
+      setConnected(portalUsable(s))
+      setBadge(prev => {
+        const next = connectionBadge(s)
+        return prev.text === next.text ? prev : next
+      })
+      setConnection(prev => {
+        const next = connectionLabel(s, getCachedProfiles())
+        return prev && next && prev.name === next.name && prev.host === next.host ? prev : next
+      })
+      if (s.lastActivityAt) updateIdleInfo(s.lastActivityAt, s.idleTimeoutMs)
+    },
+  }))
+  useEffect(() => { wake.setAsleep(badge.tone === 'asleep' || badge.tone === 'error') }, [wake, badge.tone])
+  useEffect(() => {
+    const onDone = () => wake.requestDone()
+    window.addEventListener(REQUEST_DONE, onDone)
+    return () => window.removeEventListener(REQUEST_DONE, onDone)
+  }, [wake])
 
   // Memoize so consumers don't re-render just because AppInner re-rendered
   // (e.g. the 30s poll updating local idle/ping badges). Must run before any

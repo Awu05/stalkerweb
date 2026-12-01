@@ -7,6 +7,9 @@ const TIMEOUT_MS = 30_000
 export const ACCESS_REQUIRED = 'sw:access-required'
 // This device's viewer was deleted on another device: App shows the picker.
 export const VIEWER_GONE = 'sw:viewer-gone'
+// A request someone made (not a background one) finished, answered or not:
+// while asleep, App checks the status again so the badge follows the wake.
+export const REQUEST_DONE = 'sw:request-done'
 
 async function _fetch(path, opts = {}) {
   const controller = new AbortController()
@@ -26,6 +29,7 @@ async function _fetch(path, opts = {}) {
     return r.json()
   } finally {
     clearTimeout(id)
+    if (!opts.headers?.['X-Background'] && typeof window !== 'undefined') window.dispatchEvent(new Event(REQUEST_DONE))
   }
 }
 
