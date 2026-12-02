@@ -82,7 +82,8 @@ fun CopyConnectionsDialog(viewModel: CopyConnectionsViewModel, onClose: (copied:
         CopyStep.Choose -> {
             val choice = state.choice ?: return
             AlertDialog(
-                onDismissRequest = ::close,
+                // Not while copying: closing would leave it half done, and the list unreloaded.
+                onDismissRequest = { if (!state.busy) close() },
                 title = { Text("Connections on that server") },
                 text = {
                     Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {

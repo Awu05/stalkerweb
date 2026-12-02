@@ -11,6 +11,8 @@ import com.stalkerweb.android.data.repo.copyConnections
 import com.stalkerweb.android.data.repo.copyErrorMessage
 import com.stalkerweb.android.data.repo.copyResultMessage
 import com.stalkerweb.android.data.repo.serverAddress
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -39,21 +41,36 @@ class CopyConnectionsViewModel(
     private val _state = MutableStateFlow(CopyState())
     val state: StateFlow<CopyState> = _state.asStateFlow()
 
+    // The lookup or copy running now: closing the dialog cancels it, so it can't
+    // write into the next opening (reset).
+    private var job: Job? = null
+
     /** Reads [address]'s connections and offers those Solo doesn't have. */
     fun look(address: String, key: String) {
         if (_state.value.busy) return
         _state.value = _state.value.copy(busy = true, error = null)
-        viewModelScope.launch {
+        job = viewModelScope.launch {
+            // Solo's own list first, and not as "none" when it can't be read: every connection would look new.
+            val existing = try {
+                server.ownProfiles()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(busy = false, error = "Couldn't read this app's own connections. Try again.")
+                return@launch
+            }
             try {
                 val source = server.profilesFrom(serverAddress(address), key)
-                val choice = connectionsToCopy(source, server.getProfiles().profiles)
+                val choice = connectionsToCopy(source, existing)
                 _state.value = when {
                     source.isEmpty() -> CopyState(step = CopyStep.Done, result = "That server has no IPTV connections.")
                     choice.toCopy.isEmpty() -> CopyState(step = CopyStep.Done, result = copyResultMessage(CopyOutcome(0, choice.alreadyHere.size)))
                     else -> CopyState(step = CopyStep.Choose, choice = choice, selected = choice.toCopy.indices.toSet())
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                _state.value = _state.value.copy(busy = false, error = copyErrorMessage(e))
+                _state.value = _state.value.copy(busy = false, error = copyErrorMessage(e, keyGiven = key.isNotBlank()))
             }
         }
     }
@@ -69,7 +86,7 @@ class CopyConnectionsViewModel(
         val choice = s.choice ?: return
         if (s.busy || s.selected.isEmpty()) return
         _state.value = s.copy(busy = true)
-        viewModelScope.launch {
+        job = viewModelScope.launch {
             val chosen = choice.toCopy.filterIndexed { i, _ -> i in s.selected }
             val outcome = copyConnections(chosen, skipped = choice.alreadyHere.size) { settings.createProfile(it) }
             _state.value = CopyState(step = CopyStep.Done, result = copyResultMessage(outcome), copied = outcome.copied > 0)
@@ -79,6 +96,10 @@ class CopyConnectionsViewModel(
     /** From the list back to the address, keeping what was typed (the dialog holds it). */
     fun back() { _state.value = CopyState() }
 
-    /** Ready for the next time the dialog opens. */
-    fun reset() { _state.value = CopyState() }
+    /** Ready for the next time the dialog opens: a lookup still running is dropped. */
+    fun reset() {
+        job?.cancel()
+        job = null
+        _state.value = CopyState()
+    }
 }

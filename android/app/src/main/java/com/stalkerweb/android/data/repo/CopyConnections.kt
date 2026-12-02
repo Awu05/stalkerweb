@@ -2,7 +2,9 @@ package com.stalkerweb.android.data.repo
 
 import com.squareup.moshi.JsonDataException
 import com.squareup.moshi.JsonEncodingException
+import com.squareup.moshi.Moshi
 import com.stalkerweb.android.data.api.Profile
+import kotlinx.coroutines.CancellationException
 import retrofit2.HttpException
 import java.io.IOException
 
@@ -39,15 +41,26 @@ suspend fun copyConnections(chosen: List<Profile>, skipped: Int, save: suspend (
     for (p in chosen) {
         try {
             save(forCopy(p))
+        } catch (e: CancellationException) {
+            throw e   // the viewer left: stop, it isn't a failure
+        } catch (e: HttpException) {
+            return CopyOutcome(copied, skipped, "Solo's server refused it: ${errorOf(e) ?: "HTTP ${e.code()}"}")
         } catch (e: IOException) {
             return CopyOutcome(copied, skipped, "Couldn't reach Solo's server: ${e.message}")
         } catch (e: Exception) {
-            return CopyOutcome(copied, skipped, copyErrorMessage(e))
+            return CopyOutcome(copied, skipped, "Couldn't save into Solo: ${e.message}")
         }
         copied++
     }
     return CopyOutcome(copied, skipped)
 }
+
+private val errorBody by lazy { Moshi.Builder().build().adapter(Map::class.java) }
+
+/** The `error` a StalkerWeb server put in its answer, if any. */
+private fun errorOf(e: HttpException): String? = runCatching {
+    (errorBody.fromJson(e.response()?.errorBody()?.string().orEmpty())?.get("error") as? String)?.ifBlank { null }
+}.getOrNull()
 
 fun copyResultMessage(o: CopyOutcome): String {
     val done = when {
@@ -58,11 +71,16 @@ fun copyResultMessage(o: CopyOutcome): String {
     return if (o.error != null) "$done Stopped: ${o.error}" else done
 }
 
-/** Why reading the source server failed, in plain words. */
-fun copyErrorMessage(e: Throwable): String = when (e) {
+/**
+ * Why reading the source server failed, in plain words. It answers 401 to a
+ * missing key and to a wrong one alike, so [keyGiven] tells them apart; 429
+ * after too many wrong ones, saying how long to wait (backend lib/access.js).
+ */
+fun copyErrorMessage(e: Throwable, keyGiven: Boolean = false): String = when (e) {
     is HttpException -> when (e.code()) {
-        401 -> "This server needs its access key."
+        401 -> if (keyGiven) "The access key was refused." else "This server needs its access key."
         403 -> "The access key was refused."
+        429 -> errorOf(e) ?: "Too many wrong access keys. Try again in a few minutes."
         else -> "That address isn't a StalkerWeb server."
     }
     is JsonDataException, is JsonEncodingException -> "That address isn't a StalkerWeb server."
