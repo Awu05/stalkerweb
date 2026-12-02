@@ -1095,7 +1095,7 @@ export default function SetupPage() {
         </div>
 
         {/* ── Movies & series: the server's saved lists ─────────────────────── */}
-        <Card title="Movies & series" description="Each category's titles are saved on the server, so Movies and Series open at once. They're read again from the portal every day while connected.">
+        <Card title="Movies, series & channels" description="The channel list and each category's titles are saved on the server, so Live TV, Movies and Series open at once. They're read again from the portal every day while connected.">
           <VodCacheCard />
         </Card>
 

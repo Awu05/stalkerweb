@@ -16,7 +16,7 @@ const count = (n) => Number(n || 0).toLocaleString('en-US')
 
 export function vodCacheLine(status, now = Date.now()) {
   if (status?.running) return `Refreshing ${status.done ?? 0} of ${status.total ?? 0} categories…`
-  const saved = `Saved: ${count(status?.saved?.movies)} movies, ${count(status?.saved?.series)} series titles`
+  const saved = `Saved: ${count(status?.saved?.movies)} movies, ${count(status?.saved?.series)} series titles, ${count(status?.saved?.channels)} channels`
   if (status?.lastRefreshAt == null) return `${saved} · not refreshed yet`
   const when = `refreshed ${span(now - status.lastRefreshAt)} ago`
   const next = status.nextAt == null || status.nextAt <= now ? 'due now' : `next in ${span(status.nextAt - now)}`
