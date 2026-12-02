@@ -38,11 +38,17 @@ const LISTING_TTL_MS      = 60 * 60 * 1000;
 const LISTING_MAX_PAGES   = 150;   // ~2,100 titles per category
 const LISTING_PAGE_GAP_MS = 150;
 const PARTIAL_LISTING_TTL_MS = 2 * 60 * 1000;
+// A saved list (vod/VodListStore) is served whatever its age; once this old,
+// it is read again from the portal behind it.
+const VOD_LIST_FRESH_MS = 24 * 60 * 60 * 1000;
 
 class VodManager {
-  constructor(client, { pageGapMs = LISTING_PAGE_GAP_MS } = {}) {
+  constructor(client, { pageGapMs = LISTING_PAGE_GAP_MS, store = null, now = Date.now } = {}) {
     this.client = client;
     this._pageGapMs = pageGapMs;
+    this.store = store;            // each category's last complete list on disk, or null
+    this._now = now;
+    this._refreshes = new Map();   // `${type}:${categoryId}` → the re-read under way
     this._linkCache = new Map(); // `${videoId}:${series}` → { url, ts }
     this._categoryCache = new Map(); // type → { value, ts } | { pending }
     this._listingCache = new Map();  // `${type}:${categoryId}` → { value, ts } | { pending }
@@ -147,22 +153,69 @@ class VodManager {
   // order with a pause between them; a page that fails after the first ends
   // the walk with what was read so far, and that partial list is kept only
   // briefly so the next request tries again.
+  //
+  // A saved list (the store) answers at once, whatever its age — and once it
+  // is VOD_LIST_FRESH_MS old, the category is read again behind it
+  // (refreshListing). A complete read is saved; a partial one never is.
   getAllItems(type, categoryId) {
     const key = `${type}:${categoryId}`;
+    const inMemory = this._peek(this._listingCache, key);
+    if (inMemory) return Promise.resolve(inMemory.items);
+    const saved = this._fromStore(type, categoryId);
+    if (saved) return Promise.resolve(saved.items);
     return this._cached(this._listingCache, key,
       (r) => (r.complete ? LISTING_TTL_MS : PARTIAL_LISTING_TTL_MS),
-      () => this._fetchAllItems(type, String(categoryId)),
+      () => this._fetchAllItems(type, String(categoryId)).then((r) => this._keep(type, categoryId, r)),
     ).then((r) => r.items);
   }
 
-  /** A category's titles if a fresh listing is cached, else undefined. */
-  peekAllItems(type, categoryId) {
-    return this._peek(this._listingCache, `${type}:${categoryId}`)?.items;
+  // The saved list, put in memory; a stale one starts its re-read.
+  _fromStore(type, categoryId) {
+    const saved = this.store?.get(type, categoryId);
+    if (!saved) return null;
+    const listing = { items: saved.items, complete: true };
+    this._listingCache.set(`${type}:${categoryId}`, { value: listing, ts: Date.now(), ttl: LISTING_TTL_MS });
+    if (this._now() - saved.savedAt >= VOD_LIST_FRESH_MS) {
+      this.refreshListing(type, categoryId).catch((e) => log.warn(TAG, `refresh ${type}/${categoryId}: ${e.message}`));
+    }
+    return listing;
   }
 
-  /** A fresh cached listing as { items, complete }, else undefined. */
+  // A complete read saved.
+  _keep(type, categoryId, r) {
+    if (r.complete) this.store?.save(type, String(categoryId), r.items, this._now());
+    return r;
+  }
+
+  /**
+   * Reads a category again from the portal — past memory, its cached pages
+   * and its saved list — and keeps the result when complete. One read at a
+   * time per category: a second caller shares the first.
+   * @returns {Promise<{ items: object[], complete: boolean }>}
+   */
+  refreshListing(type, categoryId) {
+    const key = `${type}:${categoryId}`;
+    const running = this._refreshes.get(key);
+    if (running) return running;
+    for (const k of [...this._pageCache.keys()]) if (k.startsWith(key + ':')) this._pageCache.delete(k);
+    const read = this._fetchAllItems(type, String(categoryId))
+      .then((r) => {
+        if (r.complete) this._listingCache.set(key, { value: r, ts: Date.now(), ttl: LISTING_TTL_MS });
+        return this._keep(type, categoryId, r);
+      })
+      .finally(() => this._refreshes.delete(key));
+    this._refreshes.set(key, read);
+    return read;
+  }
+
+  /** A category's titles if fresh in memory or saved, else undefined. */
+  peekAllItems(type, categoryId) {
+    return this.peekListing(type, categoryId)?.items;
+  }
+
+  /** A fresh listing as { items, complete }: in memory, else saved; else undefined. */
   peekListing(type, categoryId) {
-    return this._peek(this._listingCache, `${type}:${categoryId}`);
+    return this._peek(this._listingCache, `${type}:${categoryId}`) ?? this._fromStore(type, categoryId) ?? undefined;
   }
 
   /**
@@ -704,4 +757,5 @@ class VodManager {
   }
 }
 
+VodManager.VOD_LIST_FRESH_MS = VOD_LIST_FRESH_MS;
 module.exports = VodManager;
