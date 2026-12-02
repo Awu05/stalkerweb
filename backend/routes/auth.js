@@ -164,6 +164,7 @@ module.exports = function authModule(appState, config, { connectOnce } = {}) {
     // portal and MAC: Live TV, Movies and Series open at once (vod/VodListStore).
     const savedLists     = new VodListStore(path.join(config.dataDir, 'cache', 'vod'), portalUrl, mac);
     const tracker        = appState.listRefresh;   // re-reads under way, and the last that failed
+    tracker?.setScope(savedLists.dir);             // another portal or MAC: its own (a wake keeps them)
     const channelManager = new ChannelManager(client, config.dataDir, { store: savedLists, tracker });
     const guideManager   = new GuideManager(client, `${config.dataDir}/cache`);
     const vodManager     = new VodManager(client, { store: savedLists, tracker });

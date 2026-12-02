@@ -185,14 +185,30 @@ class VodManager {
   }
 
   // Queues a background re-read (one at a time, each category once).
+  // Counted as being read again from now (the page's "Updating…" shows on the
+  // answer that serves the old list), not only once its turn comes.
   _refreshBehind(type, categoryId) {
     const key = `${type}:${categoryId}`;
-    if (this._queued.has(key)) return;
+    if (this._closed || this._queued.has(key)) return;
     this._queued.add(key);
+    this.tracker?.start(key);
     this._background = this._background
-      .then(() => this.refreshListing(type, categoryId))
+      .then(() => {
+        if (this._closed) { this.tracker?.cancel(key); return null; }
+        return this.refreshListing(type, categoryId);
+      })
       .catch((e) => log.warn(TAG, `refresh ${type}/${categoryId}: ${e.message}`))
       .finally(() => this._queued.delete(key));
+  }
+
+  /**
+   * This connection is over (asleep, disconnected, another portal): re-reads
+   * still queued are dropped — they'd read the portal through a session no
+   * longer in use — and no more are queued.
+   */
+  dispose() {
+    this._closed = true;
+    for (const key of this._queued) this.tracker?.cancel(key);
   }
 
   // Whether a read should be kept: complete, and not an empty answer where a

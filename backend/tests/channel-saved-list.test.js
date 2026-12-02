@@ -140,3 +140,13 @@ describe('ChannelManager with a saved list', () => {
     await a
   })
 })
+
+describe('ChannelManager refresh during the first load (review)', () => {
+  it('a refresh while the first load runs joins it instead of loading twice', async () => {
+    const cm = new ChannelManager(portal(['A', 'B', 'C']), null, { store })
+    const first = cm.loadChannels()
+    const again = cm.refreshChannels()
+    await Promise.all([first, again])
+    expect(calls).toBe(4)   // genres, get_all_channels, pages 1 and 2 — once
+  })
+})

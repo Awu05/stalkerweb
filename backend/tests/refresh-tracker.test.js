@@ -33,3 +33,23 @@ describe('RefreshTracker', () => {
     expect(t.snapshot().lastError).toBeNull()
   })
 })
+
+describe('RefreshTracker per connection (review)', () => {
+  it('starts afresh for another portal or MAC, and keeps its state for the same one', () => {
+    const t = new RefreshTracker()
+    t.setScope('portalA')
+    t.failed('series:42', 'portal timeout')
+    t.setScope('portalA')
+    expect(t.snapshot().lastError).not.toBeNull()
+    t.setScope('portalB')
+    expect(t.snapshot()).toEqual({ running: [], lastError: null })
+  })
+
+  it('cancel forgets a running key without clearing a failure', () => {
+    const t = new RefreshTracker()
+    t.failed('vod:1', 'x')
+    t.start('vod:1')
+    t.cancel('vod:1')
+    expect(t.snapshot()).toEqual({ running: [], lastError: expect.objectContaining({ key: 'vod:1' }) })
+  })
+})

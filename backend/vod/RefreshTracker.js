@@ -13,7 +13,22 @@ class RefreshTracker {
     this.lastError = null;   // { at, key, message }
   }
 
+  /**
+   * The connection (portal + MAC: its saved lists' folder) the keys belong to.
+   * Another one starts afresh: its categories are other ones, and an old
+   * portal's failure must not stay on the card under the new one's names.
+   */
+  setScope(scope) {
+    if (scope === this.scope) return;
+    this.scope = scope;
+    this.running.clear();
+    this.lastError = null;
+  }
+
   start(key) { this.running.add(key); }
+
+  /** A read that won't happen after all (its connection went): forgotten, a failure kept. */
+  cancel(key) { this.running.delete(key); }
 
   done(key) {
     this.running.delete(key);

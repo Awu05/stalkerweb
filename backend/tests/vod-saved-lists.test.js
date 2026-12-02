@@ -151,3 +151,33 @@ describe('VodManager with saved lists', () => {
     expect(new VodManager(portal({}), { store }).store).toBe(store)
   })
 })
+
+// Review (deep): an old saved list says "Updating…" from the first answer, and
+// a dropped connection's queued re-reads stop.
+describe('VodManager background re-reads (review)', () => {
+  it('a stale saved list counts as being read again as soon as it is served', async () => {
+    const { RefreshTracker } = require('../vod/RefreshTracker.js')
+    const tracker = new RefreshTracker()
+    const now = Date.now()
+    store.save('vod', '5', [{ id: 'old' }], now - 25 * HOUR)
+    const vm = new VodManager(portal({ 1: ['new'] }), { pageGapMs: 0, store, tracker, now: () => now })
+    vm.peekListing('vod', '5')
+    expect(tracker.isRunning('vod:5')).toBe(true)
+    await settle()
+    expect(tracker.isRunning('vod:5')).toBe(false)
+  })
+
+  it('after dispose, queued re-reads do not ask the portal, and are not left running', async () => {
+    const { RefreshTracker } = require('../vod/RefreshTracker.js')
+    const tracker = new RefreshTracker()
+    const now = Date.now()
+    for (const id of ['1', '2']) store.save('vod', id, [{ id: 'old' }], now - 25 * HOUR)
+    const vm = new VodManager(portal({ 1: ['new'] }), { pageGapMs: 0, store, tracker, now: () => now })
+    vm.dispose()
+    vm.peekListing('vod', '1')
+    vm.peekListing('vod', '2')
+    await settle()
+    expect(calls).toEqual([])
+    expect(tracker.snapshot()).toEqual({ running: [], lastError: null })
+  })
+})

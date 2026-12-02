@@ -176,6 +176,9 @@ class ChannelManager {
    */
   refreshChannels() {
     if (this._refreshPromise) return this._refreshPromise;
+    // The first load still running: that's the fresh list — a second full read
+    // alongside would only double the portal's load (and its rate limit).
+    if (this._loadChannelsPromise) return this._loadChannelsPromise;
     this.tracker?.start('live');
     this._refreshPromise = (async () => {
       const shadow = new ChannelManager(this.client, null, { retryBackoffMs: this._retryBackoffMs });

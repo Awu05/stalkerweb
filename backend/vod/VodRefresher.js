@@ -13,6 +13,7 @@ const TAG = 'VodRefresher';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const CHECK_EVERY_MS = 10 * 60 * 1000;
+const RETRY_AFTER_FAILED_PASS_MS = 60 * 60 * 1000;
 
 class VodRefresher {
   constructor({ appState, now = Date.now, checkEveryMs = CHECK_EVERY_MS, periodMs = DAY_MS }) {
@@ -65,6 +66,7 @@ class VodRefresher {
   async tick() {
     this._store();   // noted while connected, for the card while asleep
     if (this.pass || !this._connected()) return;
+    if (this.retryAt && this.now() < this.retryAt) return;   // the last pass read nothing
     const last = this._lastRefreshAt();
     if (last != null && this.now() - last < this.periodMs) return;
     await this._run();
@@ -98,13 +100,18 @@ class VodRefresher {
     this.done = 0;
     this.total = order.length + (channels ? 1 : 0);
     log.info(TAG, `refreshing ${channels ? 'the channels and ' : ''}${order.length} movie and series categories`);
+    // Each step counts as use: a pass is work under way, and the idle timeout
+    // dropping the session part-way would stop it (and the next would start over).
+    let read = 0;
     if (channels) {
       try {
         await channels.refreshChannels();
+        read++;
       } catch (e) {
         log.warn(TAG, `channels: ${e.message} — skipped`);
       }
       this.done++;
+      this.appState.touchActivity?.();
     }
     for (const [type, id] of order) {
       if (this.appState.vodManager !== vm) {
@@ -113,15 +120,25 @@ class VodRefresher {
       }
       try {
         await vm.refreshListing(type, id);
+        read++;
       } catch (e) {
         log.warn(TAG, `${type}/${id}: ${e.message} — skipped`);
       }
       this.done++;
+      this.appState.touchActivity?.();
     }
+    // Nothing read at all (the portal down, or refusing): not a refresh — the
+    // saved lists stay as they were, and it's tried again in an hour, not a day.
+    if (read === 0 && this.total > 0) {
+      this.retryAt = this.now() + RETRY_AFTER_FAILED_PASS_MS;
+      log.warn(TAG, 'no list could be read — trying again in an hour');
+      return;
+    }
+    this.retryAt = null;
     const at = this.now();
     this.lastAt = at;
     vm.store?.setLastFullRefreshAt(at);
-    log.info(TAG, `refreshed ${order.length} categories`);
+    log.info(TAG, `refreshed ${read} of ${this.total} lists`);
   }
 
   // A tracker key ('live', 'vod:<id>', 'series:<id>') as the app names it.

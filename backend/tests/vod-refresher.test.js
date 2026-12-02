@@ -165,3 +165,26 @@ describe('VodRefresher', () => {
     expect(r.status().running).toBe(false)
   })
 })
+
+describe('VodRefresher passes (review)', () => {
+  it('a pass where everything failed is not counted, and is tried again after an hour', async () => {
+    appState.vodManager.refreshListing = async (type, id) => { refreshed.push(`${type}:${id}`); throw new Error('portal down') }
+    const r = refresher()
+    await r.tick()
+    expect(r.status().lastRefreshAt).toBeNull()
+    refreshed = []
+    clock += 30 * 60 * 1000
+    await r.tick()
+    expect(refreshed).toEqual([])
+    clock += 31 * 60 * 1000
+    await r.tick()
+    expect(refreshed.length).toBe(3)
+  })
+
+  it('keeps the session up while a pass runs', async () => {
+    let touches = 0
+    appState.touchActivity = () => { touches++ }
+    await refresher().refreshNow()
+    expect(touches).toBeGreaterThanOrEqual(3)
+  })
+})
