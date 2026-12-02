@@ -122,6 +122,31 @@ describe('VodManager with saved lists', () => {
     expect(ids(store.get('series', '10').items)).toEqual(['old'])
   })
 
+  it('reports re-reads to the tracker: a failed or empty one as failed, a good one as done', async () => {
+    const { RefreshTracker } = require('../vod/RefreshTracker.js')
+    const tracker = new RefreshTracker()
+    store.save('series', '10', [{ id: 'old' }], Date.now())
+    const failing = new VodManager(portal({ 1: ['a', 'b'], 2: new Error('timeout') }), { pageGapMs: 0, store, tracker })
+    await failing.refreshListing('series', '10')
+    expect(tracker.snapshot().lastError).toMatchObject({ key: 'series:10' })
+    const empty = new VodManager(portal({}), { pageGapMs: 0, store, tracker })
+    await empty.refreshListing('series', '10')
+    expect(tracker.snapshot().lastError).toMatchObject({ key: 'series:10' })
+    const good = new VodManager(portal({ 1: ['new'] }), { pageGapMs: 0, store, tracker })
+    const read = good.refreshListing('series', '10')
+    expect(tracker.isRunning('series:10')).toBe(true)
+    await read
+    expect(tracker.snapshot()).toEqual({ running: [], lastError: null })
+  })
+
+  it('a thrown re-read is reported with its reason', async () => {
+    const { RefreshTracker } = require('../vod/RefreshTracker.js')
+    const tracker = new RefreshTracker()
+    const vm = new VodManager(portal({ 1: new Error('portal timeout') }), { pageGapMs: 0, store, tracker })
+    await vm.refreshListing('series', '10').catch(() => {})
+    expect(tracker.snapshot().lastError).toMatchObject({ key: 'series:10', message: 'portal timeout' })
+  })
+
   it('knows its store', () => {
     expect(new VodManager(portal({}), { store }).store).toBe(store)
   })

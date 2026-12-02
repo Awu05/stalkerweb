@@ -102,7 +102,7 @@ describe('VodRefresher', () => {
     expect(r.status()).toMatchObject({ running: true, done: 0, total: 3 })
     release()
     await pass
-    expect(r.status()).toEqual({ running: false, done: 3, total: 3, lastRefreshAt: clock, nextAt: clock + 24 * HOUR, saved: { movies: 12340, series: 6921, channels: 0 } })
+    expect(r.status()).toEqual({ running: false, done: 3, total: 3, lastRefreshAt: clock, nextAt: clock + 24 * HOUR, saved: { movies: 12340, series: 6921, channels: 0 }, refreshing: { channels: false, categories: 0 }, lastError: null })
   })
 
   // Review: asleep (the usual state) the card must still show what's saved.
@@ -133,6 +133,28 @@ describe('VodRefresher', () => {
   it('counts saved channels for the card', async () => {
     store.counts = () => ({ vod: 12340, series: 6921, live: 3210 })
     expect(refresher().status().saved).toEqual({ movies: 12340, series: 6921, channels: 3210 })
+  })
+
+  it('says what is being read again, and the last failure by name', () => {
+    const { RefreshTracker } = require('../vod/RefreshTracker.js')
+    appState.listRefresh = new RefreshTracker({ now: () => clock })
+    appState.vodManager.categoryTitle = (key) => ({ 'series:10': 'Reality' })[key] ?? null
+    appState.listRefresh.start('live')
+    appState.listRefresh.start('vod:1')
+    appState.listRefresh.start('series:10')
+    appState.listRefresh.failed('series:10', 'portal timeout')
+    const s = refresher().status()
+    expect(s.refreshing).toEqual({ channels: true, categories: 1 })
+    expect(s.lastError).toEqual({ at: clock, what: 'Series → Reality', message: 'portal timeout' })
+  })
+
+  it('names a failed channel list, and an unknown category by its id', () => {
+    const { RefreshTracker } = require('../vod/RefreshTracker.js')
+    appState.listRefresh = new RefreshTracker({ now: () => clock })
+    appState.listRefresh.failed('live', 'some pages failed')
+    expect(refresher().status().lastError.what).toBe('Channels')
+    appState.listRefresh.failed('vod:77', 'x')
+    expect(refresher().status().lastError.what).toBe('Movies → category 77')
   })
 
   it('a category that fails is skipped', async () => {

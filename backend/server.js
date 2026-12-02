@@ -55,6 +55,9 @@ app.use(express.urlencoded({ extended: false }));
 
 // ── Shared application state (single active session) ──────────────────────
 const appState = {
+  // Lists being read again behind their saved copies, and the last that failed
+  // (vod/RefreshTracker): one for the server, outliving connections.
+  listRefresh: new (require('./vod/RefreshTracker').RefreshTracker)(),
   client: null,
   sessionManager: null,
   channelManager: null,

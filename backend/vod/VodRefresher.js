@@ -124,8 +124,19 @@ class VodRefresher {
     log.info(TAG, `refreshed ${order.length} categories`);
   }
 
+  // A tracker key ('live', 'vod:<id>', 'series:<id>') as the app names it.
+  _what(key) {
+    if (key === 'live') return 'Channels';
+    const [type, ...rest] = String(key).split(':');
+    const id = rest.join(':');
+    const title = this.appState.vodManager?.categoryTitle?.(key) ?? `category ${id}`;
+    return `${type === 'series' ? 'Series' : 'Movies'} → ${title}`;
+  }
+
   status() {
     const last = this._lastRefreshAt();
+    const snap = this.appState.listRefresh?.snapshot() ?? { running: [], lastError: null };
+    const err = snap.lastError;
     const counts = this._store()?.counts() ?? { vod: 0, series: 0, live: 0 };
     return {
       running: !!this.pass,
@@ -134,6 +145,10 @@ class VodRefresher {
       lastRefreshAt: last,
       nextAt: last != null ? last + this.periodMs : null,
       saved: { movies: counts.vod, series: counts.series, channels: counts.live ?? 0 },
+      // Lists being read again right now, beyond a full pass (the pages' "Updating…").
+      refreshing: { channels: snap.running.includes('live'), categories: snap.running.filter((k) => k !== 'live').length },
+      // The last re-read that failed, until that list is read fine again.
+      lastError: err ? { at: err.at, what: this._what(err.key), message: err.message } : null,
     };
   }
 }

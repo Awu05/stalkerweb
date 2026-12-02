@@ -19,8 +19,9 @@ const RESOLVED_TTL_MS = 60_000;
 const CHANNEL_LIST_FRESH_MS = 24 * 60 * 60 * 1000;
 
 class ChannelManager {
-  constructor(client, dataDir = null, { store = null, now = Date.now, retryBackoffMs = 3000 } = {}) {
+  constructor(client, dataDir = null, { store = null, now = Date.now, retryBackoffMs = 3000, tracker = null } = {}) {
     this.client = client;
+    this.tracker = tracker;   // vod/RefreshTracker: a reload under way ('live'), and whether the last failed
     // The last complete channel list and genres on disk (vod/VodListStore,
     // 'live'), served at once on connect or wake; read again behind it when old.
     this.store = store;
@@ -69,7 +70,8 @@ class ChannelManager {
     }, 2000);
   }
 
-  getProgress() { return { ...this._progress }; }
+  // refreshing: the list is being read again behind the one listed (refreshChannels).
+  getProgress() { return { ...this._progress, refreshing: !!this._refreshPromise }; }
 
   // ── Stream health tracking ────────────────────────────────────────────────────
   recordStreamError(uniqueId) {
@@ -174,14 +176,23 @@ class ChannelManager {
    */
   refreshChannels() {
     if (this._refreshPromise) return this._refreshPromise;
+    this.tracker?.start('live');
     this._refreshPromise = (async () => {
       const shadow = new ChannelManager(this.client, null, { retryBackoffMs: this._retryBackoffMs });
-      const list = await shadow._doLoadChannels();
+      let list;
+      try {
+        list = await shadow._doLoadChannels();
+      } catch (e) {
+        this.tracker?.failed('live', e.message);
+        throw e;
+      }
       if (shadow._lastLoadComplete) {
         this._setList(list, shadow._groups);
         this._save();
+        this.tracker?.done('live');
         log.info(TAG, `channel list refreshed: ${list.length} channels`);
       } else {
+        this.tracker?.failed('live', list.length ? 'some pages failed' : 'the portal sent no channels');
         log.warn(TAG, 'channel refresh incomplete — keeping the current list');
       }
       return this._channels;

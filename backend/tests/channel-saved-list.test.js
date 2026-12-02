@@ -102,6 +102,37 @@ describe('ChannelManager with a saved list', () => {
     expect(names(cm.getChannels())).toEqual(['A', 'B', 'C'])
   })
 
+  it('reports channel reloads to the tracker', async () => {
+    const { RefreshTracker } = require('../vod/RefreshTracker.js')
+    const tracker = new RefreshTracker()
+    store.save('live', 'channels', saved(['Old']), Date.now())
+    const failing = new ChannelManager(portal(['A', 'B', 'C'], { failPage: 2 }), null, { store, tracker, retryBackoffMs: 0 })
+    await failing.loadChannels()
+    await failing.refreshChannels()
+    expect(tracker.snapshot().lastError).toMatchObject({ key: 'live' })
+    const good = new ChannelManager(portal(['A']), null, { store, tracker })
+    const reload = good.refreshChannels()
+    expect(tracker.isRunning('live')).toBe(true)
+    await reload
+    expect(tracker.snapshot()).toEqual({ running: [], lastError: null })
+  })
+
+  it('progress says when the list is being read again', async () => {
+    store.save('live', 'channels', saved(['Old']), Date.now())
+    let release
+    const slow = portal(['A'])
+    const ordered = slow.itvGetOrderedList
+    slow.itvGetOrderedList = async (g, p) => { await new Promise((r) => { release = r }); return ordered(g, p) }
+    const cm = new ChannelManager(slow, null, { store })
+    await cm.loadChannels()
+    const reload = cm.refreshChannels()
+    await settle()
+    expect(cm.getProgress().refreshing).toBe(true)
+    release()
+    await reload
+    expect(cm.getProgress().refreshing).toBe(false)
+  })
+
   it('one reload at a time', async () => {
     const cm = new ChannelManager(portal(['A']), null, { store })
     const [a, b] = [cm.refreshChannels(), cm.refreshChannels()]
