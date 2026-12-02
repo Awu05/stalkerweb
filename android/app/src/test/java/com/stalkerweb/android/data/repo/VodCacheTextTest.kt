@@ -1,0 +1,36 @@
+package com.stalkerweb.android.data.repo
+
+import com.stalkerweb.android.data.api.VodCacheSaved
+import com.stalkerweb.android.data.api.VodCacheStatus
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+// Settings → Connection → Movies & series; the cases of frontend/src/lib/vodCache.test.js.
+class VodCacheTextTest {
+    private val hour = 60 * 60 * 1000L
+    private val now = 1_800_000_000_000L
+    private val saved = VodCacheSaved(movies = 12340, series = 6921)
+
+    @Test fun `while refreshing, says how far it has got`() {
+        assertEquals("Refreshing 12 of 40 categories…", vodCacheLine(VodCacheStatus(running = true, done = 12, total = 40, saved = saved), now))
+    }
+
+    @Test fun `says what is saved, when it was refreshed, and when it will be again`() {
+        assertEquals("Saved: 12,340 movies, 6,921 series titles · refreshed 3 h ago · next in 21 h",
+            vodCacheLine(VodCacheStatus(lastRefreshAt = now - 3 * hour, nextAt = now + 21 * hour, saved = saved), now))
+    }
+
+    @Test fun `says when it has never been refreshed`() {
+        assertEquals("Saved: 0 movies, 0 series titles · not refreshed yet", vodCacheLine(VodCacheStatus(), now))
+    }
+
+    @Test fun `says when a refresh is due`() {
+        assertEquals("Saved: 12,340 movies, 6,921 series titles · refreshed 1 d ago · due now",
+            vodCacheLine(VodCacheStatus(lastRefreshAt = now - 26 * hour, nextAt = now - 2 * hour, saved = saved), now))
+    }
+
+    @Test fun `counts minutes for a recent refresh`() {
+        assertEquals("Saved: 12,340 movies, 6,921 series titles · refreshed 5 min ago · next in 23 h",
+            vodCacheLine(VodCacheStatus(lastRefreshAt = now - 5 * 60 * 1000L, nextAt = now + 23 * hour, saved = saved), now))
+    }
+}
