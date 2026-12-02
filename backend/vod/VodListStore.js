@@ -70,25 +70,34 @@ class VodListStore {
   }
 
   /** Keeps a complete list; a failed write is logged and changes nothing. */
-  save(type, categoryId, items, now = Date.now()) {
+  save(type, categoryId, items, now = Date.now(), title = null) {
     const name = fileOf(type, categoryId);
     try {
       this._write(name, { savedAt: now, items });
       this._lists.set(name, { items, savedAt: now });
       const meta = this._meta();
-      this._writeMeta({ ...meta, counts: { ...meta.counts, [name]: items.length } });
+      // The title is only known when it was just read from the portal; a
+      // later save without one (a refresh from a caller that lacks it) keeps it.
+      const titles = typeof title === 'string' && title ? { ...meta.titles, [name]: title } : meta.titles ?? {};
+      this._writeMeta({ ...meta, counts: { ...meta.counts, [name]: items.length }, titles });
     } catch (e) {
       log.warn(TAG, `${name}: couldn't save (${e.message})`);
     }
   }
 
-  // meta.json: { lastFullRefreshAt, counts: { file → titles } } — the counts
-  // kept as lists are saved, so the Settings card never parses the lists.
+  // meta.json: { lastFullRefreshAt, counts: { file → titles }, titles: { file → category name }, basePath }
+  // — the counts kept as lists are saved, so the Settings card never parses
+  // the lists; the titles and the portal address let Home work while asleep.
   _meta() {
     if (this._metaCache) return this._metaCache;
     let meta = {};
     try { meta = JSON.parse(fs.readFileSync(path.join(this.dir, META), 'utf8')) ?? {}; } catch { /* none yet, or unreadable */ }
-    this._metaCache = { lastFullRefreshAt: Number.isFinite(meta.lastFullRefreshAt) ? meta.lastFullRefreshAt : null, counts: meta.counts && typeof meta.counts === 'object' ? meta.counts : {} };
+    this._metaCache = {
+      lastFullRefreshAt: Number.isFinite(meta.lastFullRefreshAt) ? meta.lastFullRefreshAt : null,
+      counts: meta.counts && typeof meta.counts === 'object' ? meta.counts : {},
+      titles: meta.titles && typeof meta.titles === 'object' ? meta.titles : {},
+      basePath: typeof meta.basePath === 'string' ? meta.basePath : null,
+    };
     return this._metaCache;
   }
 
@@ -113,6 +122,32 @@ class VodListStore {
   countOf(type, categoryId) {
     const n = this._meta().counts[fileOf(type, categoryId)];
     return Number.isFinite(n) ? n : 0;
+  }
+
+  /** Every saved VOD category (not live), with its title when one was saved, in the order first saved. */
+  savedCategories() {
+    const meta = this._meta();
+    const out = [];
+    for (const name of Object.keys(meta.counts)) {
+      if (name === fileOf('live', 'channels')) continue;
+      const type = name.slice(0, name.indexOf('-'));
+      if (type !== 'vod' && type !== 'series') continue;
+      out.push({
+        type,
+        categoryId: decodeURIComponent(name.slice(type.length + 1, -'.json'.length)),
+        title: typeof meta.titles[name] === 'string' ? meta.titles[name] : null,
+      });
+    }
+    return out;
+  }
+
+  /** The portal address posters and streams are resolved against (meta.json). */
+  setBasePath(url) {
+    try { this._writeMeta({ ...this._meta(), basePath: url }); } catch (e) { log.warn(TAG, `meta: couldn't save (${e.message})`); }
+  }
+
+  basePath() {
+    return this._meta().basePath;
   }
 
   lastFullRefreshAt() {

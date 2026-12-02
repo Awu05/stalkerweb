@@ -84,3 +84,35 @@ describe('VodListStore counts by category', () => {
     expect(new VodListStore(dir, PORTAL, MAC).countOf('vod', '9')).toBe(0)
   })
 })
+
+describe('VodListStore for VOD Home', () => {
+  it('lists the saved categories with their titles, live left out', () => {
+    const s = new VodListStore(dir, PORTAL, MAC)
+    s.save('vod', '5', [{ id: '1' }], 1, 'Action')
+    s.save('series', 'a b', [{ id: '2' }], 1)
+    s.save('live', 'channels', [{ uniqueId: '1' }], 1)
+    s.save('vod', '5', [{ id: '1' }, { id: '3' }], 2)   // a later save without a title keeps it
+    expect(new VodListStore(dir, PORTAL, MAC).savedCategories()).toEqual([
+      { type: 'vod', categoryId: '5', title: 'Action' },
+      { type: 'series', categoryId: 'a b', title: null },
+    ])
+  })
+
+  it('remembers the portal base path', () => {
+    new VodListStore(dir, PORTAL, MAC).setBasePath('http://tv.example.com/stalker_portal/')
+    expect(new VodListStore(dir, PORTAL, MAC).basePath()).toBe('http://tv.example.com/stalker_portal/')
+  })
+})
+
+describe('screenshotUrlFor', () => {
+  const { screenshotUrlFor } = require('../stalker/VodManager.js')
+  const render = (u) => '/api/logos/render?url=' + encodeURIComponent(u)
+  it('resolves relative, root-relative and absolute posters, and none without a base', () => {
+    const base = 'http://tv.example.com/stalker_portal/'
+    expect(screenshotUrlFor('/stalker_portal/misc/1.png', base)).toBe(render('http://tv.example.com/stalker_portal/misc/1.png'))
+    expect(screenshotUrlFor('misc/1.png', base)).toBe(render('http://tv.example.com/stalker_portal/misc/1.png'))
+    expect(screenshotUrlFor('https://img.example.com/1.jpg', '')).toBe(render('https://img.example.com/1.jpg'))
+    expect(screenshotUrlFor('misc/1.png', '')).toBeNull()
+    expect(screenshotUrlFor(null, base)).toBeNull()
+  })
+})
