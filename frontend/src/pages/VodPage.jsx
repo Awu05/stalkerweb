@@ -2,14 +2,16 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import {
-  Search, Film, Tv2, ChevronRight, ChevronDown, Clock, X, Loader2, Play, Download, Check, CheckCircle2, Circle, Bookmark, RotateCcw, ArrowLeft, History,
+  Search, Film, Tv2, ChevronRight, ChevronDown, Clock, X, Loader2, Play, Download, Check, CheckCircle2, Circle, Bookmark, RotateCcw, ArrowLeft,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { isAdult } from '@/lib/adultFilter'
 import { useApp } from '@/lib/appContext'
 import { getVodCategories, getVodItems, getVodSeasons, getVodEpisodes } from '../stalkerApi'
-import { getVodHistory, removeFromVodHistory, clearVodHistory, loadWatch, onWatchChange, getWatchedVodIds, getMyList, setMyListCompleted, getWatchState, setEpisodeWatched } from '@/lib/vodProgress'
-import { continueTarget, hasWatchedShow, episodeLabel, historyEpisodeLabel, episodeRowLabel, seasonLookupFor, seasonNoOf, watchedInSeason, watchedOfEpisodes, seasonWatchedLabel } from '@/lib/seriesProgress'
+import { loadWatch, onWatchChange, getWatchedVodIds, getMyList, setMyListCompleted, getWatchState, setEpisodeWatched } from '@/lib/vodProgress'
+import { continueTarget, hasWatchedShow, episodeLabel, episodeRowLabel, seasonNoOf, watchedInSeason, watchedOfEpisodes, seasonWatchedLabel } from '@/lib/seriesProgress'
+import { VOD_TABS, lastVodTab, rememberVodTab } from '@/lib/vodHome'
+import HomeView from '@/components/vodHome/HomeView'
 import MyListButton from '@/components/MyListButton'
 import CompletedButton from '@/components/CompletedButton'
 import VodFilters from '@/components/VodFilters'
@@ -18,71 +20,6 @@ import { useCategoryListing } from '@/lib/useCategoryListing'
 import { NO_FILTERS, filtersActive, applyVodFilters, sortVodItems, filterOptions } from '@/lib/vodFilters'
 import { queueDownload } from '@/lib/downloads'
 import { showToast } from '@/lib/toast'
-
-// ── Continue Watching row ─────────────────────────────────────────────────
-// Horizontally-scrolling shelf of in-progress titles, restored from localStorage.
-// ── Recently watched ─────────────────────────────────────────────────────
-// The viewer's last titles, newest first (backend viewers/WatchStore.js): a
-// show once, with the episode played last. Unfinished ones show how far they
-// got, finished ones are ticked. A movie resumes (or plays again); a show opens
-// its seasons, at the episode Continue would play.
-function RecentlyWatched({ entries, seasonNos = {}, onOpen, onRemove, onClear }) {
-  if (!entries.length) return null
-  return (
-    <section className="mb-6" aria-label="Recently watched">
-      <div className="flex items-center gap-3 mb-2">
-        <h2 className="flex items-center gap-1.5 text-sm font-semibold text-[var(--color-text)]"><History size={14} className="text-[var(--color-muted)]" />Recently watched</h2>
-        <button type="button" onClick={onClear} className="text-xs text-[var(--color-muted)] hover:text-[var(--color-text)]">Clear</button>
-      </div>
-      <div className={TILE_ROW}>
-        {entries.map(e => {
-          const pct = !e.finished && e.duration > 0 ? Math.min(100, (e.position / e.duration) * 100) : 0
-          const episode = historyEpisodeLabel(e, seasonNos)
-          return (
-            <div key={e.id} className="group relative min-w-0">
-              <button
-                onClick={() => onOpen(e)}
-                aria-label={`${e.finished ? 'Watched' : 'Resume'}: ${e.title}${episode ? `, ${episode}` : ''}`}
-                className="block w-full text-left rounded-[var(--radius-sm)] overflow-hidden"
-              >
-                <div className="relative w-full aspect-[2/3] bg-[var(--color-surface-2)] overflow-hidden rounded-[var(--radius-sm)]">
-                  {e.screenshotUrl ? (
-                    <img src={e.screenshotUrl} alt="" className="w-full h-full object-contain" loading="lazy" />
-                  ) : (
-                    <div className="absolute inset-0 flex items-center justify-center">
-                      <Film size={24} className="text-[var(--color-muted)] opacity-40" />
-                    </div>
-                  )}
-                  <div className="absolute inset-0 bg-black/0 group-hover:bg-black/30 transition-colors flex items-center justify-center">
-                    <Play size={28} className="text-white opacity-0 group-hover:opacity-90 transition-opacity drop-shadow-lg" fill="currentColor" />
-                  </div>
-                  {e.finished ? (
-                    <span className="absolute top-1 left-1 flex items-center gap-1 rounded-full bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                      <Check size={10} /> Watched
-                    </span>
-                  ) : pct > 0 && (
-                    <div className="absolute bottom-0 inset-x-0 h-1 bg-black/50">
-                      <div className="h-full bg-[var(--color-primary-light)]" style={{ width: `${pct}%` }} />
-                    </div>
-                  )}
-                </div>
-                <p className="text-xs font-medium text-[var(--color-text)] truncate leading-tight mt-1">{e.title}</p>
-                {episode && <p className="text-[11px] text-[var(--color-muted)] truncate leading-tight">{episode}</p>}
-              </button>
-              <button
-                onClick={() => onRemove(e.id)}
-                aria-label={`Remove ${e.title} from Recently watched`}
-                className="absolute top-1.5 right-1.5 p-1.5 rounded-full bg-black/60 text-white/80 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-black/80 hover:text-white transition-all"
-              >
-                <X size={16} />
-              </button>
-            </div>
-          )
-        })}
-      </div>
-    </section>
-  )
-}
 
 // ── My List ───────────────────────────────────────────────────────────────
 const MY_LIST = { id: 'mylist', title: 'My List' }
@@ -101,26 +38,6 @@ function CompletedLink({ id, done }) {
     >
       {done ? <><RotateCcw size={11} /> Back to To watch</> : <><Check size={11} /> Mark completed</>}
     </button>
-  )
-}
-
-// The titles to watch, as a row under Recently watched.
-function MyListRow({ entries, onOpen, onSeeAll, onDownload }) {
-  if (!entries.length) return null
-  return (
-    <section className="mb-6" aria-label="My List">
-      <div className="flex items-baseline gap-3 mb-2">
-        <h2 className="flex items-center gap-1.5 text-sm font-semibold text-[var(--color-text)]"><Bookmark size={14} className="text-[var(--color-muted)]" />My List</h2>
-        <button type="button" onClick={onSeeAll} className="text-xs text-[var(--color-muted)] hover:text-[var(--color-text)]">See all</button>
-      </div>
-      <div className={TILE_ROW}>
-        {entries.map((e) => (
-          <div key={e.id} className="min-w-0">
-            <VodCard item={e.item} onClick={onOpen} onDownload={onDownload} />
-          </div>
-        ))}
-      </div>
-    </section>
   )
 }
 
@@ -176,14 +93,9 @@ function itemFromParams(params) {
 }
 
 // ── Tile sizes ────────────────────────────────────────────────────────────
-// Every VOD tile is one column of TILE_GRID wide — in the grid, and in the
-// Recently watched and My List rows, which scroll sideways in columns of
-// exactly that width (100% less the gaps, over the column count, per
-// breakpoint). Keep the two in step.
+// Every VOD tile in the grid is one column of TILE_GRID wide; Home's search
+// results and rows use the same column count (components/vodHome).
 const TILE_GRID = 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-7 gap-4 sm:gap-5 md:gap-6'
-const TILE_ROW = 'grid grid-flow-col gap-4 sm:gap-5 md:gap-6 overflow-x-auto pt-1 pb-3 -mx-1 px-1 ' +
-  'auto-cols-[calc((100%_-_1rem)/2)] sm:auto-cols-[calc((100%_-_2.5rem)/3)] md:auto-cols-[calc((100%_-_4.5rem)/4)] ' +
-  'lg:auto-cols-[calc((100%_-_6rem)/5)] xl:auto-cols-[calc((100%_-_9rem)/7)]'
 
 // ── Thumbnail component ───────────────────────────────────────────────────
 // VOD artwork from these portals is almost always a movie-poster crop (2:3),
@@ -266,31 +178,32 @@ function VodCard({ item, onClick, onDownload }) {
 // ── Categories ────────────────────────────────────────────────────────────
 // In the sidebar on tablets and up; on phones in a sheet from the bottom.
 
-function TypeToggle({ vodType, onChange, className }) {
+// The Home | Movies | Series tabs (all widths): the same pill-group look as
+// the sort buttons. Home has no sidebar — there the tabs sit in the header.
+function VodTabs({ tab, onChange, className }) {
   return (
-    <div className={cn('flex gap-1', className)}>
-      {[['vod', 'Movies'], ['series', 'Series']].map(([t, label]) => (
+    <div role="tablist" aria-label="VOD library" className={cn('flex rounded-[var(--radius-sm)] bg-[var(--color-surface-2)] p-0.5', className)}>
+      {VOD_TABS.map((t) => (
         <button
-          key={t}
+          key={t.id}
           type="button"
-          aria-pressed={vodType === t}
-          onClick={() => onChange(t)}
+          role="tab"
+          aria-selected={tab === t.id}
+          onClick={() => onChange(t.id)}
           className={cn(
-            'flex-1 text-xs font-medium py-1.5 rounded-[var(--radius-sm)] transition-all',
-            vodType === t
-              ? 'btn-gradient'
-              : 'text-[var(--color-muted)] hover:bg-[var(--color-surface-2)] hover:text-[var(--color-text)]'
+            'flex-1 whitespace-nowrap px-2.5 py-1 rounded-[calc(var(--radius-sm)-2px)] text-xs font-medium transition-colors',
+            tab === t.id ? 'fill-primary' : 'text-[var(--color-muted)] hover:text-[var(--color-text)]'
           )}
         >
-          {label}
+          {t.label}
         </button>
       ))}
     </div>
   )
 }
 
-/** My List, then the categories. onPick gets 'mylist' or a category. */
-function CategoryList({ categories, loading, error, selectedId, myListCount, onPick }) {
+/** My List (unless hidden), then the categories. onPick gets 'mylist' or a category. */
+function CategoryList({ categories, loading, error, selectedId, myListCount, onPick, showMyList = true }) {
   return (
     <>
       {loading && (
@@ -302,20 +215,22 @@ function CategoryList({ categories, loading, error, selectedId, myListCount, onP
       {!loading && categories.length === 0 && !error && (
         <p className="px-3 py-4 text-xs text-[var(--color-muted)] text-center">No categories found.</p>
       )}
-      <button
-        type="button"
-        onClick={() => onPick('mylist')}
-        aria-current={selectedId === MY_LIST.id ? 'true' : undefined}
-        className={cn(
-          'w-full flex items-center gap-2 text-left px-3 py-2 text-xs transition-colors border-b border-[var(--color-border)]',
-          selectedId === MY_LIST.id
-            ? 'bg-[var(--color-primary)]/15 text-[var(--color-primary-light)] font-medium'
-            : 'text-[var(--color-text)] hover:bg-[var(--color-surface-2)]'
-        )}
-      >
-        <Bookmark size={12} /> My List
-        <span className="ml-auto text-[10px] text-[var(--color-muted)]">{myListCount || ''}</span>
-      </button>
+      {showMyList && (
+        <button
+          type="button"
+          onClick={() => onPick('mylist')}
+          aria-current={selectedId === MY_LIST.id ? 'true' : undefined}
+          className={cn(
+            'w-full flex items-center gap-2 text-left px-3 py-2 text-xs transition-colors border-b border-[var(--color-border)]',
+            selectedId === MY_LIST.id
+              ? 'bg-[var(--color-primary)]/15 text-[var(--color-primary-light)] font-medium'
+              : 'text-[var(--color-text)] hover:bg-[var(--color-surface-2)]'
+          )}
+        >
+          <Bookmark size={12} /> My List
+          <span className="ml-auto text-[10px] text-[var(--color-muted)]">{myListCount || ''}</span>
+        </button>
+      )}
       {categories.map(cat => (
         <button
           key={cat.id}
@@ -657,7 +572,10 @@ export default function VodPage() {
   // change while this page stays open behind Settings reloads the categories.
   const vodFilterKey = JSON.stringify([viewer?.id, viewer?.disabledVodCategories ?? [], [...disabledLanguages].sort()])
 
-  const [vodType, setVodType]         = useState('vod')
+  // The page-level tab: Home | Movies | Series, remembered on this device.
+  const [tab, setTab] = useState(lastVodTab)
+  // vodType is driven by the tab: Movies and Series are the two library tabs.
+  const [vodType, setVodType]         = useState(() => (tab === 'series' ? 'series' : 'vod'))
   const [categories, setCategories]   = useState([])
   const [catsLoading, setCatsLoading] = useState(true)
   const [catsError, setCatsError]     = useState('')
@@ -675,22 +593,7 @@ export default function VodPage() {
   const [catsOpen, setCatsOpen]       = useState(false)   // phones: the category sheet
   const closeCats = useCallback(() => setCatsOpen(false), [])
   const [seriesSheet, setSeriesSheet] = useState(null) // item to show seasons for
-  const [history, setHistory] = useState(() => getVodHistory()) // Recently watched
-  const [myList, setMyList]   = useState(() => getMyList())     // My List
-  // Season numbers for Recently watched entries saved before the season was kept
-  // ("showId:seasonId" → number), from each show's seasons — asked once per show.
-  const [seasonNos, setSeasonNos] = useState({})
-  const seasonsAsked = useRef(new Set())
-  useEffect(() => {
-    for (const e of history) {
-      const show = seasonLookupFor(e)
-      if (!show || seasonsAsked.current.has(show)) continue
-      seasonsAsked.current.add(show)
-      getVodSeasons(show)
-        .then((r) => setSeasonNos((m) => ({ ...m, ...Object.fromEntries((r.seasons || []).map((s) => [`${show}:${s.id}`, seasonNoOf(s)])) })))
-        .catch(() => seasonsAsked.current.delete(show))
-    }
-  }, [history])
+  const [myList, setMyList] = useState(() => getMyList()) // My List
 
   const searchTimer = useRef(null)
   // Bumped on every category/search/type change so a slow, stale getVodItems()
@@ -706,13 +609,22 @@ export default function VodPage() {
   const gridScrollRef = useRef(null)
   const sentinelRef   = useRef(null)
 
-  // Recently watched: fetched fresh when the page opens (this page remounts
-  // when returning from the player) and kept in step with every change.
+  // My List (and the watch store behind it, which the seasons sheet's Continue
+  // reads): fetched fresh when the page opens — it remounts when returning from
+  // the player — and kept in step with every change.
   useEffect(() => {
-    const stop = onWatchChange((w) => { setHistory(w.history); setMyList(w.list ?? []) })
+    const stop = onWatchChange((w) => { setMyList(w.list ?? []) })
     loadWatch()
     return stop
   }, [])
+
+  // A tab change is remembered, and the library tab drives vodType.
+  function changeTab(next) {
+    if (next === tab) return
+    setTab(next)
+    rememberVodTab(next)
+    if (next !== 'home') setVodType(next)
+  }
 
   // A title in Recently watched: a show opens its seasons and episodes (at the
   // episode Continue would play — nothing plays until picked); a movie resumes,
@@ -877,6 +789,14 @@ export default function VodPage() {
     }, 400)
   }
 
+  // Home's search: HomeView debounces and runs it — the page only keeps the
+  // text (and cancels any pending listing search when leaving the library).
+  function handleHomeSearchChange(q) {
+    clearTimeout(searchTimer.current)
+    setSearch(q)
+    searchRef.current = q
+  }
+
   function loadMore() {
     if (filtering) { setVisibleCount((c) => c + SHOW_STEP); return }
     if (!selectedCategory || !hasMore || itemsLoadingRef.current) return
@@ -975,6 +895,20 @@ export default function VodPage() {
       selectedId={selectedCategory?.id}
       myListCount={tabList.filter((e) => !e.completedAt).length}
       onPick={(cat) => { setCatsOpen(false); selectCategory(cat === 'mylist' ? MY_LIST : cat) }}
+      showMyList={false}
+    />
+  )
+
+  // Home's My List ("See all" on its row): both kinds together, unlike the
+  // per-tab My List view of the library (kept for the MY_LIST category path).
+  const mylistSection = (
+    <MyListView
+      toWatch={myList.filter((e) => !e.completedAt)}
+      completed={myList.filter((e) => e.completedAt)}
+      empty={myList.length === 0}
+      kind="titles"
+      onOpen={handleItemClick}
+      onDownload={downloadMovie}
     />
   )
 
@@ -982,33 +916,65 @@ export default function VodPage() {
     // dvh: the height left with a phone browser's bars showing (100vh ran under Safari's toolbar).
     <div className="fade-in flex h-[calc(100dvh-3.5rem)] lg:h-dvh">
 
-      {/* ── Left sidebar: categories (tablets and up; phones get the bar below) ── */}
-      <aside className="hidden md:flex w-56 shrink-0 flex-col border-r border-[var(--color-border)] bg-[var(--color-surface)] overflow-hidden">
-        <TypeToggle vodType={vodType} onChange={setVodType} className="p-2 border-b border-[var(--color-border)]" />
-        <div className="flex-1 overflow-y-auto py-1">{categoryList}</div>
-      </aside>
+      {/* ── Left sidebar: tabs and categories (tablets and up; phones get the bar below). ── */}
+      {/* Home fills the page by itself: no sidebar, no categories, no filters. */}
+      {tab !== 'home' && (
+        <aside className="hidden md:flex w-56 shrink-0 flex-col border-r border-[var(--color-border)] bg-[var(--color-surface)] overflow-hidden">
+          <div className="p-2 border-b border-[var(--color-border)]">
+            <VodTabs tab={tab} onChange={changeTab} />
+          </div>
+          <div className="flex-1 overflow-y-auto py-1">{categoryList}</div>
+        </aside>
+      )}
 
       {/* ── Main area ── */}
       <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
 
-        {/* Phones: Movies/Series and the category on one line; the list opens as a sheet */}
-        <div className="md:hidden flex items-center gap-2 px-4 pt-3">
-          <TypeToggle vodType={vodType} onChange={setVodType} className="w-40 shrink-0 rounded-[var(--radius-sm)] bg-[var(--color-surface)] p-0.5" />
-          <button
-            type="button"
-            onClick={() => setCatsOpen(true)}
-            aria-haspopup="dialog"
-            aria-expanded={catsOpen}
-            className="flex-1 min-w-0 flex items-center gap-1.5 rounded-[var(--radius-sm)] bg-[var(--color-surface-2)] border border-[var(--color-border)] px-3 py-1.5 text-xs text-[var(--color-text)]"
-          >
-            {isMyList && <Bookmark size={12} className="shrink-0" />}
-            <span className="truncate flex-1 text-left">{selectedCategory?.title || 'Choose a category'}</span>
-            <ChevronDown size={14} className="shrink-0 text-[var(--color-muted)]" />
-          </button>
-        </div>
-        {catsOpen && (
-          <CategorySheet title={vodType === 'series' ? 'Series' : 'Movies'} onClose={closeCats}>{categoryList}</CategorySheet>
-        )}
+        {tab === 'home' ? (
+          <>
+            {/* Home: the tabs and the Home search on one line, at every width */}
+            <div className="px-4 py-3 border-b border-[var(--color-border)] flex items-center gap-3">
+              <VodTabs tab={tab} onChange={changeTab} className="shrink-0" />
+              <div className="relative flex-1 max-w-sm">
+                <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--color-muted)] pointer-events-none" />
+                <input
+                  placeholder="Search Home…"
+                  value={search}
+                  onChange={e => handleHomeSearchChange(e.target.value)}
+                  onKeyDown={e => { if (e.key === 'Escape' && search) handleHomeSearchChange('') }}
+                  className="w-full rounded-[var(--radius-sm)] bg-[var(--color-surface-2)] border border-[var(--color-border)] pl-8 pr-7 py-1.5 text-xs text-[var(--color-text)] placeholder:text-[var(--color-muted)] outline-none focus:border-[var(--color-primary-light)]"
+                />
+                <ClearSearch value={search} onClear={() => handleHomeSearchChange('')} />
+              </div>
+            </div>
+            <HomeView
+              search={search}
+              onOpenItem={handleItemClick}
+              onOpenHistory={openHistoryEntry}
+              onDownload={downloadMovie}
+              renderMyList={() => mylistSection}
+            />
+          </>
+        ) : (
+          <>
+            {/* Phones: the tabs and the category on one line; the list opens as a sheet */}
+            <div className="md:hidden flex items-center gap-2 px-4 pt-3">
+              <VodTabs tab={tab} onChange={changeTab} className="shrink-0" />
+              <button
+                type="button"
+                onClick={() => setCatsOpen(true)}
+                aria-haspopup="dialog"
+                aria-expanded={catsOpen}
+                className="flex-1 min-w-0 flex items-center gap-1.5 rounded-[var(--radius-sm)] bg-[var(--color-surface-2)] border border-[var(--color-border)] px-3 py-1.5 text-xs text-[var(--color-text)]"
+              >
+                {isMyList && <Bookmark size={12} className="shrink-0" />}
+                <span className="truncate flex-1 text-left">{selectedCategory?.title || 'Choose a category'}</span>
+                <ChevronDown size={14} className="shrink-0 text-[var(--color-muted)]" />
+              </button>
+            </div>
+            {catsOpen && (
+              <CategorySheet title={vodType === 'series' ? 'Series' : 'Movies'} onClose={closeCats}>{categoryList}</CategorySheet>
+            )}
 
         {/* Search bar */}
         <div className="px-4 py-3 border-b border-[var(--color-border)] flex items-center gap-3">
@@ -1065,13 +1031,6 @@ export default function VodPage() {
 
         {/* Items grid */}
         <div ref={gridScrollRef} className="flex-1 overflow-y-auto p-4">
-          {!filtersActive(filters) && !search && !isMyList && (
-            <>
-              <RecentlyWatched entries={history} seasonNos={seasonNos} onOpen={openHistoryEntry} onRemove={removeFromVodHistory} onClear={clearVodHistory} />
-              <MyListRow entries={myList.filter((e) => !e.completedAt)} onOpen={handleItemClick} onSeeAll={() => selectCategory(MY_LIST)} onDownload={downloadMovie} />
-            </>
-          )}
-
           {isMyList && (
             <MyListView
               toWatch={listSection(false)}
@@ -1152,6 +1111,8 @@ export default function VodPage() {
             </div>
           )}
         </div>
+          </>
+        )}
       </div>
 
       {/* Seasons / Episodes sheet */}

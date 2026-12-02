@@ -225,6 +225,13 @@ export const getVodCacheStatus = () => _get('/vod/cache', { background: true })
 export const refreshVodCache   = () => _post('/vod/cache/refresh', {})
 export const retryVodCache     = () => _post('/vod/cache/retry', {})
 
+// VOD Home: the viewer's rows, one row's items, a Home search, and whether
+// TMDB is set up (backend routes/vodHome.js).
+export const getVodHome     = ()      => _get('/vod/home')
+export const getVodHomeRow  = (id)    => _get(`/vod/home/rows/${encodeURIComponent(id)}`)
+export const searchVodHome  = (q)     => _get(`/vod/home/search?q=${encodeURIComponent(q)}`)
+export const getTmdbStatus  = ()      => _get('/vod/home/tmdb')
+
 export const getVodCategories = (type = 'vod') =>
   _get(`/vod/categories?type=${type}`)
 // Every category, hidden ones included — for Settings → My channels.
