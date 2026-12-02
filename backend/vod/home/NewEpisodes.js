@@ -1,0 +1,241 @@
+'use strict';
+
+// New Episodes for VOD Home: once a day, while connected, the shows any viewer
+// follows are read from the portal one at a time, and each show's newest
+// episode is remembered. A show whose newest episode advanced is "new" for the
+// viewers who follow it and haven't reached that episode yet.
+//
+// The check is paced like any portal read (vod/VodRefresher): one show at a
+// time, a short gap between shows, and the portal's rate limit (HTTP 429)
+// pauses the pass — a second one ends it. Only a completed pass is marked
+// checked, so a throttled or interrupted one is tried again at the next check
+// instead of disappearing for a day. The server is never woken for it.
+//
+// Instead of counting every episode, each show is tracked by its newest
+// { season, episode }: that is what "grew" means, and reading it costs the
+// seasons list plus the last season's episodes only.
+
+const fs = require('fs');
+const path = require('path');
+const { writeJsonAtomic } = require('../../lib/jsonFile');
+const { catalogOf } = require('./catalog');
+const { titleIdOf } = require('./recommend');
+const log = require('../../logger');
+
+const TAG = 'NewEpisodes';
+const DAY_MS = 24 * 60 * 60 * 1000;
+const NEW_FOR_MS = 14 * DAY_MS;   // how long a show stays in New Episodes after it grows
+const CHECK_EVERY_MS = 10 * 60 * 1000;
+const RATE_LIMIT_PAUSE_MS = 60 * 1000;
+const GAP_MS = 1500;   // between two shows, so the portal isn't hit back to back
+const MAX_SHOWS = 30;
+const RATE_LIMIT = /\b429\b|rate.?limit/i;
+
+// episodes.json as last written:
+// { checkedAt, shows: { '<entry.key>': { season, episode, changedAt } } }.
+// A missing or unreadable file is a connection never checked.
+function readEpisodes(file) {
+  try {
+    const d = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return {
+      checkedAt: Number.isFinite(d?.checkedAt) ? d.checkedAt : null,
+      shows: d?.shows && typeof d.shows === 'object' ? d.shows : {},
+    };
+  } catch {
+    return { checkedAt: null, shows: {} };
+  }
+}
+
+class NewEpisodes {
+  constructor({
+    appState, watchStore, now = Date.now,
+    wait = (ms) => new Promise((r) => setTimeout(r, ms)),
+    rateLimitPauseMs = RATE_LIMIT_PAUSE_MS, checkEveryMs = CHECK_EVERY_MS, gapMs = GAP_MS,
+  }) {
+    this.appState = appState;
+    this.watchStore = watchStore;
+    this.now = now;
+    this.wait = wait;
+    this.rateLimitPauseMs = rateLimitPauseMs;   // the portal said "too many requests" (HTTP 429)
+    this.checkEveryMs = checkEveryMs;
+    this.gapMs = gapMs;
+    this.pass = null;   // the pass under way, so two checks never read the portal at once
+    this.timer = null;
+  }
+
+  start() {
+    this.stop();
+    this.timer = setInterval(() => {
+      this.check().catch((e) => log.warn(TAG, `check failed: ${e.message}`));
+    }, this.checkEveryMs);
+    this.timer.unref?.();
+  }
+
+  stop() {
+    clearInterval(this.timer);
+    this.timer = null;
+  }
+
+  /** A pass when connected and this connection's last complete one is a day old. */
+  check() {
+    if (this.pass) return this.pass;
+    const vm = this.appState.vodManager;
+    // Never wake the server for this: no ensureSession.
+    if (!vm || this.appState.asleep || !vm.store) return Promise.resolve();
+    const file = path.join(vm.store.dir, 'episodes.json');
+    const { checkedAt } = readEpisodes(file);
+    if (checkedAt != null && this.now() - checkedAt < DAY_MS) return Promise.resolve();
+    this.pass = this._pass(vm, vm.store, file).finally(() => { this.pass = null; });
+    return this.pass;
+  }
+
+  async _pass(vm, store, file) {
+    const previous = readEpisodes(file);
+    // Shows not read this time keep what was known about them: a temporary
+    // error must not forget a change the viewers haven't seen yet.
+    const shows = { ...previous.shows };
+    const entries = this.showsToCheck(store);
+    let paused = false;
+
+    for (let i = 0; i < entries.length; i++) {
+      if (this.appState.vodManager !== vm) return;   // the connection changed: stop
+      if (i > 0 && this.gapMs > 0) {
+        await this.wait(this.gapMs);
+        if (this.appState.vodManager !== vm) return;
+      }
+      const entry = entries[i];
+      let newest;
+      try {
+        newest = await this._newestEpisode(vm, entry);
+      } catch (e) {
+        if (RATE_LIMIT.test(e.message)) {
+          if (paused) {
+            log.warn(TAG, 'the portal keeps rate-limiting — the check stops and runs again at the next check');
+            return;   // not marked checked: the next check tries again
+          }
+          paused = true;
+          log.warn(TAG, `the portal is rate-limiting — pausing ${Math.round(this.rateLimitPauseMs / 1000)} s`);
+          await this.wait(this.rateLimitPauseMs);
+          if (this.appState.vodManager !== vm) return;
+          continue;   // this show is read at the next check
+        }
+        log.warn(TAG, `${entry.key}: ${e.message} — skipped`);
+        continue;
+      }
+      if (this.appState.vodManager !== vm) return;
+      if (!newest) continue;
+      const old = shows[entry.key];
+      if (!old) {
+        shows[entry.key] = { ...newest, changedAt: null };   // first sight only records
+      } else if (newest.season > old.season || (newest.season === old.season && newest.episode > old.episode)) {
+        shows[entry.key] = { ...newest, changedAt: this.now() };
+      }
+    }
+
+    try {
+      writeJsonAtomic(file, { checkedAt: this.now(), shows });
+      log.info(TAG, `checked ${entries.length} shows`);
+    } catch (e) {
+      log.warn(TAG, `couldn't save the check: ${e.message}`);
+    }
+  }
+
+  /**
+   * The shows any viewer follows, newest first, at most 30: series played in
+   * their history and series on My List, looked up in the catalogue by id so
+   * a title no longer saved is skipped.
+   */
+  showsToCheck(store) {
+    const portal = this.appState.client?.getBasePath?.() ?? '';
+    const candidates = [];
+    for (const { bucket } of this.watchStore.allBuckets(portal)) {
+      for (const h of bucket?.history ?? []) {
+        if (!String(h.key ?? '').includes(':')) continue;   // a movie, not an episode
+        candidates.push({ id: titleIdOf(h.key), at: Number(h.updatedAt) || 0 });
+      }
+      for (const l of bucket?.list ?? []) {
+        if (!(l.item?.isSeries || l.item?.episodes?.length)) continue;
+        candidates.push({ id: String(l.id), at: Number(l.addedAt) || 0 });
+      }
+    }
+    candidates.sort((a, b) => b.at - a.at);
+
+    const byId = new Map();
+    for (const entry of catalogOf(store)) {
+      if (entry.kind === 'series' && !byId.has(entry.id)) byId.set(entry.id, entry);
+    }
+
+    const seen = new Set();
+    const out = [];
+    for (const c of candidates) {
+      if (seen.has(c.id)) continue;
+      seen.add(c.id);
+      const entry = byId.get(c.id);
+      if (!entry) continue;
+      out.push(entry);
+      if (out.length === MAX_SHOWS) break;
+    }
+    return out;
+  }
+
+  // The newest episode of a show, { season, episode }, from the title's own
+  // list when the portal keeps one there (no read), else from its seasons and
+  // the last season's episodes (two reads).
+  async _newestEpisode(vm, entry) {
+    if (entry.episodes.length > 0) {
+      const numbers = entry.episodes.map(Number).filter(Number.isFinite);
+      return { season: 1, episode: numbers.length ? Math.max(...numbers) : 0 };
+    }
+    const seasons = await vm.getSeasons(entry.id);
+    if (!Array.isArray(seasons) || seasons.length === 0) return null;
+    const numbered = seasons.filter((s) => Number.isFinite(Number(s.seasonNumber)));
+    const last = numbered.length
+      ? numbered.reduce((a, b) => (Number(b.seasonNumber) > Number(a.seasonNumber) ? b : a))
+      : seasons[seasons.length - 1];
+    const eps = await vm.getEpisodes(entry.id, last.id);
+    const numbers = (Array.isArray(eps) ? eps : []).map((e) => Number(e.seriesNumber)).filter(Number.isFinite);
+    return {
+      season: Number(last.seasonNumber) || seasons.length,
+      episode: (numbers.length ? Math.max(...numbers) : 0) || (Array.isArray(eps) ? eps.length : 0),
+    };
+  }
+
+  /**
+   * The shows with an episode new in the last 14 days that this viewer follows
+   * (in their history or on My List) and hasn't reached yet, newest first.
+   */
+  newFor(watch, store, now = this.now()) {
+    const { shows } = readEpisodes(path.join(store.dir, 'episodes.json'));
+    const entries = new Map(catalogOf(store).map((e) => [e.key, e]));
+    const history = watch?.history ?? [];
+    const list = watch?.list ?? [];
+    const out = [];
+
+    for (const [key, show] of Object.entries(shows)) {
+      if (show?.changedAt == null || now - show.changedAt > NEW_FOR_MS) continue;
+      const entry = entries.get(key);
+      if (!entry) continue;
+
+      const followed = history.some((h) => titleIdOf(h.key) === entry.id)
+        || list.some((l) => String(l.id) === entry.id);
+      if (!followed) continue;
+
+      // The player's params say which episode the viewer played last: at or
+      // past the newest means there is nothing new for them.
+      const seen = history.find((h) => titleIdOf(h.key) === entry.id);
+      if (seen) {
+        const params = new URLSearchParams(seen.params ?? '');
+        const season = params.has('season') ? Number(params.get('season')) : NaN;
+        const episode = params.has('series') ? Number(params.get('series')) : NaN;
+        if (Number.isFinite(season) && Number.isFinite(episode)
+          && (season > show.season || (season === show.season && episode >= show.episode))) continue;
+      }
+
+      out.push({ entry, line: `S${show.season} · E${show.episode} new`, changedAt: show.changedAt });
+    }
+    out.sort((a, b) => b.changedAt - a.changedAt);
+    return out;
+  }
+}
+
+module.exports = { NewEpisodes };

@@ -256,6 +256,23 @@ class WatchStore {
   }
 
   /**
+   * Every viewer's lists on one portal, { viewerId, bucket } — what New
+   * Episodes (vod/home/NewEpisodes) reads to find the shows people follow.
+   * Read-only: no bucket is created, and a viewer who never used this portal
+   * is left out.
+   */
+  allBuckets(portal) {
+    const d = this._load();
+    const p = String(portal || '');
+    const out = [];
+    for (const viewerId of Object.keys(d)) {
+      const bucket = d[viewerId]?.[p];
+      if (bucket && typeof bucket === 'object' && !Array.isArray(bucket)) out.push({ viewerId, bucket });
+    }
+    return out;
+  }
+
+  /**
    * First start with this store: the old shared Continue Watching list
    * (vod-progress.json, from before viewers) goes to the default viewer. The
    * old file is left in place. Returns whether it ran.
