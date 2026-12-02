@@ -15,7 +15,10 @@ const crypto = require('crypto');
 const log = require('../logger');
 const TAG = 'VodListStore';
 
-const fileOf = (type, categoryId) => `${type}-${encodeURIComponent(String(categoryId))}.json`;
+// encodeURIComponent leaves "*" alone, and Windows cannot name a file with it;
+// the portal's "All" category has that id (lib/vodCategoryFilter.js), so
+// encode it too — decodeURIComponent in savedCategories reads it back.
+const fileOf = (type, categoryId) => `${type}-${encodeURIComponent(String(categoryId)).replace(/\*/g, '%2A')}.json`;
 const META = 'meta.json';
 
 // A portal address as the server connects to it (routes/auth.js): ending in /c/.
