@@ -18,6 +18,7 @@
 const fs   = require('fs');
 const path = require('path');
 const FavoritesManager = require('../favorites/FavoritesManager');
+const { rowOrderOf } = require('../vod/home/rows');
 const log  = require('../logger');
 const TAG  = 'ViewersManager';
 
@@ -292,7 +293,7 @@ class ViewersManager {
     this._save(d);
   }
 
-  setFilters(id, { disabledGenres, disabledLanguages, disabledVodCategories, showAdult, autoSkip, skipMode, audioLanguage, nextEpisodeDelay } = {}) {
+  setFilters(id, { disabledGenres, disabledLanguages, disabledVodCategories, showAdult, autoSkip, skipMode, audioLanguage, nextEpisodeDelay, homeRows } = {}) {
     const list = (value, label) => {
       if (!Array.isArray(value) || value.some((s) => typeof s !== 'string')) throw new ViewerError(400, `${label} must be a list of names.`);
       return [...new Set(value)];
@@ -305,6 +306,12 @@ class ViewersManager {
     }
     if (nextEpisodeDelay !== undefined && !NEXT_EPISODE_DELAYS.includes(nextEpisodeDelay)) {
       throw new ViewerError(400, `nextEpisodeDelay must be one of ${NEXT_EPISODE_DELAYS.join(', ')} (seconds; 0 at once, -1 never).`);
+    }
+    // Settings → My VOD home: only the shape is checked here; rowOrderOf drops
+    // unknown ids and completes the order with rows a newer release added.
+    if (homeRows !== undefined && (!Array.isArray(homeRows)
+      || homeRows.some((r) => !r || typeof r.id !== 'string' || typeof r.on !== 'boolean'))) {
+      throw new ViewerError(400, 'homeRows must be a list of { id, on }.');
     }
     // An older app sends autoSkip (its on/off switch); skipMode wins when both come.
     const mode = skipMode ?? (autoSkip === undefined ? undefined : autoSkip ? 'auto' : 'button');
@@ -319,6 +326,7 @@ class ViewersManager {
       if (mode !== undefined) { v.skipMode = mode; v.autoSkip = mode === 'auto'; }
       if (audioLanguage !== undefined) v.audioLanguage = audioLanguage.toLowerCase();
       if (nextEpisodeDelay !== undefined) v.nextEpisodeDelay = nextEpisodeDelay;
+      if (homeRows !== undefined) v.homeRows = rowOrderOf(homeRows);
     });
   }
 

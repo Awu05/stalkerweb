@@ -276,6 +276,28 @@ const subtitles = new (require('./lib/subtitles').Subtitles)(path.join(config.da
 });
 const vodRoutes    = require('./routes/vod')(appState, config, { watchStore, skipSegments, subtitles });
 
+// VOD Home (routes/vodHome.js, vod/home/*): TMDB's daily lists, the New Episodes
+// check and each viewer's row order. Built from the saved lists, so Home answers
+// while the portal is asleep.
+const { Tmdb } = require('./vod/home/Tmdb');
+const tmdb = new Tmdb({
+  file: path.join(config.dataDir, 'cache', 'tmdb.json'),
+  // Read from config.json at most once a second, as the subtitle keys above, so
+  // a key saved in Settings counts right away without a read per request.
+  key: (() => {
+    let kept = null;
+    let at = 0;
+    return () => {
+      if (kept !== null && Date.now() - at < 1000) return kept;
+      kept = exportSettingsCache.load()?.tmdb_api_key || '';
+      at = Date.now();
+      return kept;
+    };
+  })(),
+});
+const newEpisodes = new (require('./vod/home/NewEpisodes').NewEpisodes)({ appState, watchStore });
+const vodHomeRoutes = require('./routes/vodHome')(appState, { watchStore, tmdb, newEpisodes });
+
 const DownloadManager = require('./downloads/DownloadManager');
 const downloadsCache = new (require('./cache/CacheManager'))(config.dataDir);
 const downloadManager = new DownloadManager(appState, () => downloadsCache.load()?.download_dir || config.downloadDir);
@@ -364,6 +386,8 @@ const stremioRoutes   = require('./routes/stremio')(appState, {
 });
 
 app.use('/api/auth', authRoutes);
+// Before /api/vod: a request for /api/vod/home must reach its own router.
+app.use('/api/vod/home', vodHomeRoutes);
 app.use('/api/vod', vodRoutes);
 app.use('/api/downloads', downloadsRoutes);
 // Who owns a recording, and the channels (a recording's genre, for the viewer's filters): recordings/visibility.js.
@@ -477,6 +501,8 @@ const httpServer = listenOn(app, config.port, () => {
   // The saved movie & series lists, read again daily while connected (and on Refresh now).
   appState.vodRefresher = new (require('./vod/VodRefresher').VodRefresher)({ appState });
   appState.vodRefresher.start();
+  // VOD Home's New Episodes: a daily, paced check of the shows viewers follow.
+  newEpisodes.start();
 });
 // The port taken (EADDRINUSE) or not allowed: say so, and stop with an error —
 // a server that can't listen is no use, and Solo's app picks other ports
