@@ -33,6 +33,15 @@ describe('subtitle settings', () => {
     await post({ wyzie_api_key: null })
     expect((await get()).wyzie_key_hint).toBe('')
   })
+
+  it('saves the TMDB key, never sends it back, and hints it', async () => {
+    await post({ tmdb_api_key: ' tmdb-secret-9876 ' })
+    const s = await get()
+    expect(s.tmdb_key_hint).toBe('…9876')
+    expect(JSON.stringify(s)).not.toMatch(/tmdb-secret/)
+    await post({ tmdb_api_key: null })
+    expect((await get()).tmdb_key_hint).toBe('')
+  })
 })
 
 describe('Wyzie sources', () => {
