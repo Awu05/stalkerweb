@@ -8,9 +8,38 @@
 'use strict';
 
 const express = require('express');
+const fs = require('fs');
+const path = require('path');
+const log = require('../logger');
+const { VodListStore } = require('../vod/VodListStore');
 
-module.exports = function profilesModule(profilesManager) {
+// [savedListsDir]: where each connection's saved lists are (vod/VodListStore) —
+// a deleted connection's go with it, unless another one has the same portal and
+// MAC, or [inUse](folder): the connection the server is on (or wakes to) reads them.
+module.exports = function profilesModule(profilesManager, { savedListsDir = null, inUse = () => false } = {}) {
   const router = express.Router();
+
+  const sameConnection = (a, b) =>
+    VodListStore.normalizePortal(a.portal) === VodListStore.normalizePortal(b.portal)
+    && String(a.mac ?? '').trim().toUpperCase() === String(b.mac ?? '').trim().toUpperCase();
+
+  function forgetSavedLists(gone) {
+    if (!savedListsDir || !gone?.portal || !gone?.mac) return;
+    if (profilesManager.list().profiles.some((p) => sameConnection(p, gone))) return;
+    const folder = VodListStore.folderForProfile(savedListsDir, gone.portal, gone.mac);
+    // Only ever a connection's own folder, inside the saved lists' one.
+    if (path.dirname(path.resolve(folder)) !== path.resolve(savedListsDir)) return;
+    if (inUse(folder)) {
+      log.info('profiles', `kept the saved lists of ${gone.name || gone.portal}: the connection in use`);
+      return;
+    }
+    try {
+      fs.rmSync(folder, { recursive: true, force: true });
+      log.info('profiles', `deleted the saved lists of ${gone.name || gone.portal}`);
+    } catch (e) {
+      log.warn('profiles', `couldn't delete the saved lists of ${gone.name || gone.portal}: ${e.message}`);
+    }
+  }
 
   // Channel filters belong to viewers now (routes/viewers.js), but the Android
   // app still reads them from the portal profile — so report the requesting
@@ -52,8 +81,10 @@ module.exports = function profilesModule(profilesManager) {
   });
 
   router.delete('/:id', (req, res) => {
+    const gone = profilesManager.get(req.params.id);
     const ok = profilesManager.remove(req.params.id);
     if (!ok) return res.status(404).json({ error: 'profile not found' });
+    forgetSavedLists(gone);
     res.json({ success: true });
   });
 

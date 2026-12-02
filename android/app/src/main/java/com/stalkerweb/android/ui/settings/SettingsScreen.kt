@@ -20,6 +20,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -92,6 +94,7 @@ import com.stalkerweb.android.data.repo.FiltersToSave
 import com.stalkerweb.android.data.repo.filtersToSave
 import com.stalkerweb.android.data.repo.shownWith
 import com.stalkerweb.android.data.repo.vodCacheError
+import com.stalkerweb.android.data.repo.vodCacheFailed
 import com.stalkerweb.android.data.repo.vodCacheLine
 import com.stalkerweb.android.data.repo.connectionNote
 import com.stalkerweb.android.data.repo.portalUsable
@@ -405,6 +408,7 @@ private fun AppTab(updates: UpdateViewModel) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ConnectionTab(viewModel: SettingsViewModel, state: SettingsState, serverUrl: String?, onOpenServer: () -> Unit, copyConnections: CopyConnectionsViewModel?) {
     var editing by remember { mutableStateOf<Profile?>(null) }
@@ -439,8 +443,16 @@ private fun ConnectionTab(viewModel: SettingsViewModel, state: SettingsState, se
         if (shows(SettingsCard.VodCache)) Card("Movies, series & channels", "The channel list and each category's titles are saved on the server, so Live TV, Movies and Series open at once. They're read again from the portal every day while connected.") {
             val cache = state.vodCache
             Text(cache?.let { vodCacheLine(it, System.currentTimeMillis()) } ?: "Loading…", color = SwColors.Text)
-            cache?.let { vodCacheError(it, System.currentTimeMillis()) }?.let { Text(it, color = SwColors.Live, style = MaterialTheme.typography.bodySmall) }
-            OutlinedButton(onClick = viewModel::refreshVodCache, enabled = cache != null && !cache.running) { Icon(Icons.Default.Refresh, null); Text(" Refresh now") }
+            // Every list that failed, by name, and why the newest did; else the last failure.
+            cache?.let { vodCacheFailed(it) ?: vodCacheError(it, System.currentTimeMillis()) }?.let { Text(it, color = SwColors.Live, style = MaterialTheme.typography.bodySmall) }
+            // Wraps on a narrow phone, as the web card's buttons do.
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = viewModel::refreshVodCache, enabled = cache != null && !cache.running) { Icon(Icons.Default.Refresh, null); Text(" Refresh now") }
+                // Only the lists that failed, the rest left as they are.
+                if (cache != null && cache.failed.isNotEmpty()) {
+                    OutlinedButton(onClick = viewModel::retryVodCache, enabled = !cache.running) { Icon(Icons.Default.Refresh, null); Text(" Retry failed (${cache.failed.size})") }
+                }
+            }
         }
         if (shows(SettingsCard.DeviceProfile)) Card("Device profile", "The STB identity sent to the portal — change it on the web.") {
             Text("Model: ${state.settings?.stbModel.orEmpty().ifBlank { "MAG250" }}", color = SwColors.Text)

@@ -19,7 +19,7 @@ private fun span(ms: Long): String = when {
 private fun count(n: Int) = String.format(Locale.US, "%,d", n)
 
 fun vodCacheLine(s: VodCacheStatus, now: Long): String {
-    if (s.running) return "Refreshing ${s.done} of ${s.total} lists…"
+    if (s.running) return "${if (s.mode == "retry") "Retrying" else "Refreshing"} ${s.done} of ${s.total} lists…"
     updating(s.refreshing)?.let { return it }
     val saved = "Saved: ${count(s.saved.movies)} movies, ${count(s.saved.series)} series titles, ${count(s.saved.channels)} channels"
     val last = s.lastRefreshAt ?: return "$saved · not refreshed yet"
@@ -47,3 +47,12 @@ fun vodCacheError(s: VodCacheStatus, now: Long): String? {
 /** The last failure, if this device hasn't shown it yet ([seenAt]: the newest it has). */
 fun newRefreshError(s: VodCacheStatus, seenAt: Long): com.stalkerweb.android.data.api.VodCacheError? =
     s.lastError?.takeIf { it.at > seenAt }
+
+/** The lists that failed and haven't read fine since, the first few by name, and why the newest did — or null. */
+fun vodCacheFailed(s: VodCacheStatus): String? {
+    if (s.failed.isEmpty()) return null
+    val names = s.failed.take(3).joinToString(", ") { it.what }
+    val more = if (s.failed.size > 3) " (+${s.failed.size - 3} more)" else ""
+    val why = s.failed.last().message
+    return "${s.failed.size} ${if (s.failed.size == 1) "list" else "lists"} failed: $names$more${if (why.isNotEmpty()) " — last: $why" else ""}"
+}

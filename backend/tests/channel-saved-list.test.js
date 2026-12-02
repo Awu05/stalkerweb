@@ -150,3 +150,28 @@ describe('ChannelManager refresh during the first load (review)', () => {
     expect(calls).toBe(4)   // genres, get_all_channels, pages 1 and 2 — once
   })
 })
+
+describe('ChannelManager failures carry the portal\'s reason (review)', () => {
+  it('a part-way reload names why its pages failed, so a rate limit is recognised', async () => {
+    const { RefreshTracker } = require('../vod/RefreshTracker.js')
+    const tracker = new RefreshTracker()
+    store.save('live', 'channels', saved(['Old']), Date.now())
+    const p = portal(['A', 'B', 'C'])
+    const ordered = p.itvGetOrderedList
+    p.itvGetOrderedList = async (g, n) => { if (n === 2) throw new Error('Portal rate-limited this request (HTTP 429).'); return ordered(g, n) }
+    const cm = new ChannelManager(p, null, { store, tracker, retryBackoffMs: 0 })
+    await cm.loadChannels()
+    await cm.refreshChannels()
+    expect(tracker.failure('live').message).toMatch(/some pages failed: .*429/)
+    expect(tracker.rateLimited('live')).toBe(true)
+  })
+
+  it('a complete first load clears an earlier failure of the channel list', async () => {
+    const { RefreshTracker } = require('../vod/RefreshTracker.js')
+    const tracker = new RefreshTracker()
+    tracker.failed('live', 'HTTP 429')
+    const cm = new ChannelManager(portal(['A', 'B', 'C']), null, { store, tracker })
+    await cm.loadChannels()
+    expect(tracker.failures()).toEqual([])
+  })
+})

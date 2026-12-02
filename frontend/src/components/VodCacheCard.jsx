@@ -1,33 +1,37 @@
 import { useCallback, useEffect, useState } from 'react'
-import { RefreshCw } from 'lucide-react'
+import { RefreshCw, RotateCcw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { getVodCacheStatus, refreshVodCache } from '@/stalkerApi'
-import { vodCacheError, vodCacheLine } from '@/lib/vodCache'
+import { getVodCacheStatus, refreshVodCache, retryVodCache } from '@/stalkerApi'
+import { vodCacheError, vodCacheFailed, vodCacheLine } from '@/lib/vodCache'
 
-// Settings → Connection → Movies & series: the server's saved lists, which
-// open Movies and Series at once and are read again daily — and Refresh now.
-// Asked every 2 s while a refresh runs, every minute otherwise (never waking the server).
+// Settings → Connection → Movies, series & channels: the server's saved lists,
+// which open Live TV, Movies and Series at once and are read again daily —
+// Refresh now, and Retry failed (only the lists that failed, the rest left as
+// they are). Asked every 2 s while a pass runs or lists update, else every
+// minute (never waking the server).
 export default function VodCacheCard() {
   const [status, setStatus] = useState(null)
   const [error, setError] = useState('')
 
   const load = useCallback(() => getVodCacheStatus().then((s) => { setStatus(s); setError('') }).catch(() => {}), [])
 
-  // Often while a pass runs or lists are being updated, else every minute.
   const busy = !!(status?.running || status?.refreshing?.channels || status?.refreshing?.categories)
   useEffect(() => {
     load()
     const id = setInterval(load, busy ? 2000 : 60_000)
     return () => clearInterval(id)
   }, [load, busy])
-  const failed = status ? vodCacheError(status) : null
 
-  async function refresh() {
+  // Every list that failed, by name; else the last failure (from before this server kept them all).
+  const failed = status ? (vodCacheFailed(status) ?? vodCacheError(status)) : null
+  const failedCount = status?.failed?.length ?? 0
+
+  async function run(call, what) {
     setError('')
     try {
-      setStatus(await refreshVodCache())
+      setStatus(await call())
     } catch (e) {
-      setError(e.message || 'Could not start the refresh')
+      setError(e.message || `Could not start the ${what}`)
     }
   }
 
@@ -36,10 +40,15 @@ export default function VodCacheCard() {
       <p className="text-sm text-[var(--color-text)]">{status ? vodCacheLine(status) : 'Loading…'}</p>
       {failed && <p className="text-sm text-[var(--color-live)]">{failed}</p>}
       {error && <p className="text-sm text-[var(--color-live)]">{error}</p>}
-      <div>
-        <Button type="button" variant="outline" onClick={refresh} disabled={!status || status.running}>
-          <RefreshCw size={14} className={status?.running ? 'animate-spin' : ''} /> Refresh now
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" variant="outline" onClick={() => run(refreshVodCache, 'refresh')} disabled={!status || status.running}>
+          <RefreshCw size={14} className={status?.running && status.mode !== 'retry' ? 'animate-spin' : ''} /> Refresh now
         </Button>
+        {failedCount > 0 && (
+          <Button type="button" variant="outline" onClick={() => run(retryVodCache, 'retry')} disabled={status.running}>
+            <RotateCcw size={14} className={status.running && status.mode === 'retry' ? 'animate-spin' : ''} /> Retry failed ({failedCount})
+          </Button>
+        )}
       </div>
     </div>
   )

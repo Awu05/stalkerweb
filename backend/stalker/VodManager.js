@@ -242,7 +242,7 @@ class VodManager {
           this._listingCache.set(key, { value: r, ts: Date.now(), ttl: LISTING_TTL_MS });
           this.tracker?.done(key);
         } else {
-          this.tracker?.failed(key, r.complete ? 'the portal sent no titles' : 'the portal stopped part-way');
+          this.tracker?.failed(key, r.complete ? 'the portal sent no titles' : (r.error || 'the portal stopped part-way'));
         }
         return this._keep(type, categoryId, r);
       }, (e) => {
@@ -329,6 +329,7 @@ class VodManager {
   async _walkAllItems(type, categoryId, walk) {
     const items = walk.items;
     let complete = true;
+    let error = null;   // why a page failed: the reason a part-way read gives (a rate limit is retried)
     const first = await this._getPage(type, categoryId, 1);
     walk.total = first.total;
     const pages = Math.max(1, Math.ceil(first.total / first.perPage));
@@ -342,13 +343,14 @@ class VodManager {
       } catch (e) {
         log.warn(TAG, `listing ${type}/${categoryId}: page ${p} failed (${e.message}) — keeping ${items.length} titles for now`);
         complete = false;
+        error = e.message;
         break;
       }
       if (!page.items.length) break;
       items.push(...page.items);
     }
     log.info(TAG, `listing ${type}/${categoryId}: ${items.length} titles`);
-    return { items, complete };
+    return error ? { items, complete, error } : { items, complete };
   }
 
   /**

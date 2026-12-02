@@ -23,7 +23,7 @@ function updating(refreshing) {
 }
 
 export function vodCacheLine(status, now = Date.now()) {
-  if (status?.running) return `Refreshing ${status.done ?? 0} of ${status.total ?? 0} lists…`
+  if (status?.running) return `${status.mode === 'retry' ? 'Retrying' : 'Refreshing'} ${status.done ?? 0} of ${status.total ?? 0} lists…`
   const update = updating(status?.refreshing)
   if (update) return update
   const saved = `Saved: ${count(status?.saved?.movies)} movies, ${count(status?.saved?.series)} series titles, ${count(status?.saved?.channels)} channels`
@@ -44,4 +44,14 @@ export function vodCacheError(status, now = Date.now()) {
 export function newRefreshError(status, seenAt = 0) {
   const e = status?.lastError
   return e && e.at > (seenAt || 0) ? e : null
+}
+
+/** The lists that failed and haven't read fine since, the first few by name, and why the newest did — or null. */
+export function vodCacheFailed(status) {
+  const failed = status?.failed ?? []
+  if (!failed.length) return null
+  const names = failed.slice(0, 3).map((f) => f.what).join(', ')
+  const more = failed.length > 3 ? ` (+${failed.length - 3} more)` : ''
+  const why = failed[failed.length - 1].message
+  return `${failed.length} ${failed.length === 1 ? 'list' : 'lists'} failed: ${names}${more}${why ? ` — last: ${why}` : ''}`
 }

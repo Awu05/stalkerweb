@@ -181,3 +181,13 @@ describe('VodManager background re-reads (review)', () => {
     expect(tracker.snapshot()).toEqual({ running: [], lastError: null })
   })
 })
+
+describe('VodManager failure reasons (retry failed)', () => {
+  it('a part-way read reports the portal\'s reason, so a rate limit is recognised', async () => {
+    const { RefreshTracker } = require('../vod/RefreshTracker.js')
+    const tracker = new RefreshTracker()
+    const vm = new VodManager(portal({ 1: ['a', 'b'], 2: new Error('Portal rate-limited this request (HTTP 429).') }), { pageGapMs: 0, store, tracker })
+    await vm.refreshListing('series', '10')
+    expect(tracker.snapshot().lastError.message).toBe('Portal rate-limited this request (HTTP 429).')
+  })
+})

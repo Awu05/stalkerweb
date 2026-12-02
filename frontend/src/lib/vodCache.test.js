@@ -59,3 +59,19 @@ describe('newRefreshError', () => {
     expect(newRefreshError({ lastError: null }, 0)).toBeNull()
   })
 })
+
+// Retry failed: the lists that failed, said on the card, and the retry's progress.
+describe('vodCacheFailed', () => {
+  it('names the first few lists that failed', async () => {
+    const { vodCacheFailed } = await import('./vodCache')
+    const failed = ['Series → A', 'Series → B', 'Series → C', 'Series → D', 'Movies → E'].map((what) => ({ what, message: 'HTTP 429' }))
+    expect(vodCacheFailed({ failed })).toBe('5 lists failed: Series → A, Series → B, Series → C (+2 more) — last: HTTP 429')
+    expect(vodCacheFailed({ failed: [failed[0], { what: 'Series → B', message: 'portal timeout' }] })).toBe('2 lists failed: Series → A, Series → B — last: portal timeout')
+    expect(vodCacheFailed({ failed: failed.slice(0, 1) })).toBe('1 list failed: Series → A — last: HTTP 429')
+    expect(vodCacheFailed({ failed: [] })).toBeNull()
+  })
+
+  it('says a retry as a retry', () => {
+    expect(vodCacheLine({ running: true, mode: 'retry', done: 3, total: 12, saved }, NOW)).toBe('Retrying 3 of 12 lists…')
+  })
+})

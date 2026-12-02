@@ -18,10 +18,28 @@ const TAG = 'VodListStore';
 const fileOf = (type, categoryId) => `${type}-${encodeURIComponent(String(categoryId))}.json`;
 const META = 'meta.json';
 
+// A portal address as the server connects to it (routes/auth.js): ending in /c/.
+function normalizePortal(url) {
+  return String(url).trim().replace(/\/c\/?$/, '').replace(/\/?$/, '') + '/c/';
+}
+
+// A connection's folder: [portal] as connected to (normalised), and its MAC.
+function folderFor(dir, portal, mac) {
+  const key = crypto.createHash('sha1').update(`${String(portal).trim()}|${String(mac).trim().toUpperCase()}`).digest('hex').slice(0, 16);
+  return path.join(dir, key);
+}
+
 class VodListStore {
+  /**
+   * The folder of a saved connection (a profile: its portal as typed) —
+   * removed with it (routes/profiles.js).
+   */
+  static folderForProfile(dir, portal, mac) { return folderFor(dir, normalizePortal(portal), mac); }
+
+  static normalizePortal(url) { return normalizePortal(url); }
+
   constructor(dir, portal, mac) {
-    const key = crypto.createHash('sha1').update(`${String(portal).trim()}|${String(mac).trim().toUpperCase()}`).digest('hex').slice(0, 16);
-    this.dir = path.join(dir, key);
+    this.dir = folderFor(dir, portal, mac);
     this._lists = new Map();   // file name → { items, savedAt } | null (read once)
     this._metaCache = null;    // meta.json, read once
   }
