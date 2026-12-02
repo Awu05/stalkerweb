@@ -20,6 +20,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -406,6 +408,7 @@ private fun AppTab(updates: UpdateViewModel) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ConnectionTab(viewModel: SettingsViewModel, state: SettingsState, serverUrl: String?, onOpenServer: () -> Unit, copyConnections: CopyConnectionsViewModel?) {
     var editing by remember { mutableStateOf<Profile?>(null) }
@@ -440,9 +443,10 @@ private fun ConnectionTab(viewModel: SettingsViewModel, state: SettingsState, se
         if (shows(SettingsCard.VodCache)) Card("Movies, series & channels", "The channel list and each category's titles are saved on the server, so Live TV, Movies and Series open at once. They're read again from the portal every day while connected.") {
             val cache = state.vodCache
             Text(cache?.let { vodCacheLine(it, System.currentTimeMillis()) } ?: "Loading…", color = SwColors.Text)
-            // Every list that failed, by name; else the last failure.
+            // Every list that failed, by name, and why the newest did; else the last failure.
             cache?.let { vodCacheFailed(it) ?: vodCacheError(it, System.currentTimeMillis()) }?.let { Text(it, color = SwColors.Live, style = MaterialTheme.typography.bodySmall) }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Wraps on a narrow phone, as the web card's buttons do.
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = viewModel::refreshVodCache, enabled = cache != null && !cache.running) { Icon(Icons.Default.Refresh, null); Text(" Refresh now") }
                 // Only the lists that failed, the rest left as they are.
                 if (cache != null && cache.failed.isNotEmpty()) {

@@ -55,8 +55,10 @@ class VodCacheTextTest {
     // Retry failed (frontend/src/lib/vodCache.test.js).
     @Test fun `names the first few lists that failed`() {
         val failed = listOf("Series → A", "Series → B", "Series → C", "Series → D", "Movies → E").map { VodCacheFailure(it, "HTTP 429") }
-        assertEquals("5 lists failed: Series → A, Series → B, Series → C (+2 more)", vodCacheFailed(VodCacheStatus(failed = failed)))
-        assertEquals("1 list failed: Series → A", vodCacheFailed(VodCacheStatus(failed = failed.take(1))))
+        assertEquals("5 lists failed: Series → A, Series → B, Series → C (+2 more) — last: HTTP 429", vodCacheFailed(VodCacheStatus(failed = failed)))
+        assertEquals("2 lists failed: Series → A, Series → B — last: portal timeout",
+            vodCacheFailed(VodCacheStatus(failed = listOf(failed[0], VodCacheFailure("Series → B", "portal timeout")))))
+        assertEquals("1 list failed: Series → A — last: HTTP 429", vodCacheFailed(VodCacheStatus(failed = failed.take(1))))
         assertEquals(null, vodCacheFailed(VodCacheStatus()))
     }
 

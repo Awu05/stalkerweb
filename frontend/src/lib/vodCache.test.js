@@ -65,8 +65,9 @@ describe('vodCacheFailed', () => {
   it('names the first few lists that failed', async () => {
     const { vodCacheFailed } = await import('./vodCache')
     const failed = ['Series → A', 'Series → B', 'Series → C', 'Series → D', 'Movies → E'].map((what) => ({ what, message: 'HTTP 429' }))
-    expect(vodCacheFailed({ failed })).toBe('5 lists failed: Series → A, Series → B, Series → C (+2 more)')
-    expect(vodCacheFailed({ failed: failed.slice(0, 1) })).toBe('1 list failed: Series → A')
+    expect(vodCacheFailed({ failed })).toBe('5 lists failed: Series → A, Series → B, Series → C (+2 more) — last: HTTP 429')
+    expect(vodCacheFailed({ failed: [failed[0], { what: 'Series → B', message: 'portal timeout' }] })).toBe('2 lists failed: Series → A, Series → B — last: portal timeout')
+    expect(vodCacheFailed({ failed: failed.slice(0, 1) })).toBe('1 list failed: Series → A — last: HTTP 429')
     expect(vodCacheFailed({ failed: [] })).toBeNull()
   })
 

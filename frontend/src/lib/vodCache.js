@@ -46,11 +46,12 @@ export function newRefreshError(status, seenAt = 0) {
   return e && e.at > (seenAt || 0) ? e : null
 }
 
-/** The lists that failed and haven't read fine since, the first few by name — or null. */
+/** The lists that failed and haven't read fine since, the first few by name, and why the newest did — or null. */
 export function vodCacheFailed(status) {
   const failed = status?.failed ?? []
   if (!failed.length) return null
   const names = failed.slice(0, 3).map((f) => f.what).join(', ')
   const more = failed.length > 3 ? ` (+${failed.length - 3} more)` : ''
-  return `${failed.length} ${failed.length === 1 ? 'list' : 'lists'} failed: ${names}${more}`
+  const why = failed[failed.length - 1].message
+  return `${failed.length} ${failed.length === 1 ? 'list' : 'lists'} failed: ${names}${more}${why ? ` — last: ${why}` : ''}`
 }

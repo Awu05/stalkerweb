@@ -48,10 +48,11 @@ fun vodCacheError(s: VodCacheStatus, now: Long): String? {
 fun newRefreshError(s: VodCacheStatus, seenAt: Long): com.stalkerweb.android.data.api.VodCacheError? =
     s.lastError?.takeIf { it.at > seenAt }
 
-/** The lists that failed and haven't read fine since, the first few by name — or null. */
+/** The lists that failed and haven't read fine since, the first few by name, and why the newest did — or null. */
 fun vodCacheFailed(s: VodCacheStatus): String? {
     if (s.failed.isEmpty()) return null
     val names = s.failed.take(3).joinToString(", ") { it.what }
     val more = if (s.failed.size > 3) " (+${s.failed.size - 3} more)" else ""
-    return "${s.failed.size} ${if (s.failed.size == 1) "list" else "lists"} failed: $names$more"
+    val why = s.failed.last().message
+    return "${s.failed.size} ${if (s.failed.size == 1) "list" else "lists"} failed: $names$more${if (why.isNotEmpty()) " — last: $why" else ""}"
 }
