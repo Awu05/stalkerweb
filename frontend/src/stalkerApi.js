@@ -220,6 +220,10 @@ export const setWatchListCompleted = (id, completed) => _put(`/vod/watch/list/${
 export const setWatchedEpisode     = (key, watched)  => _put(`/vod/watch/episodes/${encodeURIComponent(key)}`, { watched })
 
 // ── VOD ───────────────────────────────────────────────────────────────────
+// The server's saved movie & series lists (backend vod/VodRefresher): status, and Refresh now.
+export const getVodCacheStatus = () => _get('/vod/cache', { background: true })
+export const refreshVodCache   = () => _post('/vod/cache/refresh', {})
+
 export const getVodCategories = (type = 'vod') =>
   _get(`/vod/categories?type=${type}`)
 // Every category, hidden ones included — for Settings → My channels.

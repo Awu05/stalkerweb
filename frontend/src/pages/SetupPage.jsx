@@ -29,6 +29,7 @@ import {
   setActiveProfile, getActiveProfileId,
 } from '@/lib/profiles'
 import ViewersCard from '@/components/ViewersCard'
+import VodCacheCard from '@/components/VodCacheCard'
 import ActivityPanel from '@/components/ActivityPanel'
 import ChannelFilters from '@/components/ChannelFilters'
 import PlaybackSettings from '@/components/PlaybackSettings'
@@ -1092,6 +1093,11 @@ export default function SetupPage() {
             Add Connection
           </button>
         </div>
+
+        {/* ── Movies & series: the server's saved lists ─────────────────────── */}
+        <Card title="Movies & series" description="Each category's titles are saved on the server, so Movies and Series open at once. They're read again from the portal every day while connected.">
+          <VodCacheCard />
+        </Card>
 
         {/* ── Device Profile ───────────────────────────────────────────────── */}
         {deviceProfile && (
