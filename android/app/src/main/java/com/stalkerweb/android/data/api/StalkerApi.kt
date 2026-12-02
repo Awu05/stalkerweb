@@ -116,6 +116,13 @@ interface StalkerApi {
     suspend fun getMyViewer(): ViewerDetails
 
     // ── VOD ───────────────────────────────────────────────────────────────────
+    // The server's saved movie & series lists (Settings → Connection), and Refresh now.
+    @GET("api/vod/cache")
+    suspend fun getVodCache(@Tag background: Background? = null): VodCacheStatus
+
+    @POST("api/vod/cache/refresh")
+    suspend fun refreshVodCache(): VodCacheStatus
+
     @GET("api/vod/categories")
     suspend fun getVodCategories(@Query("type") type: String): VodCategoriesResponse
 

@@ -143,19 +143,16 @@ fun VodScreen(viewModel: VodViewModel, watch: WatchRepository, onPlay: (PlayerPa
         watchState.history.filter { PlayerParams.parse(it.params).isEpisode == isSeries }
     }
 
-    // The titles shown: the whole listing filtered here, or the portal's page.
-    val filtered = remember(state.listing, state.filters, state.search, state.sort, watched, state.filtering) {
-        if (!state.filtering) emptyList()
-        else sortVodItems(applyVodFilters(state.listing.items, state.filters, watched, state.search), state.sort)
-    }
+    // The titles shown: the whole listing as the ViewModel filtered and sorted it (off the main
+    // thread: Series → All is thousands of titles), or the portal's page.
+    LaunchedEffect(watched) { viewModel.setWatched(watched) }
+    val filtered = if (state.filtering) state.view.filtered else emptyList()
     val shown = if (state.filtering) filtered.take(state.visibleCount) else state.items
-    val options = remember(state.isMyList, tabList, state.filtering, state.listing.items, state.items) {
-        filterOptions(when {
-            state.isMyList -> tabList.map { it.item }
-            state.filtering -> state.listing.items
-            else -> state.items
-        })
+    // My List and a portal page are small: their choices are worked out here.
+    val smallOptions = remember(state.isMyList, tabList, state.items) {
+        filterOptions(if (state.isMyList) tabList.map { it.item } else state.items)
     }
+    val options = if (state.filtering && !state.isMyList) state.view.options else smallOptions
 
     fun open(item: VodItem) {
         if (item.isSeries || item.episodes.isNotEmpty()) viewModel.openSeries(item)

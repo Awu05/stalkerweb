@@ -329,6 +329,20 @@ data class Profile(
     val disabledLanguages: List<String> = emptyList(),
 )
 
+/** The server's saved movie & series lists (backend vod/VodRefresher, GET /api/vod/cache). */
+@JsonClass(generateAdapter = false)
+data class VodCacheStatus(
+    val running: Boolean = false,
+    val done: Int = 0,
+    val total: Int = 0,
+    val lastRefreshAt: Long? = null,
+    val nextAt: Long? = null,
+    val saved: VodCacheSaved = VodCacheSaved(),
+)
+
+@JsonClass(generateAdapter = false)
+data class VodCacheSaved(val movies: Int = 0, val series: Int = 0)
+
 @JsonClass(generateAdapter = false)
 data class ProfilesResponse(
     val profiles: List<Profile> = emptyList(),
