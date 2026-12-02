@@ -19,7 +19,9 @@ fun serverAddress(input: String): String {
 }
 
 /** The source's connections split into those to offer and those Solo already has. */
-data class CopyChoice(val toCopy: List<Profile>, val alreadyHere: List<Profile>)
+data class CopyChoice(val toCopy: List<Profile>, val alreadyHere: List<Profile>, val repeated: List<Profile> = emptyList())
+
+fun isThisServer(source: List<Profile>, existing: List<Profile>): Boolean = false
 
 private fun keyOf(p: Profile) = normalizePortal(p.portal) + "|" + p.mac.uppercase()
 

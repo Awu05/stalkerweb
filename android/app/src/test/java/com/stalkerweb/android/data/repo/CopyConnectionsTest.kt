@@ -1,13 +1,17 @@
 package com.stalkerweb.android.data.repo
 
 import com.squareup.moshi.JsonDataException
+import com.squareup.moshi.Moshi
+import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import com.stalkerweb.android.data.api.Profile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import retrofit2.HttpException
 import retrofit2.Response
@@ -41,7 +45,57 @@ class CopyConnectionsTest {
         val new1Again = Profile(id = "d3", portal = "http://b.tv/", mac = "00:1a:79:00:00:02")
         val c = connectionsToCopy(listOf(same, new1, new1Again), listOf(here))
         assertEquals(listOf(new1), c.toCopy)
-        assertEquals(listOf(same, new1Again), c.alreadyHere)
+        assertEquals(listOf(same), c.alreadyHere)
+        assertEquals(listOf(new1Again), c.repeated)
+    }
+
+    @Test fun `a connection listed twice in the source is one, not already here`() {
+        val a = Profile(id = "d1", portal = "http://a.tv/c/", mac = "00:1A:79:00:00:01")
+        val again = Profile(id = "d2", portal = "http://a.tv", mac = "00:1a:79:00:00:01")
+        val c = connectionsToCopy(listOf(a, again), emptyList())
+        assertEquals(listOf(a), c.toCopy)
+        assertEquals(emptyList<Profile>(), c.alreadyHere)
+        assertEquals(listOf(again), c.repeated)
+    }
+
+    @Test fun `portal addresses differing only in the case of the scheme or host are the same`() {
+        val here = Profile(id = "s1", portal = "http://Portal.Example.com/c/", mac = "00:1A:79:00:00:01")
+        val there = Profile(id = "d1", portal = "HTTP://portal.example.com", mac = "00:1A:79:00:00:01")
+        assertEquals(listOf(there), connectionsToCopy(listOf(there), listOf(here)).alreadyHere)
+        // A path's case still counts: servers may tell them apart.
+        val upper = Profile(id = "d2", portal = "http://portal.example.com/Stalker_Portal/c/", mac = "00:1A:79:00:00:01")
+        val lower = Profile(id = "s2", portal = "http://portal.example.com/stalker_portal/c/", mac = "00:1A:79:00:00:01")
+        assertEquals(listOf(upper), connectionsToCopy(listOf(upper), listOf(lower)).toCopy)
+    }
+
+    @Test fun `the STBEmu device of a connection comes across too`() {
+        val moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
+        val profiles = moshi.adapter(Profile::class.java)
+        val asMap = moshi.adapter(Map::class.java)
+        val p = profiles.fromJson("""{"id":"p1","portal":"http://a.tv/c/","mac":"00:1A:79:00:00:01","stb_model":"MAG322","firmware":"0.2.18-r19-pub-250","custom_firmware":"x"}""")!!
+        val sent = asMap.fromJson(profiles.toJson(forCopy(p)))!!
+        assertEquals("MAG322", sent["stb_model"])
+        assertEquals("0.2.18-r19-pub-250", sent["firmware"])
+        assertEquals("x", sent["custom_firmware"])
+        // One that has none sends none, so the server keeps its own defaults.
+        val bare = asMap.fromJson(profiles.toJson(forCopy(Profile("p2"))))!!
+        assertFalse(bare.containsKey("stb_model"))
+    }
+
+    @Test fun `one already here is said in the singular`() {
+        assertEquals("Nothing to copy: it's already here.", copyResultMessage(CopyOutcome(0, 1)))
+    }
+
+    @Test fun `an address that can't be one says so`() {
+        assertEquals("That isn't a server address (like 192.168.1.5:8983).", copyErrorMessage(IllegalArgumentException("Invalid URL host")))
+    }
+
+    // Its connections' ids are made by the server: the same set means the same server.
+    @Test fun `this app's own server is recognised by its connections`() {
+        val mine = listOf(Profile("prof_1"), Profile("prof_2"))
+        assertTrue(isThisServer(source = mine.reversed(), existing = mine))
+        assertFalse(isThisServer(source = listOf(Profile("prof_9")), existing = mine))
+        assertFalse(isThisServer(source = emptyList(), existing = emptyList()))
     }
 
     @Test fun `a save that fails partway reports what was copied`() = runBlocking {
