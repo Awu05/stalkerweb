@@ -466,12 +466,19 @@ module.exports = function vodRoutes(appState, config, { watchStore = null, skipS
   // POST /api/vod/cache/refresh — Refresh now (wakes an asleep server), answering
   // the status at once. Not behind the session guard: the status needs no
   // portal, and a refresh wakes the server itself.
-  const noRefresher = { running: false, done: 0, total: 0, lastRefreshAt: null, nextAt: null, saved: { movies: 0, series: 0, channels: 0 }, refreshing: { channels: false, categories: 0 }, lastError: null };
+  const noRefresher = { running: false, done: 0, total: 0, lastRefreshAt: null, nextAt: null, saved: { movies: 0, series: 0, channels: 0 }, refreshing: { channels: false, categories: 0 }, lastError: null, failed: [], mode: 'refresh' };
   router.get('/cache', (req, res) => res.json(appState.vodRefresher?.status() ?? noRefresher));
   router.post('/cache/refresh', (req, res) => {
     const r = appState.vodRefresher;
     if (!r) return res.json(noRefresher);
     r.refreshNow().catch((e) => log.warn(TAG, `refresh now: ${e.message}`));
+    res.json(r.status());
+  });
+  // POST /api/vod/cache/retry — Retry failed: only the lists that failed, the rest left as they are.
+  router.post('/cache/retry', (req, res) => {
+    const r = appState.vodRefresher;
+    if (!r) return res.json(noRefresher);
+    r.retryFailed().catch((e) => log.warn(TAG, `retry failed: ${e.message}`));
     res.json(r.status());
   });
 

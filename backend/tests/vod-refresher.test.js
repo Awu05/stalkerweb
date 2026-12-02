@@ -102,7 +102,7 @@ describe('VodRefresher', () => {
     expect(r.status()).toMatchObject({ running: true, done: 0, total: 3 })
     release()
     await pass
-    expect(r.status()).toEqual({ running: false, done: 3, total: 3, lastRefreshAt: clock, nextAt: clock + 24 * HOUR, saved: { movies: 12340, series: 6921, channels: 0 }, refreshing: { channels: false, categories: 0 }, lastError: null })
+    expect(r.status()).toEqual({ running: false, done: 3, total: 3, lastRefreshAt: clock, nextAt: clock + 24 * HOUR, saved: { movies: 12340, series: 6921, channels: 0 }, refreshing: { channels: false, categories: 0 }, lastError: null, failed: [], mode: 'refresh' })
   })
 
   // Review: asleep (the usual state) the card must still show what's saved.
@@ -208,5 +208,47 @@ describe('VodRefresher on a portal without a series section', () => {
     appState.listRefresh.failed('vod:2', 'portal timeout')
     expect(r.status().saved).toEqual({ movies: 100, series: 40, channels: 7 })
     expect(r.status().lastError.what).toBe('Series → TV SHOWS')
+  })
+})
+
+describe('VodRefresher retry failed, and the portal\'s rate limit', () => {
+  const tracked = () => {
+    const { RefreshTracker } = require('../vod/RefreshTracker.js')
+    appState.listRefresh = new RefreshTracker({ now: () => clock })
+    // refreshListing reports to the tracker as the real VodManager does
+    const plain = appState.vodManager.refreshListing
+    appState.vodManager.refreshListing = async (type, id) => {
+      try { await plain(type, id); appState.listRefresh.done(`${type}:${id}`) } catch (e) { appState.listRefresh.failed(`${type}:${id}`, e.message); throw e }
+    }
+  }
+
+  it('retries only the lists that failed, and lists them for the card', async () => {
+    tracked()
+    appState.vodManager.categoryTitle = (key) => ({ 'series:10': 'Reality', 'vod:2': 'Drama' })[key] ?? null
+    appState.listRefresh.failed('vod:2', 'HTTP 500')
+    appState.listRefresh.failed('series:10', 'HTTP 500')
+    const r = refresher()
+    expect(r.status().failed).toEqual([{ what: 'Movies → Drama', message: 'HTTP 500' }, { what: 'Series → Reality', message: 'HTTP 500' }])
+    await r.retryFailed()
+    expect(refreshed).toEqual(['vod:2', 'series:10'])
+    expect(r.status().failed).toEqual([])
+    expect(r.status().lastRefreshAt).toBeNull()   // a retry isn't a full refresh
+  })
+
+  it('a throttled list is tried again after a pause; throttled twice, the rest of the pass slows down', async () => {
+    tracked()
+    const waits = []
+    let throttle = { 'vod:1': 1, 'vod:2': 2 }   // vod:1 throttled once, vod:2 twice
+    const plain = appState.vodManager.refreshListing
+    appState.vodManager.refreshListing = async (type, id) => {
+      const k = `${type}:${id}`
+      if (throttle[k] > 0) { throttle[k]--; refreshed.push(k); appState.listRefresh.failed(k, 'Portal rate-limited this request (HTTP 429).'); return }
+      return plain(type, id)
+    }
+    const r = new VodRefresher({ appState, now: () => clock, rateLimitPauseMs: 7, wait: async (ms) => { waits.push(ms) } })
+    await r.refreshNow()
+    expect(refreshed).toEqual(['vod:1', 'vod:1', 'vod:2', 'vod:2', 'series:10'])
+    expect(waits).toEqual([7, 7, 7])   // a retry pause for each, then the slowed pace before series:10
+    expect(r.status().failed.map((f) => f.what)).toEqual(['Movies → category 2'])
   })
 })

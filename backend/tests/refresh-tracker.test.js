@@ -53,3 +53,31 @@ describe('RefreshTracker per connection (review)', () => {
     expect(t.snapshot()).toEqual({ running: [], lastError: expect.objectContaining({ key: 'vod:1' }) })
   })
 })
+
+// Retry failed: every list that failed is kept (not only the last), until it reads fine.
+describe('RefreshTracker failures', () => {
+  it('keeps every failure, drops each as it reads fine, and starts afresh per connection', () => {
+    let clock = 1
+    const t = new RefreshTracker({ now: () => clock++ })
+    t.setScope('A')
+    t.failed('series:1', 'HTTP 429')
+    t.failed('series:2', 'HTTP 429')
+    t.failed('live', 'some pages failed')
+    expect(t.failures().map((f) => f.key)).toEqual(['series:1', 'series:2', 'live'])
+    t.done('series:2')
+    expect(t.failures().map((f) => f.key)).toEqual(['series:1', 'live'])
+    t.setScope('B')
+    expect(t.failures()).toEqual([])
+  })
+})
+
+describe('RefreshTracker.rateLimited', () => {
+  it('recognises the portal\'s rate limit however it is worded, and nothing else', () => {
+    const t = new RefreshTracker()
+    t.failed('a', 'Portal rate-limited this request (HTTP 429).')
+    t.failed('b', 'HTTP 429')
+    t.failed('c', 'portal timeout')
+    t.failed('d', 'HTTP 4290 bytes')
+    expect(['a', 'b', 'c', 'd'].map((k) => t.rateLimited(k))).toEqual([true, true, false, false])
+  })
+})
