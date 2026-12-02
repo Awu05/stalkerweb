@@ -41,7 +41,7 @@ describe('VodListStore', () => {
     store.save('series', '10', [{ id: '1' }, { id: '2' }])
     store.save('series', '11', [{ id: '3' }])
     store.save('vod', '5', [{ id: '4' }, { id: '5' }, { id: '6' }])
-    expect(new VodListStore(dir, PORTAL, MAC).counts()).toEqual({ vod: 3, series: 3 })
+    expect(new VodListStore(dir, PORTAL, MAC).counts()).toEqual({ vod: 3, series: 3, live: 0 })
   })
 
   // Review: the Settings card's counts mustn't parse every saved list (tens of MB) to answer.
@@ -54,11 +54,19 @@ describe('VodListStore', () => {
     let lists = 0
     fs.readFileSync = (f, ...rest) => { if (!String(f).endsWith('meta.json')) lists++; return read(f, ...rest) }
     try {
-      expect(fresh.counts()).toEqual({ vod: 1, series: 2 })
+      expect(fresh.counts()).toEqual({ vod: 1, series: 2, live: 0 })
     } finally {
       fs.readFileSync = read
     }
     expect(lists).toBe(0)
+  })
+
+  it('counts channels too', () => {
+    const store = new VodListStore(dir, PORTAL, MAC)
+    store.save('live', 'channels', [{ id: '1' }, { id: '2' }])
+    store.save('live', 'groups', [{ id: 'g' }])
+    store.save('vod', '5', [{ id: '3' }])
+    expect(new VodListStore(dir, PORTAL, MAC).counts()).toEqual({ vod: 1, series: 0, live: 2 })
   })
 
   it('remembers the last full refresh', () => {

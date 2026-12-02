@@ -102,7 +102,7 @@ describe('VodRefresher', () => {
     expect(r.status()).toMatchObject({ running: true, done: 0, total: 3 })
     release()
     await pass
-    expect(r.status()).toEqual({ running: false, done: 3, total: 3, lastRefreshAt: clock, nextAt: clock + 24 * HOUR, saved: { movies: 12340, series: 6921 } })
+    expect(r.status()).toEqual({ running: false, done: 3, total: 3, lastRefreshAt: clock, nextAt: clock + 24 * HOUR, saved: { movies: 12340, series: 6921, channels: 0 } })
   })
 
   // Review: asleep (the usual state) the card must still show what's saved.
@@ -120,6 +120,19 @@ describe('VodRefresher', () => {
     store = makeStore()          // another portal: nothing refreshed yet
     appState.vodManager = connection()
     expect(r.status().lastRefreshAt).toBeNull()
+  })
+
+  it('a pass refreshes the channels first', async () => {
+    appState.channelManager = { refreshChannels: async () => { refreshed.push('live') } }
+    const r = refresher()
+    await r.refreshNow()
+    expect(refreshed).toEqual(['live', 'vod:1', 'vod:2', 'series:10'])
+    expect(r.status()).toMatchObject({ done: 4, total: 4 })
+  })
+
+  it('counts saved channels for the card', async () => {
+    store.counts = () => ({ vod: 12340, series: 6921, live: 3210 })
+    expect(refresher().status().saved).toEqual({ movies: 12340, series: 6921, channels: 3210 })
   })
 
   it('a category that fails is skipped', async () => {

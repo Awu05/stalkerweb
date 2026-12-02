@@ -160,10 +160,12 @@ module.exports = function authModule(appState, config, { connectOnce } = {}) {
       cache.saveToken(portalUrl, newToken);
     });
 
-    const channelManager = new ChannelManager(client, config.dataDir);
+    // The last complete channel list and each VOD category's titles, saved per
+    // portal and MAC: Live TV, Movies and Series open at once (vod/VodListStore).
+    const savedLists     = new VodListStore(path.join(config.dataDir, 'cache', 'vod'), portalUrl, mac);
+    const channelManager = new ChannelManager(client, config.dataDir, { store: savedLists });
     const guideManager   = new GuideManager(client, `${config.dataDir}/cache`);
-    // Each category's last complete title list, saved per portal and MAC: Movies and Series open at once.
-    const vodManager     = new VodManager(client, { store: new VodListStore(path.join(config.dataDir, 'cache', 'vod'), portalUrl, mac) });
+    const vodManager     = new VodManager(client, { store: savedLists });
 
     // Persist config before auth so settings survive a failed attempt or restart.
     // Spread existing config first so stalker_HASH token entries are preserved.

@@ -94,9 +94,18 @@ class VodRefresher {
       ...layout.movies.map((c) => ['vod', c.id]),
       ...layout.series.map((c) => [layout.seriesType, c.id]),
     ].filter(([type, id]) => { const k = `${type}:${id}`; return seen.has(k) ? false : (seen.add(k), true); });
+    const channels = this.appState.channelManager;
     this.done = 0;
-    this.total = order.length;
-    log.info(TAG, `refreshing ${order.length} movie and series categories`);
+    this.total = order.length + (channels ? 1 : 0);
+    log.info(TAG, `refreshing ${channels ? 'the channels and ' : ''}${order.length} movie and series categories`);
+    if (channels) {
+      try {
+        await channels.refreshChannels();
+      } catch (e) {
+        log.warn(TAG, `channels: ${e.message} — skipped`);
+      }
+      this.done++;
+    }
     for (const [type, id] of order) {
       if (this.appState.vodManager !== vm) {
         log.info(TAG, 'the connection changed — refresh stopped');
@@ -117,14 +126,14 @@ class VodRefresher {
 
   status() {
     const last = this._lastRefreshAt();
-    const counts = this._store()?.counts() ?? { vod: 0, series: 0 };
+    const counts = this._store()?.counts() ?? { vod: 0, series: 0, live: 0 };
     return {
       running: !!this.pass,
       done: this.done,
       total: this.total,
       lastRefreshAt: last,
       nextAt: last != null ? last + this.periodMs : null,
-      saved: { movies: counts.vod, series: counts.series },
+      saved: { movies: counts.vod, series: counts.series, channels: counts.live ?? 0 },
     };
   }
 }

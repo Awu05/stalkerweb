@@ -79,12 +79,14 @@ class VodListStore {
     this._metaCache = meta;
   }
 
-  /** Titles saved per section. */
+  /** Titles saved per section, and live channels (their genres aren't counted). */
   counts() {
-    const out = { vod: 0, series: 0 };
+    const out = { vod: 0, series: 0, live: 0 };
     for (const [name, n] of Object.entries(this._meta().counts)) {
+      if (!Number.isFinite(n)) continue;
+      if (name === fileOf('live', 'channels')) { out.live += n; continue; }
       const type = name.slice(0, name.indexOf('-'));
-      if (type in out && Number.isFinite(n)) out[type] += n;
+      if (type === 'vod' || type === 'series') out[type] += n;
     }
     return out;
   }
