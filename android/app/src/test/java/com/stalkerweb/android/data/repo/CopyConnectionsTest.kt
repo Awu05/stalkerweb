@@ -91,6 +91,15 @@ class CopyConnectionsTest {
     }
 
     // Its connections' ids are made by the server: the same set means the same server.
+    // Solo's server only listens on the device, behind the app's own key: typed, it's a loopback address.
+    @Test fun `a loopback address is this app's own server`() {
+        assertTrue(isLoopback(serverAddress("127.0.0.1:41234")))
+        assertTrue(isLoopback(serverAddress("localhost:8983")))
+        assertTrue(isLoopback(serverAddress("http://[::1]:8983")))
+        assertFalse(isLoopback(serverAddress("192.168.68.56:8983")))
+        assertFalse(isLoopback(serverAddress("tv.example.com")))
+    }
+
     @Test fun `this app's own server is recognised by its connections`() {
         val mine = listOf(Profile("prof_1"), Profile("prof_2"))
         assertTrue(isThisServer(source = mine.reversed(), existing = mine))

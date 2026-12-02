@@ -32,6 +32,8 @@ data class CopyChoice(val toCopy: List<Profile>, val alreadyHere: List<Profile>,
 fun isThisServer(source: List<Profile>, existing: List<Profile>): Boolean =
     source.isNotEmpty() && source.map { it.id }.toSet() == existing.map { it.id }.toSet()
 
+fun isLoopback(url: String): Boolean = false
+
 const val OWN_SERVER_MESSAGE = "That's this app's own server. Enter the address of your other StalkerWeb server."
 
 /** The portal as the web compares it (normalizePortal), its scheme and host in lower case: they don't tell servers apart. */
