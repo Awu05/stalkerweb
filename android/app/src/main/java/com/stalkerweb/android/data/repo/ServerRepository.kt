@@ -57,7 +57,8 @@ class ServerRepository(private val prefs: AppPrefs, private val apis: ApiProvide
      */
     suspend fun newRefreshFailure(): VodCacheError? {
         val status = runCatching { apis.get().getVodCache(background(true)) }.getOrNull() ?: return null
-        return newRefreshError(status, prefs.refreshErrorSeen)?.also { prefs.refreshErrorSeen = it.at }
+        // Shown here only if Solo's notification (or an earlier toast) hasn't said it already.
+        return newRefreshError(status, prefs.refreshErrorMark.get())?.takeIf { prefs.refreshErrorMark.advance(it.at) }
     }
 
     /** This app's own connections; throws when they can't be read (unlike getProfiles, which says "none"). */

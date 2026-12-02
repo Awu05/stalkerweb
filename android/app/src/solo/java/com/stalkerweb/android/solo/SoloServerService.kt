@@ -154,10 +154,8 @@ class SoloServerService : Service() {
         val (code, body) = get(config.port, "/api/vod/cache", config.key, background = true) ?: return
         if (code != 200) return
         val err = org.json.JSONObject(body).optJSONObject("lastError") ?: return
-        val at = err.optLong("at")
-        val seen = getSharedPreferences(NOTICE_PREFS, MODE_PRIVATE)
-        if (at <= seen.getLong(NOTICE_SEEN, 0L)) return
-        seen.edit().putLong(NOTICE_SEEN, at).apply()
+        // The same mark as the app's toast (a file both processes read): said once, by whichever sees it first.
+        if (!com.stalkerweb.android.data.prefs.SeenMark(java.io.File(filesDir, com.stalkerweb.android.data.prefs.SeenMark.FILE)).advance(err.optLong("at"))) return
         val text = "Couldn't refresh ${err.optString("what")}: ${err.optString("message")}. The saved list is still shown."
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(NOTICE_CHANNEL_ID, "List refreshes", NotificationManager.IMPORTANCE_DEFAULT)
@@ -348,8 +346,6 @@ class SoloServerService : Service() {
         private const val REFRESH_CHECK_TICKS = 30
         private const val NOTICE_CHANNEL_ID = "list-refresh"
         private const val NOTICE_ID = 4072
-        private const val NOTICE_PREFS = "solo_refresh_notice"
-        private const val NOTICE_SEEN = "seen"
         private const val STATUS_FIRST_S = 5L
 
         /** Start Node again (SoloServer.restart). */
