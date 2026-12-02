@@ -79,3 +79,25 @@ Saved: 12,340 movies, 6,921 series titles · refreshed 3 h ago · next in 21 h
 - File format and layout under `data/cache/vod/`, and the status endpoint's shape.
 - How the job is scheduled (a timer checked against the last refresh time is enough).
 - Exact wording and layout within the existing Settings styles.
+
+## Addendum: live channels (approved)
+
+Thousands of live channels are read from the portal on every connect and every
+wake (ChannelManager keeps them only in memory, and a reload empties the list
+and refills it page by page). Clients follow the growing list: Android
+re-downloads and re-parses the whole list every 3 s while the server loads
+(`followLoad`), the web on every progress event. Both make the Android app
+slow and unresponsive while channels load (the web less so).
+
+- **Server:** the last complete channel list and genres are saved with the VOD
+  lists (same store, same portal+MAC folder) and served at once on connect or
+  wake. A saved list 24 h old is read again behind it; the new list is built on
+  the side and swapped in only when every page came back and it isn't empty. A
+  manual refresh (`/api/channels?refresh=1`) does the same. The daily job and
+  Refresh now include channels; the Settings card becomes "Movies, series &
+  channels" and counts channels too.
+- **Android:** while the server is still loading (first ever load, or another
+  portal), poll the cheap `/api/channels/progress`, and download the list when
+  loading ends — or at most every ~10 s meanwhile. The flaky-channel count is
+  worked out once per change, not on every read.
+- **Web:** while loading, re-fetch the list at most every ~10 s, and once at the end.
