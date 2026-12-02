@@ -91,6 +91,7 @@ import com.stalkerweb.android.data.repo.viaLabel
 import com.stalkerweb.android.data.repo.FiltersToSave
 import com.stalkerweb.android.data.repo.filtersToSave
 import com.stalkerweb.android.data.repo.shownWith
+import com.stalkerweb.android.data.repo.vodCacheError
 import com.stalkerweb.android.data.repo.vodCacheLine
 import com.stalkerweb.android.data.repo.connectionNote
 import com.stalkerweb.android.data.repo.portalUsable
@@ -438,6 +439,7 @@ private fun ConnectionTab(viewModel: SettingsViewModel, state: SettingsState, se
         if (shows(SettingsCard.VodCache)) Card("Movies, series & channels", "The channel list and each category's titles are saved on the server, so Live TV, Movies and Series open at once. They're read again from the portal every day while connected.") {
             val cache = state.vodCache
             Text(cache?.let { vodCacheLine(it, System.currentTimeMillis()) } ?: "Loading…", color = SwColors.Text)
+            cache?.let { vodCacheError(it, System.currentTimeMillis()) }?.let { Text(it, color = SwColors.Live, style = MaterialTheme.typography.bodySmall) }
             OutlinedButton(onClick = viewModel::refreshVodCache, enabled = cache != null && !cache.running) { Icon(Icons.Default.Refresh, null); Text(" Refresh now") }
         }
         if (shows(SettingsCard.DeviceProfile)) Card("Device profile", "The STB identity sent to the portal — change it on the web.") {

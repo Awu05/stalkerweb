@@ -160,7 +160,8 @@ fun ChannelScreen(viewModel: ChannelViewModel, onSelectChannel: (Channel) -> Uni
                 Pill(if (state.hideFlaky) "Flaky hidden" else "Hide flaky ($flaky)", state.hideFlaky,
                     { viewModel.setHideFlaky(!state.hideFlaky) }, leading = Icons.Default.Warning)
             }
-            Text("${displayed.size} ${if (displayed.size == 1) "channel" else "channels"}", style = MaterialTheme.typography.labelMedium, color = SwColors.Muted)
+            Text("${displayed.size} ${if (displayed.size == 1) "channel" else "channels"}" + if (state.updating) " · updating…" else "",
+                style = MaterialTheme.typography.labelMedium, color = SwColors.Muted)
             TipIconButton(label = "Refresh", onClick = { viewModel.load() }) { Icon(Icons.Default.Refresh, "Refresh") }
         }
         // Genre pills: collapsed to one line when there are many.

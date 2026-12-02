@@ -20,8 +20,30 @@ private fun count(n: Int) = String.format(Locale.US, "%,d", n)
 
 fun vodCacheLine(s: VodCacheStatus, now: Long): String {
     if (s.running) return "Refreshing ${s.done} of ${s.total} categories…"
+    updating(s.refreshing)?.let { return it }
     val saved = "Saved: ${count(s.saved.movies)} movies, ${count(s.saved.series)} series titles, ${count(s.saved.channels)} channels"
     val last = s.lastRefreshAt ?: return "$saved · not refreshed yet"
     val next = s.nextAt?.takeIf { it > now }?.let { "next in ${span(it - now)}" } ?: "due now"
     return "$saved · refreshed ${span(now - last)} ago · $next"
 }
+
+// Lists read again one by one, beyond a full pass: "Updating channels and 2 categories…".
+private fun updating(r: com.stalkerweb.android.data.api.VodCacheRefreshing): String? {
+    val cats = if (r.categories > 0) "${r.categories} ${if (r.categories == 1) "category" else "categories"}" else ""
+    return when {
+        r.channels && cats.isNotEmpty() -> "Updating channels and $cats…"
+        r.channels -> "Updating channels…"
+        cats.isNotEmpty() -> "Updating $cats…"
+        else -> null
+    }
+}
+
+/** The last refresh that failed, in one line — or null. */
+fun vodCacheError(s: VodCacheStatus, now: Long): String? {
+    val e = s.lastError ?: return null
+    return "Last refresh failed ${span(maxOf(0, now - e.at))} ago: ${e.what}: ${e.message}"
+}
+
+/** The last failure, if this device hasn't shown it yet ([seenAt]: the newest it has). */
+fun newRefreshError(s: VodCacheStatus, seenAt: Long): com.stalkerweb.android.data.api.VodCacheError? =
+    s.lastError?.takeIf { it.at > seenAt }

@@ -139,8 +139,43 @@ class SoloServerService : Service() {
 
     // On the poller's thread. No answer (the server busy, or still starting): asked again next time.
     private fun askStatus() {
+        // Every 15 minutes, too: a saved list the server couldn't read again.
+        if (statusTicks++ % REFRESH_CHECK_TICKS == 0) runCatching { checkRefreshFailure() }
         val status = runCatching { fetchStatus() }.getOrNull() ?: return
         main.post { onStatus(status) }
+    }
+
+    // Solo's own server refreshes its saved lists (the daily pass, or behind an old one):
+    // one that failed is posted as a notification once — the app may well be closed.
+    // Asked in the background (X-Background), so it never wakes the portal session.
+    private var statusTicks = 0
+    private fun checkRefreshFailure() {
+        val config = SoloConfig.read(SoloConfig.file(filesDir)) ?: return
+        val (code, body) = get(config.port, "/api/vod/cache", config.key, background = true) ?: return
+        if (code != 200) return
+        val err = org.json.JSONObject(body).optJSONObject("lastError") ?: return
+        val at = err.optLong("at")
+        val seen = getSharedPreferences(NOTICE_PREFS, MODE_PRIVATE)
+        if (at <= seen.getLong(NOTICE_SEEN, 0L)) return
+        seen.edit().putLong(NOTICE_SEEN, at).apply()
+        val text = "Couldn't refresh ${err.optString("what")}: ${err.optString("message")}. The saved list is still shown."
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(NOTICE_CHANNEL_ID, "List refreshes", NotificationManager.IMPORTANCE_DEFAULT)
+                .apply { description = "When a channel, movie or series list couldn't be read again from the portal" }
+            getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
+        }
+        val open = (packageManager.getLaunchIntentForPackage(packageName) ?: packageManager.getLeanbackLaunchIntentForPackage(packageName))
+            ?.let { PendingIntent.getActivity(this, 1, it, PendingIntent.FLAG_IMMUTABLE) }
+        val notice = NotificationCompat.Builder(this, NOTICE_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_notify_error)
+            .setContentTitle("A list couldn't be refreshed")
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build()
+        // Without the notification permission (Android 13+, not granted): nothing to show.
+        runCatching { getSystemService(NotificationManager::class.java)?.notify(NOTICE_ID, notice) }
     }
 
     private fun onStatus(status: SoloStatus) {
@@ -284,13 +319,14 @@ class SoloServerService : Service() {
     }
 
     /** A GET to the server in this process: the status code and body, or null if nothing answered. */
-    private fun get(port: Int, path: String, key: String?): Pair<Int, String>? {
+    private fun get(port: Int, path: String, key: String?, background: Boolean = false): Pair<Int, String>? {
         val connection = runCatching { URL("http://127.0.0.1:$port$path").openConnection() as HttpURLConnection }.getOrNull() ?: return null
         return try {
             connection.connectTimeout = 2_000
             connection.readTimeout = 5_000
             connection.useCaches = false
             if (key != null) connection.setRequestProperty("Authorization", "Bearer $key")
+            if (background) connection.setRequestProperty("X-Background", "1")
             val code = connection.responseCode
             val body = (if (code < 400) connection.inputStream else connection.errorStream)
                 ?.bufferedReader()?.use { it.readText() }.orEmpty()
@@ -308,6 +344,12 @@ class SoloServerService : Service() {
         private const val NOTIFICATION_ID = 4071
         private const val NODE_STACK_BYTES = 8L shl 20
         private const val STATUS_EVERY_S = 30L
+        // A saved-list refresh failure: looked for every 30 status checks (15 minutes), posted once.
+        private const val REFRESH_CHECK_TICKS = 30
+        private const val NOTICE_CHANNEL_ID = "list-refresh"
+        private const val NOTICE_ID = 4072
+        private const val NOTICE_PREFS = "solo_refresh_notice"
+        private const val NOTICE_SEEN = "seen"
         private const val STATUS_FIRST_S = 5L
 
         /** Start Node again (SoloServer.restart). */

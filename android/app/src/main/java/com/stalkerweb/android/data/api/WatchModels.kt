@@ -76,4 +76,6 @@ data class ListingResponse(
     val complete: Boolean = false,
     val partial: Boolean = false,
     val error: String? = null,
+    // Read again behind its saved list right now (the page's "Updating…").
+    val refreshing: Boolean = false,
 )

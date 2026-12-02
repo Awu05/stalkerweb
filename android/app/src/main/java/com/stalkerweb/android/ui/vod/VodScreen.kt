@@ -184,6 +184,11 @@ fun VodScreen(viewModel: VodViewModel, watch: WatchRepository, onPlay: (PlayerPa
         } else {
             FilterBar(state.filters, options.withChosen(state.filters), viewModel::setFilters)
         }
+        // Read again behind its saved list: the titles stay until the new list is in.
+        if (state.filtering && state.listing.complete && state.listing.refreshing) {
+            Text("Updating… the titles stay as they are until the new list is in.", style = MaterialTheme.typography.bodySmall,
+                color = SwColors.Muted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+        }
 
         if (wide) {
             Row(Modifier.fillMaxSize()) {

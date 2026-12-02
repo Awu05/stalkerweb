@@ -54,6 +54,7 @@ data class ListingState(
     val total: Int = 0,
     val complete: Boolean = false,
     val error: String? = null,
+    val refreshing: Boolean = false,   // read again behind its saved list ("Updating…")
 )
 
 /** The whole listing as shown (whole-listing mode): filtered and sorted, and what the filters can offer. */
@@ -300,24 +301,34 @@ class VodViewModel(
             // Series → All is thousands of titles in hundreds of batches: each batch adds only its new
             // titles, and what's shown takes them in at most every 2 s (and at the end) — each time
             // it does, the whole list is filtered and sorted again (the view, below, off the main thread).
-            val acc = ListingAccumulator()
+            var acc = ListingAccumulator()
             var loaded = 0   // the server's count, not ours (ours drops repeats): where the next batch starts
             var publishedAt = 0L
+            var wasRefreshing = false
             while (true) {
                 val r = runCatching { vod.getListing(s.type, cat.id, loaded) }.getOrElse { e ->
                     if (e is CancellationException) throw e
                     _state.value = _state.value.copy(listing = ListingState(acc.items, loaded, _state.value.listing.total, true, e.toApiError().message))
                     return@launch
                 }
-                acc.add(r.items)
+                val added = acc.add(r.items)
                 loaded = r.loaded
                 val done = r.complete || r.error != null
                 val now = System.currentTimeMillis()
-                if (shouldPublish(publishedAt, now, done)) {
+                // Taken in only when something changed: a list being updated is asked about
+                // every 10 s, and re-sorting thousands of titles for nothing new is waste.
+                val changed = added > 0 || r.refreshing != _state.value.listing.refreshing || !_state.value.listing.complete
+                if (changed && shouldPublish(publishedAt, now, done)) {
                     publishedAt = now
-                    _state.value = _state.value.copy(listing = ListingState(acc.items, r.loaded, r.total, r.complete, r.error))
+                    _state.value = _state.value.copy(listing = ListingState(acc.items, r.loaded, r.total, r.complete, r.error, r.refreshing))
                 }
-                if (done) return@launch
+                if (done) {
+                    // Being read again behind its saved list ("Updating…"): ask again in 10 s,
+                    // and read it again from the start once that's done, for the new titles.
+                    if (r.refreshing) { wasRefreshing = true; delay(10_000); continue }
+                    if (wasRefreshing) { wasRefreshing = false; acc = ListingAccumulator(); loaded = 0; publishedAt = 0L; continue }
+                    return@launch
+                }
                 delay(1200)
             }
         }

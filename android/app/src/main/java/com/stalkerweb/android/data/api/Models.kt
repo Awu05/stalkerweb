@@ -338,14 +338,27 @@ data class VodCacheStatus(
     val lastRefreshAt: Long? = null,
     val nextAt: Long? = null,
     val saved: VodCacheSaved = VodCacheSaved(),
+    // Lists being read again one by one (beyond a full pass), and the last that failed.
+    val refreshing: VodCacheRefreshing = VodCacheRefreshing(),
+    val lastError: VodCacheError? = null,
 )
+
+@JsonClass(generateAdapter = false)
+data class VodCacheRefreshing(val channels: Boolean = false, val categories: Int = 0)
+
+/** A saved list that couldn't be read again: [what] as the app names it ("Series → Reality"). */
+@JsonClass(generateAdapter = false)
+data class VodCacheError(val at: Long, val what: String = "", val message: String = "")
 
 @JsonClass(generateAdapter = false)
 data class VodCacheSaved(val movies: Int = 0, val series: Int = 0, val channels: Int = 0)
 
 /** How far the server has got reading its channel list (GET /api/channels/progress). */
 @JsonClass(generateAdapter = false)
-data class ChannelProgress(val loading: Boolean = false, val page: Int = 0, val totalPages: Int = 0, val channelCount: Int = 0)
+data class ChannelProgress(
+    val loading: Boolean = false, val page: Int = 0, val totalPages: Int = 0, val channelCount: Int = 0,
+    val refreshing: Boolean = false,   // read again behind the list in use (Live TV's "Updating channels…")
+)
 
 @JsonClass(generateAdapter = false)
 data class ProfilesResponse(

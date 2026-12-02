@@ -47,6 +47,8 @@ data class ChannelUiState(
     val hideFlaky: Boolean = false,
     val favoritesOpen: Boolean = true,
     val loading: Boolean = true,
+    // The server is reading the channel list again behind this one ("Updating channels…").
+    val updating: Boolean = false,
     val error: String? = null,
     // The backend answered 503 "not connected to a portal": point at the Portal screen.
     val portalNotConnected: Boolean = false,
@@ -128,7 +130,7 @@ class ChannelViewModel(
                 if (e != null && retriesWhileWaking(e, attempt)) { attempt++; continue }
                 result.onSuccess { (list, logos, groups) ->
                     _state.value = _state.value.copy(channels = list.channels, logoMap = logos, groups = groups, loading = false)
-                    if (list.refetch) followLoad()
+                    if (list.refetch) followLoad() else followRefresh()
                 }.onFailure { err ->
                     val notConnected = err is HttpException && err.code() == 503
                     val body = if (notConnected) runCatching { (err as HttpException).response()?.errorBody()?.string() }.getOrNull() else null
@@ -165,6 +167,28 @@ class ChannelViewModel(
     // few seconds until it's in — a loop's requests (ApiClient.kt Background).
     // It asks the cheap progress every 3 s, and downloads the whole list (thousands
     // of channels) at most every 10 s and once it's done (fetchListNow).
+    // The server reading its channel list again behind the one listed ("Updating
+    // channels…"): asked every 10 s in the background, then the new list once it's done.
+    private var refreshJob: kotlinx.coroutines.Job? = null
+    private fun followRefresh() {
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
+            var p = runCatching { live.channelProgress() }.getOrNull() ?: return@launch
+            if (!p.refreshing) return@launch
+            _state.value = _state.value.copy(updating = true)
+            try {
+                while (p.refreshing) {
+                    kotlinx.coroutines.delay(10_000)
+                    p = runCatching { live.channelProgress() }.getOrNull() ?: continue
+                }
+                val list = runCatching { live.loadChannels(background = true) }.getOrNull()
+                if (list != null && list.channels.isNotEmpty()) _state.value = _state.value.copy(channels = list.channels)
+            } finally {
+                _state.value = _state.value.copy(updating = false)
+            }
+        }
+    }
+
     private suspend fun followLoad() {
         var fetchedAt = System.currentTimeMillis()   // the list was just fetched (still loading)
         repeat(40) {

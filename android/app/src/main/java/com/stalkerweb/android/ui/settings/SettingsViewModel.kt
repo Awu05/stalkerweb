@@ -121,7 +121,8 @@ class SettingsViewModel(
             while (isActive) {
                 val s = runCatching { settings.vodCache() }.getOrNull() ?: return@launch
                 _state.value = _state.value.copy(vodCache = s)
-                if (!s.running || _state.value.tab != "connection") return@launch
+                val busy = s.running || s.refreshing.channels || s.refreshing.categories > 0
+                if (!busy || _state.value.tab != "connection") return@launch
                 delay(2000)
             }
         }

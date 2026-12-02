@@ -113,6 +113,9 @@ fun AppShell(
             while (true) { vm.refreshStatus(); delay(STATUS_POLL_MS) }
         }
     }
+    // A saved list that couldn't be refreshed (found by the status check): said once, in a toast.
+    val toastContext = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(vm) { vm.messages.collect { android.widget.Toast.makeText(toastContext, it, android.widget.Toast.LENGTH_LONG).show() } }
 
     val sections = buildList {
         add(CHANNELS)

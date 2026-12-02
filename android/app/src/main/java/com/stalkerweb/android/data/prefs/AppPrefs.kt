@@ -30,6 +30,12 @@ class AppPrefs(context: Context) {
         get() = prefs.getString(KEY_SHARE_TOKEN, null)
         set(value) = prefs.edit().putString(KEY_SHARE_TOKEN, value).apply()
 
+    // When the newest saved-list refresh failure this device has shown happened
+    // (a toast, or Solo's notification): each one is said once.
+    var refreshErrorSeen: Long
+        get() = prefs.getLong(KEY_REFRESH_ERROR_SEEN, 0L)
+        set(value) = prefs.edit().putLong(KEY_REFRESH_ERROR_SEEN, value).apply()
+
     // The viewer this device watches as (Settings → Viewers on the web), sent as
     // X-Viewer. Cleared when the server or access key changes, or the viewer is
     // deleted — then "Who's watching?" asks again.
@@ -309,6 +315,7 @@ class AppPrefs(context: Context) {
         private const val KEY_SERVER_URL      = "server_url"
         private const val KEY_ACCESS_KEY      = "access_key"
         private const val KEY_SHARE_TOKEN     = "share_token"
+        private const val KEY_REFRESH_ERROR_SEEN = "refresh_error_seen"
         private const val KEY_VIEWER_ID       = "viewer_id"
         private const val KEY_ACCESS_REJECTED = "access_rejected_message"
         private const val KEY_CHANNELS_VIEWER = "channel_cache_viewer"
