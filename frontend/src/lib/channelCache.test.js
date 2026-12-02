@@ -20,3 +20,15 @@ describe('keepLists', () => {
     expect(keepLists(shown, { channels: [], loading: true })).toEqual({ channels: shown.channels, loading: true })
   })
 })
+
+// While the server loads thousands of channels, the whole list is fetched again
+// at most every 10 s (and once at the end), not on every page it reads.
+describe('shouldRefetch', () => {
+  it('fetches the first time, then every 10 s while loading, and at the end', async () => {
+    const { shouldRefetch } = await import('./channelCache')
+    expect(shouldRefetch(0, 500, true)).toBe(true)
+    expect(shouldRefetch(1000, 9000, true)).toBe(false)
+    expect(shouldRefetch(1000, 11000, true)).toBe(true)
+    expect(shouldRefetch(1000, 1001, false)).toBe(true)
+  })
+})

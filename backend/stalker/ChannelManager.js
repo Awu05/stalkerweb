@@ -15,10 +15,20 @@ const TAG = 'ChannelManager';
 // to cover a client's probe-then-open double fetch and a quick re-zap; short
 // enough that a channel left alone re-tokenizes on the next play.
 const RESOLVED_TTL_MS = 60_000;
+// A saved channel list this old is read again behind it (the daily job reads it too).
+const CHANNEL_LIST_FRESH_MS = 24 * 60 * 60 * 1000;
 
 class ChannelManager {
-  constructor(client, dataDir = null) {
+  constructor(client, dataDir = null, { store = null, now = Date.now, retryBackoffMs = 3000, tracker = null } = {}) {
     this.client = client;
+    this.tracker = tracker;   // vod/RefreshTracker: a reload under way ('live'), and whether the last failed
+    // The last complete channel list and genres on disk (vod/VodListStore,
+    // 'live'), served at once on connect or wake; read again behind it when old.
+    this.store = store;
+    this._now = now;
+    this._retryBackoffMs = retryBackoffMs;
+    this._refreshPromise = null;
+    this._lastLoadComplete = false;
     this._healthFile      = dataDir ? path.join(dataDir, 'stream-health.json') : null;
     this._healthSaveTimer = null;
     this._channels = [];
@@ -60,7 +70,8 @@ class ChannelManager {
     }, 2000);
   }
 
-  getProgress() { return { ...this._progress }; }
+  // refreshing: the list is being read again behind the one listed (refreshChannels).
+  getProgress() { return { ...this._progress, refreshing: !!this._refreshPromise }; }
 
   // ── Stream health tracking ────────────────────────────────────────────────────
   recordStreamError(uniqueId) {
@@ -115,19 +126,88 @@ class ChannelManager {
   // Deduplicates concurrent calls — only one fetch runs at a time.
   // Callers that arrive while a load is in progress wait on the same promise
   // instead of resetting _channels and starting a second concurrent fetch.
+  //
+  // Nothing in memory yet and a saved list: that list, at once (read again
+  // behind it once CHANNEL_LIST_FRESH_MS old). Else the portal, page by page;
+  // a complete load is saved.
   loadChannels() {
-    if (!this._loadChannelsPromise) {
-      this._loadChannelsPromise = this._doLoadChannels().finally(() => {
-        this._loadChannelsPromise = null;
-      });
-    }
+    if (this._loadChannelsPromise) return this._loadChannelsPromise;
+    if (!this._channels.length && this._fromStore()) return Promise.resolve(this._channels);
+    this._loadChannelsPromise = this._doLoadChannels()
+      .then((list) => { if (this._lastLoadComplete) this._save(); return list; })
+      .finally(() => { this._loadChannelsPromise = null; });
     return this._loadChannelsPromise;
+  }
+
+  // The saved list and genres put in place; false when there's none.
+  _fromStore() {
+    const saved = this.store?.get('live', 'channels');
+    if (!saved?.items?.length) return false;
+    this._setList(saved.items, this.store.get('live', 'groups')?.items ?? this._groups);
+    log.info(TAG, `channel list: ${saved.items.length} saved channels`);
+    if (this._now() - saved.savedAt >= CHANNEL_LIST_FRESH_MS) {
+      this.refreshChannels().catch((e) => log.warn(TAG, `channel refresh: ${e.message}`));
+    }
+    return true;
+  }
+
+  _save() {
+    this.store?.save('live', 'channels', this._channels, this._now());
+    this.store?.save('live', 'groups', this._groups, this._now());
+  }
+
+  // A whole list and its genres put in place at once, with their lookups.
+  _setList(channels, groups) {
+    this._channels = channels;
+    this._groups = groups;
+    this._genreMap = new Map(groups.map((g) => [String(g.id), g.name]));
+    this._channelIndex = new Map(channels.map((c) => [String(c.uniqueId), c]));
+    this._legacyIndex  = new Map(channels
+      .filter((c) => c.legacyId && c.legacyId !== c.uniqueId)
+      .map((c) => [String(c.legacyId), c]));
+    this._progress = { loading: false, page: 0, totalPages: 0, channelCount: channels.length };
+  }
+
+  /**
+   * Reads the channel list again from the portal, on the side: the current
+   * list stays listed (and playable) meanwhile, and is replaced — and saved —
+   * only when every page came back and the new list isn't empty. One at a time.
+   * @returns {Promise<object[]>} the list in use afterwards
+   */
+  refreshChannels() {
+    if (this._refreshPromise) return this._refreshPromise;
+    // The first load still running: that's the fresh list — a second full read
+    // alongside would only double the portal's load (and its rate limit).
+    if (this._loadChannelsPromise) return this._loadChannelsPromise;
+    this.tracker?.start('live');
+    this._refreshPromise = (async () => {
+      const shadow = new ChannelManager(this.client, null, { retryBackoffMs: this._retryBackoffMs });
+      let list;
+      try {
+        list = await shadow._doLoadChannels();
+      } catch (e) {
+        this.tracker?.failed('live', e.message);
+        throw e;
+      }
+      if (shadow._lastLoadComplete) {
+        this._setList(list, shadow._groups);
+        this._save();
+        this.tracker?.done('live');
+        log.info(TAG, `channel list refreshed: ${list.length} channels`);
+      } else {
+        this.tracker?.failed('live', list.length ? 'some pages failed' : 'the portal sent no channels');
+        log.warn(TAG, 'channel refresh incomplete — keeping the current list');
+      }
+      return this._channels;
+    })().finally(() => { this._refreshPromise = null; });
+    return this._refreshPromise;
   }
 
   // Mirrors ChannelManager::LoadChannels()
   // First calls GetAllChannels to seed, then pages through GetOrderedList.
   async _doLoadChannels() {
     const t0 = Date.now();
+    this._lastLoadComplete = false;
     this._channels = [];
     this._channelIndex = new Map();   // reset so stale entries don't linger during reload
     this._legacyIndex  = new Map();
@@ -162,7 +242,7 @@ class ChannelManager {
     const MAX_CONCURRENT     = 3;
     const RETRY_CONCURRENCY  = 2;   // ease portal contention on the retry passes
     const MAX_RETRY_ROUNDS   = 2;
-    const RETRY_BACKOFF_MS   = 3000; // × round — give a rate-limited portal room
+    const RETRY_BACKOFF_MS   = this._retryBackoffMs; // × round — give a rate-limited portal room
 
     let totalItems = 0, pagesOk = 0, pagesFailed = 0, maxPages = 0;
 
@@ -223,6 +303,8 @@ class ChannelManager {
       }
       pagesFailed = failed.length;
       pagesOk     = maxPages - pagesFailed;
+      // Worth saving (and swapping in, on a refresh): every page, and something in it.
+      this._lastLoadComplete = pagesFailed === 0;
     }
 
     // Deduplicate by uniqueId
@@ -252,6 +334,7 @@ class ChannelManager {
       const s = this._channels[0];
       log.debug(TAG, `channel load: sample channel name=${s.name} genreId=${JSON.stringify(s.genreId)} genre=${JSON.stringify(s.genre)}`);
     }
+    if (!this._channels.length) this._lastLoadComplete = false;   // an empty list is never kept
     return this._channels;
   }
 

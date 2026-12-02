@@ -13,6 +13,8 @@ const SessionManager = require('../stalker/SessionManager');
 const ChannelManager = require('../stalker/ChannelManager');
 const GuideManager   = require('../stalker/GuideManager');
 const VodManager     = require('../stalker/VodManager');
+const { VodListStore } = require('../vod/VodListStore');
+const path = require('path');
 const { createIdentity } = require('../stalker/identity');
 const { DEVICE_PROFILE } = require('../stalker/deviceProfile');
 const CacheManager = require('../cache/CacheManager');
@@ -158,9 +160,14 @@ module.exports = function authModule(appState, config, { connectOnce } = {}) {
       cache.saveToken(portalUrl, newToken);
     });
 
-    const channelManager = new ChannelManager(client, config.dataDir);
+    // The last complete channel list and each VOD category's titles, saved per
+    // portal and MAC: Live TV, Movies and Series open at once (vod/VodListStore).
+    const savedLists     = new VodListStore(path.join(config.dataDir, 'cache', 'vod'), portalUrl, mac);
+    const tracker        = appState.listRefresh;   // re-reads under way, and the last that failed
+    tracker?.setScope(savedLists.dir);             // another portal or MAC: its own (a wake keeps them)
+    const channelManager = new ChannelManager(client, config.dataDir, { store: savedLists, tracker });
     const guideManager   = new GuideManager(client, `${config.dataDir}/cache`);
-    const vodManager     = new VodManager(client);
+    const vodManager     = new VodManager(client, { store: savedLists, tracker });
 
     // Persist config before auth so settings survive a failed attempt or restart.
     // Spread existing config first so stalker_HASH token entries are preserved.

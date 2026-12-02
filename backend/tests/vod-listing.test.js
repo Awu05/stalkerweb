@@ -27,10 +27,12 @@ describe('VOD titles', () => {
 })
 
 describe('GET /api/vod/listing', () => {
-  let server, base
+  let server, base, appState
   beforeAll(async () => {
-    const appState = {
+    const { RefreshTracker } = await import('../vod/RefreshTracker.js')
+    appState = {
       sessionManager: { isAuthenticated: () => true },
+      listRefresh: new RefreshTracker(),
       vodManager: Object.assign(new VodManager(portal(), { pageGapMs: 10 }), { resolveScreenshot: () => null }),
     }
     appState.vodManager.getCategories = async (t) => { if (t === 'series') throw new Error('none'); return [{ id: '5', title: 'Action' }] }
@@ -59,5 +61,14 @@ describe('GET /api/vod/listing', () => {
     const r = await (await fetch(`${base}&from=0`)).json()
     expect(r).toMatchObject({ complete: true, total: 30, loaded: 30 })
     expect(r.items).toHaveLength(30)
+  })
+
+  // The VOD page's "Updating…": a listing says when its category is being read again.
+  it('says refreshing while the category is read again, and not after', async () => {
+    const url = `${base}&from=0`
+    appState.listRefresh.start('vod:5')
+    expect((await (await fetch(url)).json()).refreshing).toBe(true)
+    appState.listRefresh.done('vod:5')
+    expect((await (await fetch(url)).json()).refreshing).toBe(false)
   })
 })

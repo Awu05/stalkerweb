@@ -2,6 +2,7 @@ package com.stalkerweb.android.data.repo
 
 import com.stalkerweb.android.data.api.VodCategory
 import com.stalkerweb.android.data.api.VodItem
+import java.text.CollationKey
 import java.text.Collator
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -94,19 +95,47 @@ private fun compareChunks(xs: List<String>, ys: List<String>): Int {
     return xs.size - ys.size
 }
 
+// A name chunk ready to compare: a digit run by its value, anything else (and
+// a digit run against a word) by its collation key — what compareChunks does,
+// worked out once per title instead of on every comparison.
+private class ChunkKey(val digits: String?, val key: CollationKey)
+
+private fun keysOf(name: String, by: Collator): List<ChunkKey> =
+    chunksOf(name).map { c -> ChunkKey(if (c[0].isDigit()) c.trimStart('0') else null, by.getCollationKey(c)) }
+
+// Sorting and the filter choices run off the main thread (VodViewModel), several
+// at once while typing: each takes its own copy of the collator (an ICU one on
+// Android, not documented as safe to share between threads).
+private fun ownCollator(): Collator = collator.clone() as Collator
+
+private fun compareKeys(xs: List<ChunkKey>, ys: List<ChunkKey>): Int {
+    for (i in 0 until minOf(xs.size, ys.size)) {
+        val x = xs[i]; val y = ys[i]
+        val dx = x.digits; val dy = y.digits
+        val c = if (dx != null && dy != null) {
+            if (dx.length != dy.length) dx.length - dy.length else dx.compareTo(dy)
+        } else x.key.compareTo(y.key)
+        if (c != 0) return c
+    }
+    return xs.size - ys.size
+}
+
 /** "name": A–Z; "added": newest first, undated titles last by name. */
-fun sortVodItems(items: List<VodItem>, sort: String): List<VodItem> =
-    // Each title's name chunks and date worked out once, not on every comparison.
-    items.map { Triple(it, chunksOf(it.name), if (sort == "added") parseAdded(it.added) else null) }
+fun sortVodItems(items: List<VodItem>, sort: String): List<VodItem> {
+    // Each title's name keys and date worked out once, not on every comparison
+    // (Series → All sorts thousands of titles).
+    val by = ownCollator()
+    return items.map { Triple(it, keysOf(it.name, by), if (sort == "added") parseAdded(it.added) else null) }
         .sortedWith { (_, na, ta), (_, nb, tb) ->
             when {
-                ta == null && tb == null -> compareChunks(na, nb)
+                ta == null && tb == null -> compareKeys(na, nb)
                 ta == null -> 1
                 tb == null -> -1
                 else -> tb.compareTo(ta)
             }
         }
         .map { it.first }
+}
 
 /** The titles passing every filter. [watched]: ids started or finished; [search]: part of the name. */
 fun applyVodFilters(items: List<VodItem>, f: VodFilterState, watched: Set<String>, search: String, now: Long = System.currentTimeMillis()): List<VodItem> {
@@ -143,7 +172,7 @@ fun filterOptions(items: List<VodItem>): FilterOptions {
     }
     val yearChoices = if (years.size <= MAX_SINGLE_YEARS) years.sortedDescending().map { it.toString() }
                       else decades.sortedByDescending(::decadeRank)
-    return FilterOptions(genres.sortedWith(collator), yearChoices, hasRating, hasHD, hasAdded)
+    return FilterOptions(genres.sortedWith(ownCollator()), yearChoices, hasRating, hasHD, hasAdded)
 }
 
 // ── Categories ────────────────────────────────────────────────────────────────

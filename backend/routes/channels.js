@@ -35,7 +35,8 @@ module.exports = function channelRoutes(appState) {
     if (refresh === '1') {
       if (!progress.loading) {
         log.info(TAG, 'refresh requested — starting background reload');
-        channelManager.loadChannels()
+        // With channels listed, reload on the side (they stay listed); else load as usual.
+        (channelManager.getChannels().length ? channelManager.refreshChannels() : channelManager.loadChannels())
           .catch(e => log.error(TAG, `refresh reload failed: ${e.message}`));
       } else {
         log.debug(TAG, 'refresh requested but load already in progress — ignoring');

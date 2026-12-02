@@ -1059,6 +1059,7 @@ export default function VodPage() {
           note={isAllCategory ? 'Pick a category to filter — "All" is the whole catalog.'
             : listing.error ? listing.error
             : listing.partial ? "Some titles couldn't be read — try again in a few minutes."
+            : filtering && listing.complete && listing.refreshing ? 'Updating… the titles stay as they are until the new list is in.'
             : null}
         />
 

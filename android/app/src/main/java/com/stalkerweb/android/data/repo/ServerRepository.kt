@@ -10,6 +10,7 @@ import com.stalkerweb.android.data.api.SetActiveProfileRequest
 import com.stalkerweb.android.data.api.SettingsResponse
 import com.stalkerweb.android.data.api.StalkerApi
 import com.stalkerweb.android.data.api.StatusResponse
+import com.stalkerweb.android.data.api.VodCacheError
 import com.stalkerweb.android.data.api.background
 import com.stalkerweb.android.data.prefs.AppPrefs
 
@@ -48,6 +49,17 @@ class ServerRepository(private val prefs: AppPrefs, private val apis: ApiProvide
     /** Another StalkerWeb server's IPTV connections, read to copy into Solo (CopyConnections.kt); throws when it can't. */
     suspend fun profilesFrom(url: String, accessKey: String?): List<Profile> =
         StalkerApi.create(url, accessKey?.trim()?.ifEmpty { null }).getProfiles().profiles
+
+    /**
+     * A saved-list refresh failure this device hasn't shown yet (VodCacheText.kt
+     * newRefreshError), marked shown; null when there's none, or the server
+     * can't say. Asked in the background: it never wakes the server.
+     */
+    suspend fun newRefreshFailure(): VodCacheError? {
+        val status = runCatching { apis.get().getVodCache(background(true)) }.getOrNull() ?: return null
+        // Shown here only if Solo's notification (or an earlier toast) hasn't said it already.
+        return newRefreshError(status, prefs.refreshErrorMark.get())?.takeIf { prefs.refreshErrorMark.advance(it.at) }
+    }
 
     /** This app's own connections; throws when they can't be read (unlike getProfiles, which says "none"). */
     suspend fun ownProfiles(): List<Profile> = apis.get().getProfiles().profiles

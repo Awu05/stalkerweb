@@ -11,6 +11,7 @@ import com.stalkerweb.android.data.api.SettingsUpdate
 import com.stalkerweb.android.data.api.StatusResponse
 import com.stalkerweb.android.data.api.ViewerFiltersRequest
 import com.stalkerweb.android.data.api.ViewerSummary
+import com.stalkerweb.android.data.api.VodCacheStatus
 import com.stalkerweb.android.data.api.toApiError
 import com.stalkerweb.android.data.prefs.AppPrefs
 import com.stalkerweb.android.data.repo.FiltersToSave
@@ -43,6 +44,7 @@ data class SettingsState(
     val stripWords: List<String> = emptyList(),
     val activity: ActivityResponse? = null,
     val activityError: String? = null,
+    val vodCache: VodCacheStatus? = null,            // Movies & series (connection tab)
     val busy: Boolean = false,
 )
 
@@ -96,7 +98,10 @@ class SettingsViewModel(
                         runCatching { settings.portalCategories("vod") }.onSuccess { _state.value = _state.value.copy(movieCategories = it) }
                         runCatching { settings.portalCategories("series") }.onSuccess { _state.value = _state.value.copy(seriesCategories = it) }
                     }
-                    "connection" -> _state.value = _state.value.copy(profiles = server.getProfiles(), status = server.testConnection(), settings = settings.settings())
+                    "connection" -> {
+                        watchVodCache()   // on its own: the card works with the portal asleep
+                        _state.value = _state.value.copy(profiles = server.getProfiles(), status = server.testConnection(), settings = settings.settings())
+                    }
                     "links", "playback" -> _state.value = _state.value.copy(settings = settings.settings())
                     "logos" -> _state.value = _state.value.copy(logos = settings.logos(), stripWords = settings.stripWords())
                 }
@@ -105,6 +110,31 @@ class SettingsViewModel(
     }
 
     private fun say(e: Throwable) { _messages.tryEmit(e.toApiError().message ?: "Something went wrong") }
+
+    // ── Movies & series: the server's saved lists ────────────────────────────
+    private var vodCacheJob: Job? = null
+
+    /** Reads the status, and again every 2 s while a refresh runs (on this tab). */
+    private fun watchVodCache() {
+        vodCacheJob?.cancel()
+        vodCacheJob = viewModelScope.launch {
+            while (isActive) {
+                val s = runCatching { settings.vodCache() }.getOrNull() ?: return@launch
+                _state.value = _state.value.copy(vodCache = s)
+                val busy = s.running || s.refreshing.channels || s.refreshing.categories > 0
+                if (!busy || _state.value.tab != "connection") return@launch
+                delay(2000)
+            }
+        }
+    }
+
+    fun refreshVodCache() {
+        viewModelScope.launch {
+            runCatching { settings.refreshVodCache() }
+                .onSuccess { _state.value = _state.value.copy(vodCache = it); watchVodCache() }
+                .onFailure(::say)
+        }
+    }
 
     private fun act(done: String? = null, call: suspend () -> Unit) {
         viewModelScope.launch {

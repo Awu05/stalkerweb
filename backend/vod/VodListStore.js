@@ -1,0 +1,109 @@
+'use strict';
+
+// Each VOD category's last complete title list, kept on disk so Movies and
+// Series (and their added "All") open at once — after an hour, after a
+// restart — while the portal is re-read behind them (VodManager, VodRefresher).
+//
+// One folder per portal and MAC (another connection never reads this one's
+// titles), one file per category, plus meta.json for the last full refresh.
+// Files are written whole (a .tmp, then renamed), and one that can't be read
+// counts as not saved.
+
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const log = require('../logger');
+const TAG = 'VodListStore';
+
+const fileOf = (type, categoryId) => `${type}-${encodeURIComponent(String(categoryId))}.json`;
+const META = 'meta.json';
+
+class VodListStore {
+  constructor(dir, portal, mac) {
+    const key = crypto.createHash('sha1').update(`${String(portal).trim()}|${String(mac).trim().toUpperCase()}`).digest('hex').slice(0, 16);
+    this.dir = path.join(dir, key);
+    this._lists = new Map();   // file name → { items, savedAt } | null (read once)
+    this._metaCache = null;    // meta.json, read once
+  }
+
+  _read(name) {
+    if (this._lists.has(name)) return this._lists.get(name);
+    let value = null;
+    try {
+      const raw = JSON.parse(fs.readFileSync(path.join(this.dir, name), 'utf8'));
+      if (Array.isArray(raw?.items) && Number.isFinite(raw?.savedAt)) value = { items: raw.items, savedAt: raw.savedAt };
+    } catch (e) {
+      if (e.code !== 'ENOENT') log.warn(TAG, `${name}: not readable (${e.message}) — read again from the portal`);
+    }
+    this._lists.set(name, value);
+    return value;
+  }
+
+  _write(name, data) {
+    fs.mkdirSync(this.dir, { recursive: true });
+    const file = path.join(this.dir, name);
+    fs.writeFileSync(file + '.tmp', JSON.stringify(data));
+    fs.renameSync(file + '.tmp', file);
+  }
+
+  /** A category's saved list, { items, savedAt }, or null. */
+  get(type, categoryId) {
+    return this._read(fileOf(type, categoryId));
+  }
+
+  /** Keeps a complete list; a failed write is logged and changes nothing. */
+  save(type, categoryId, items, now = Date.now()) {
+    const name = fileOf(type, categoryId);
+    try {
+      this._write(name, { savedAt: now, items });
+      this._lists.set(name, { items, savedAt: now });
+      const meta = this._meta();
+      this._writeMeta({ ...meta, counts: { ...meta.counts, [name]: items.length } });
+    } catch (e) {
+      log.warn(TAG, `${name}: couldn't save (${e.message})`);
+    }
+  }
+
+  // meta.json: { lastFullRefreshAt, counts: { file → titles } } — the counts
+  // kept as lists are saved, so the Settings card never parses the lists.
+  _meta() {
+    if (this._metaCache) return this._metaCache;
+    let meta = {};
+    try { meta = JSON.parse(fs.readFileSync(path.join(this.dir, META), 'utf8')) ?? {}; } catch { /* none yet, or unreadable */ }
+    this._metaCache = { lastFullRefreshAt: Number.isFinite(meta.lastFullRefreshAt) ? meta.lastFullRefreshAt : null, counts: meta.counts && typeof meta.counts === 'object' ? meta.counts : {} };
+    return this._metaCache;
+  }
+
+  _writeMeta(meta) {
+    this._write(META, meta);
+    this._metaCache = meta;
+  }
+
+  /** Titles saved per section, and live channels (their genres aren't counted). */
+  counts() {
+    const out = { vod: 0, series: 0, live: 0 };
+    for (const [name, n] of Object.entries(this._meta().counts)) {
+      if (!Number.isFinite(n)) continue;
+      if (name === fileOf('live', 'channels')) { out.live += n; continue; }
+      const type = name.slice(0, name.indexOf('-'));
+      if (type === 'vod' || type === 'series') out[type] += n;
+    }
+    return out;
+  }
+
+  /** Titles saved for one category (0 when none), from meta.json. */
+  countOf(type, categoryId) {
+    const n = this._meta().counts[fileOf(type, categoryId)];
+    return Number.isFinite(n) ? n : 0;
+  }
+
+  lastFullRefreshAt() {
+    return this._meta().lastFullRefreshAt;
+  }
+
+  setLastFullRefreshAt(ts) {
+    try { this._writeMeta({ ...this._meta(), lastFullRefreshAt: ts }); } catch (e) { log.warn(TAG, `meta: couldn't save (${e.message})`); }
+  }
+}
+
+module.exports = { VodListStore };

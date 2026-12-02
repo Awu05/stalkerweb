@@ -38,11 +38,22 @@ const LISTING_TTL_MS      = 60 * 60 * 1000;
 const LISTING_MAX_PAGES   = 150;   // ~2,100 titles per category
 const LISTING_PAGE_GAP_MS = 150;
 const PARTIAL_LISTING_TTL_MS = 2 * 60 * 1000;
+// A saved list (vod/VodListStore) is served whatever its age; once this old,
+// it is read again from the portal behind it.
+const VOD_LIST_FRESH_MS = 24 * 60 * 60 * 1000;
 
 class VodManager {
-  constructor(client, { pageGapMs = LISTING_PAGE_GAP_MS } = {}) {
+  constructor(client, { pageGapMs = LISTING_PAGE_GAP_MS, store = null, now = Date.now, tracker = null } = {}) {
     this.client = client;
     this._pageGapMs = pageGapMs;
+    this.store = store;            // each category's last complete list on disk, or null
+    this.tracker = tracker;        // vod/RefreshTracker: re-reads under way, and the last that failed
+    this._now = now;
+    this._refreshes = new Map();   // `${type}:${categoryId}` → the re-read under way
+    // Stale saved lists read again in the background, one category at a time:
+    // opening "All" with every list old mustn't walk them all at once.
+    this._background = Promise.resolve();
+    this._queued = new Set();
     this._linkCache = new Map(); // `${videoId}:${series}` → { url, ts }
     this._categoryCache = new Map(); // type → { value, ts } | { pending }
     this._listingCache = new Map();  // `${type}:${categoryId}` → { value, ts } | { pending }
@@ -147,22 +158,121 @@ class VodManager {
   // order with a pause between them; a page that fails after the first ends
   // the walk with what was read so far, and that partial list is kept only
   // briefly so the next request tries again.
+  //
+  // A saved list (the store) answers at once, whatever its age — and once it
+  // is VOD_LIST_FRESH_MS old, the category is read again behind it
+  // (refreshListing). A complete read is saved; a partial one never is.
   getAllItems(type, categoryId) {
     const key = `${type}:${categoryId}`;
+    const inMemory = this._peek(this._listingCache, key);
+    if (inMemory) return Promise.resolve(inMemory.items);
+    const saved = this._fromStore(type, categoryId);
+    if (saved) return Promise.resolve(saved.items);
     return this._cached(this._listingCache, key,
       (r) => (r.complete ? LISTING_TTL_MS : PARTIAL_LISTING_TTL_MS),
-      () => this._fetchAllItems(type, String(categoryId)),
+      () => this._fetchAllItems(type, String(categoryId)).then((r) => this._keep(type, categoryId, r)),
     ).then((r) => r.items);
   }
 
-  /** A category's titles if a fresh listing is cached, else undefined. */
-  peekAllItems(type, categoryId) {
-    return this._peek(this._listingCache, `${type}:${categoryId}`)?.items;
+  // The saved list, put in memory; a stale one starts its re-read.
+  _fromStore(type, categoryId) {
+    const saved = this.store?.get(type, categoryId);
+    if (!saved) return null;
+    const listing = { items: saved.items, complete: true };
+    this._listingCache.set(`${type}:${categoryId}`, { value: listing, ts: Date.now(), ttl: LISTING_TTL_MS });
+    if (this._now() - saved.savedAt >= VOD_LIST_FRESH_MS) this._refreshBehind(type, categoryId);
+    return listing;
   }
 
-  /** A fresh cached listing as { items, complete }, else undefined. */
+  // Queues a background re-read (one at a time, each category once).
+  // Counted as being read again from now (the page's "Updating…" shows on the
+  // answer that serves the old list), not only once its turn comes.
+  _refreshBehind(type, categoryId) {
+    const key = `${type}:${categoryId}`;
+    if (this._closed || this._queued.has(key)) return;
+    this._queued.add(key);
+    this.tracker?.start(key);
+    this._background = this._background
+      .then(() => {
+        if (this._closed) { this.tracker?.cancel(key); return null; }
+        return this.refreshListing(type, categoryId);
+      })
+      .catch((e) => log.warn(TAG, `refresh ${type}/${categoryId}: ${e.message}`))
+      .finally(() => this._queued.delete(key));
+  }
+
+  /**
+   * This connection is over (asleep, disconnected, another portal): re-reads
+   * still queued are dropped — they'd read the portal through a session no
+   * longer in use — and no more are queued.
+   */
+  dispose() {
+    this._closed = true;
+    for (const key of this._queued) this.tracker?.cancel(key);
+  }
+
+  // Whether a read should be kept: complete, and not an empty answer where a
+  // saved list has titles (a portal hiccup mustn't empty a category for a day).
+  _worthKeeping(type, categoryId, r) {
+    if (!r.complete) return false;
+    return r.items.length > 0 || !this.store?.get(type, categoryId)?.items.length;
+  }
+
+  // A read worth keeping, saved.
+  _keep(type, categoryId, r) {
+    if (this._worthKeeping(type, categoryId, r)) this.store?.save(type, String(categoryId), r.items, this._now());
+    return r;
+  }
+
+  /**
+   * Reads a category again from the portal — past memory, its cached pages
+   * and its saved list — and keeps the result when complete. One read at a
+   * time per category: a second caller shares the first.
+   * @returns {Promise<{ items: object[], complete: boolean }>}
+   */
+  refreshListing(type, categoryId) {
+    const key = `${type}:${categoryId}`;
+    const running = this._refreshes.get(key);
+    if (running) return running;
+    for (const k of [...this._pageCache.keys()]) if (k.startsWith(key + ':')) this._pageCache.delete(k);
+    this.tracker?.start(key);
+    const read = this._fetchAllItems(type, String(categoryId))
+      .then((r) => {
+        if (this._worthKeeping(type, categoryId, r)) {
+          this._listingCache.set(key, { value: r, ts: Date.now(), ttl: LISTING_TTL_MS });
+          this.tracker?.done(key);
+        } else {
+          this.tracker?.failed(key, r.complete ? 'the portal sent no titles' : 'the portal stopped part-way');
+        }
+        return this._keep(type, categoryId, r);
+      }, (e) => {
+        this.tracker?.failed(key, e.message);
+        throw e;
+      })
+      .finally(() => this._refreshes.delete(key));
+    this._refreshes.set(key, read);
+    return read;
+  }
+
+  /** A category's name ('series:10' → "Reality") from the cached category lists, or null. Never asks the portal. */
+  categoryTitle(key) {
+    const [type, ...rest] = String(key).split(':');
+    const id = rest.join(':');
+    for (const t of [type, 'vod']) {
+      const hit = (this._peek(this._categoryCache, t) ?? []).find((c) => String(c.id) === id);
+      if (hit) return hit.title;
+    }
+    return null;
+  }
+
+  /** A category's titles if fresh in memory or saved, else undefined. */
+  peekAllItems(type, categoryId) {
+    return this.peekListing(type, categoryId)?.items;
+  }
+
+  /** A fresh listing as { items, complete }: in memory, else saved; else undefined. */
   peekListing(type, categoryId) {
-    return this._peek(this._listingCache, `${type}:${categoryId}`);
+    return this._peek(this._listingCache, `${type}:${categoryId}`) ?? this._fromStore(type, categoryId) ?? undefined;
   }
 
   /**
@@ -704,4 +814,5 @@ class VodManager {
   }
 }
 
+VodManager.VOD_LIST_FRESH_MS = VOD_LIST_FRESH_MS;
 module.exports = VodManager;

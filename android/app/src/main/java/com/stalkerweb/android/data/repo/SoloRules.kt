@@ -19,6 +19,7 @@ enum class SettingsCard(val tab: String) {
     AdultContent("viewers"),
     Server("connection"),
     IptvConnections("connection"),
+    VodCache("connection"),        // Movies & series: the server's saved lists, and Refresh now
     DeviceProfile("connection"),
     Links("links"),
     PlaybackGuide("playback"),

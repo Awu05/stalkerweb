@@ -30,6 +30,10 @@ class AppPrefs(context: Context) {
         get() = prefs.getString(KEY_SHARE_TOKEN, null)
         set(value) = prefs.edit().putString(KEY_SHARE_TOKEN, value).apply()
 
+    // The newest saved-list refresh failure this device has shown (a toast, or
+    // Solo's notification from its server's process): each one is said once.
+    val refreshErrorMark = SeenMark(java.io.File(context.filesDir, SeenMark.FILE))
+
     // The viewer this device watches as (Settings → Viewers on the web), sent as
     // X-Viewer. Cleared when the server or access key changes, or the viewer is
     // deleted — then "Who's watching?" asks again.

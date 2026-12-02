@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SystemUpdate
@@ -90,6 +91,8 @@ import com.stalkerweb.android.data.repo.viaLabel
 import com.stalkerweb.android.data.repo.FiltersToSave
 import com.stalkerweb.android.data.repo.filtersToSave
 import com.stalkerweb.android.data.repo.shownWith
+import com.stalkerweb.android.data.repo.vodCacheError
+import com.stalkerweb.android.data.repo.vodCacheLine
 import com.stalkerweb.android.data.repo.connectionNote
 import com.stalkerweb.android.data.repo.portalUsable
 import com.stalkerweb.android.data.repo.titleKey
@@ -432,6 +435,12 @@ private fun ConnectionTab(viewModel: SettingsViewModel, state: SettingsState, se
                     TipIconButton(label = "Delete ${p.name}", onClick = { deleting = p }) { Icon(Icons.Default.Delete, "Delete ${p.name}", tint = SwColors.Live) }
                 }
             }
+        }
+        if (shows(SettingsCard.VodCache)) Card("Movies, series & channels", "The channel list and each category's titles are saved on the server, so Live TV, Movies and Series open at once. They're read again from the portal every day while connected.") {
+            val cache = state.vodCache
+            Text(cache?.let { vodCacheLine(it, System.currentTimeMillis()) } ?: "Loading…", color = SwColors.Text)
+            cache?.let { vodCacheError(it, System.currentTimeMillis()) }?.let { Text(it, color = SwColors.Live, style = MaterialTheme.typography.bodySmall) }
+            OutlinedButton(onClick = viewModel::refreshVodCache, enabled = cache != null && !cache.running) { Icon(Icons.Default.Refresh, null); Text(" Refresh now") }
         }
         if (shows(SettingsCard.DeviceProfile)) Card("Device profile", "The STB identity sent to the portal — change it on the web.") {
             Text("Model: ${state.settings?.stbModel.orEmpty().ifBlank { "MAG250" }}", color = SwColors.Text)

@@ -86,18 +86,35 @@ module.exports = function vodRoutes(appState, config, { watchStore = null, skipS
   // portal: another connection's categories can have the same ids.
   const COMBINED_TTL_MS = 60 * 60 * 1000;
   const COMBINED_PARTIAL_TTL_MS = 2 * 60 * 1000;
-  const combined = new Map();   // `${portal}|${type}|${ids}` → { done, seen, current, complete, partial, at }
+  const combined = new Map();   // `${portal}|${type}|${ids}` → { done, seen, current, complete, partial, at, next }
   function combinedListing(type, ids) {
     const vm = appState.vodManager;
     const key = `${appState.client?.getBasePath?.() ?? ''}|${type}|${ids.join(',')}`;
     const old = combined.get(key);
-    const ttl = old?.partial ? COMBINED_PARTIAL_TTL_MS : COMBINED_TTL_MS;
-    if (old && (!old.complete || Date.now() - old.at < ttl)) return old;
-    const c = { done: [], seen: new Set(), current: null, complete: false, partial: false, at: Date.now() };
+    // A new one put together on the side is ready: it takes the old one's place, whole.
+    if (old?.next?.complete) { combined.set(key, old.next); return old.next; }
+    if (old && !old.complete) return old;
+    if (old) {
+      if (old.next) return old;
+      // Old (past its time), or a category of it saved anew (a re-read behind its
+      // saved list finished): put it together again on the side, serving the old
+      // one meanwhile — unchanged, so a page reading it on from where it was gets
+      // nothing shifted; it's told "refreshing" and reads it again once swapped.
+      const ttl = old.partial ? COMBINED_PARTIAL_TTL_MS : COMBINED_TTL_MS;
+      const newer = ids.some((id) => (vm?.store?.get(type, id)?.savedAt ?? 0) > old.at);
+      if (!newer && Date.now() - old.at < ttl) return old;
+      if (vm) old.next = buildCombined(vm, type, ids);
+      return old;
+    }
+    const c = buildCombined(vm, type, ids);
     combined.set(key, c);
+    return c;
+  }
+  function buildCombined(vm, type, ids) {
+    const c = { done: [], seen: new Set(), current: null, complete: false, partial: false, at: Date.now(), next: null };
     (async () => {
       for (const id of ids) {
-        if (appState.vodManager !== vm) { c.partial = true; break; }   // the connection changed
+        if (!vm || appState.vodManager !== vm) { c.partial = true; break; }   // the connection changed
         c.current = id;
         try {
           const items = await vm.getAllItems(type, id);
@@ -197,19 +214,24 @@ module.exports = function vodRoutes(appState, config, { watchStore = null, skipS
       screenshotUrl: item.screenshotUri ? vodManager.resolveScreenshot(item.screenshotUri) : null,
     }));
 
+    // refreshing: the category (or one of an added "All") is being read again
+    // behind its saved list — the page says "Updating…" and asks again.
+    const refreshingAny = (ids) => ids.some((id) => appState.listRefresh?.isRunning(`${type}:${id}`) ?? false)
+
     if (tabOfCombined(category)) {
-      const c = combinedListing(type, await combinedIds(tabOfCombined(category)));
+      const ids = await combinedIds(tabOfCombined(category));
+      const c = combinedListing(type, ids);
       // What's read so far: the categories done, then the one being read.
       const reading = c.current ? (vodManager.listingProgress(type, c.current)?.items ?? []).filter((i) => !c.seen.has(i.id)) : [];
       const items = [...c.done, ...reading];
       appState.touchActivity?.();
-      return res.json({ items: withImages(items.slice(from)), loaded: items.length, total: c.complete ? items.length : 0, complete: c.complete, partial: c.complete && c.partial });
+      return res.json({ items: withImages(items.slice(from)), loaded: items.length, total: c.complete ? items.length : 0, complete: c.complete, partial: c.complete && c.partial, refreshing: refreshingAny(ids) || !!c.next });
     }
 
     const done = vodManager.peekListing(type, category);
     if (done) {
       // partial: a page failed part-way; the rest is read again on a later visit.
-      return res.json({ items: withImages(done.items.slice(from)), loaded: done.items.length, total: done.items.length, complete: true, partial: !done.complete });
+      return res.json({ items: withImages(done.items.slice(from)), loaded: done.items.length, total: done.items.length, complete: true, partial: !done.complete, refreshing: refreshingAny([category]) });
     }
     const failKey = `${type}|${category}`;
     const failed = listingFailures.get(failKey);
@@ -438,6 +460,20 @@ module.exports = function vodRoutes(appState, config, { watchStore = null, skipS
   router.delete('/watch/list/:id', watchAnswer((req) => watchStore.removeFromList(req.viewer.id, portalOf(), req.params.id)));
   router.put('/watch/episodes/:key', watchAnswer((req) => watchStore.setEpisodeWatched(req.viewer.id, portalOf(), req.params.key, req.body?.watched === true)));
   router.put('/watch/list/:id/completed', watchAnswer((req) => watchStore.setListCompleted(req.viewer.id, portalOf(), req.params.id, req.body?.completed === true)));
+
+  // GET /api/vod/cache — the saved movie & series lists (vod/VodRefresher):
+  // { running, done, total, lastRefreshAt, nextAt, saved: { movies, series } }.
+  // POST /api/vod/cache/refresh — Refresh now (wakes an asleep server), answering
+  // the status at once. Not behind the session guard: the status needs no
+  // portal, and a refresh wakes the server itself.
+  const noRefresher = { running: false, done: 0, total: 0, lastRefreshAt: null, nextAt: null, saved: { movies: 0, series: 0, channels: 0 }, refreshing: { channels: false, categories: 0 }, lastError: null };
+  router.get('/cache', (req, res) => res.json(appState.vodRefresher?.status() ?? noRefresher));
+  router.post('/cache/refresh', (req, res) => {
+    const r = appState.vodRefresher;
+    if (!r) return res.json(noRefresher);
+    r.refreshNow().catch((e) => log.warn(TAG, `refresh now: ${e.message}`));
+    res.json(r.status());
+  });
 
   return router;
 };

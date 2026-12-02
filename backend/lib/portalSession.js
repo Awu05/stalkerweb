@@ -56,6 +56,7 @@ function dropSession(appState, { asleep } = {}) {
   appState.client = null;
   appState.channelManager = null;
   appState.guideManager = null;
+  appState.vodManager?.dispose?.();   // its queued background re-reads stop
   appState.vodManager = null;
   appState.identity = null;
   appState.channelsReady = null;

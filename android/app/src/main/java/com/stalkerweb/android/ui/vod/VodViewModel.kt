@@ -19,9 +19,21 @@ import com.stalkerweb.android.data.repo.nextVisibleCount
 import com.stalkerweb.android.data.repo.VodRepository
 import com.stalkerweb.android.data.repo.ViewerRepository
 import com.stalkerweb.android.data.repo.WatchRepository
+import com.stalkerweb.android.data.repo.FilterOptions
+import com.stalkerweb.android.data.repo.ListingAccumulator
+import com.stalkerweb.android.data.repo.applyVodFilters
+import com.stalkerweb.android.data.repo.filterOptions
+import com.stalkerweb.android.data.repo.shouldPublish
+import com.stalkerweb.android.data.repo.sortVodItems
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -42,6 +54,13 @@ data class ListingState(
     val total: Int = 0,
     val complete: Boolean = false,
     val error: String? = null,
+    val refreshing: Boolean = false,   // read again behind its saved list ("Updating…")
+)
+
+/** The whole listing as shown (whole-listing mode): filtered and sorted, and what the filters can offer. */
+data class VodView(
+    val filtered: List<VodItem> = emptyList(),
+    val options: FilterOptions = FilterOptions(emptyList(), emptyList(), hasRating = false, hasHD = false),
 )
 
 data class VodUiState(
@@ -58,6 +77,7 @@ data class VodUiState(
     val filters: VodFilterState = VodFilterState(),
     val sort: String = "name",
     val listing: ListingState = ListingState(),
+    val view: VodView = VodView(),              // the listing filtered and sorted, with its filter choices
     val visibleCount: Int = SHOW_STEP,
     // The seasons pop-up
     val seriesItem: VodItem? = null,
@@ -100,6 +120,33 @@ class VodViewModel(
 
     private val _state = MutableStateFlow(VodUiState(sort = prefs.vodSort))
     val state: StateFlow<VodUiState> = _state.asStateFlow()
+
+    // ── The whole listing as shown: filtered, sorted, and its filter choices ──
+    // Worked out here, off the main thread, and only when what it's made of
+    // changes (the titles taken in, the filters, the search, the sort, or what
+    // was watched); a newer change drops the result still being worked out.
+    private val watchedIds = MutableStateFlow<Set<String>>(emptySet())
+
+    /** What this viewer started or finished (the "Unwatched" filter), from the screen. */
+    fun setWatched(ids: Set<String>) { watchedIds.value = ids }
+
+    private class ViewInputs(val filtering: Boolean, val items: List<VodItem>, val filters: VodFilterState, val search: String, val sort: String)
+
+    init {
+        viewModelScope.launch {
+            _state.map { ViewInputs(it.filtering, it.listing.items, it.filters, it.search, it.sort) }
+                .distinctUntilChanged { a, b ->
+                    a.filtering == b.filtering && a.items === b.items && a.filters == b.filters && a.search == b.search && a.sort == b.sort
+                }
+                .combine(watchedIds) { inputs, watched -> inputs to watched }
+                .collectLatest { (i, watched) ->
+                    val view = if (!i.filtering) VodView() else withContext(Dispatchers.Default) {
+                        VodView(sortVodItems(applyVodFilters(i.items, i.filters, watched, i.search), i.sort), filterOptions(i.items))
+                    }
+                    _state.value = _state.value.copy(view = view)
+                }
+        }
+    }
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     /** Short messages for a toast ("Queued …"). */
@@ -251,16 +298,37 @@ class VodViewModel(
         listingJob?.cancel()
         _state.value = s.copy(listing = ListingState())
         listingJob = viewModelScope.launch {
+            // Series → All is thousands of titles in hundreds of batches: each batch adds only its new
+            // titles, and what's shown takes them in at most every 2 s (and at the end) — each time
+            // it does, the whole list is filtered and sorted again (the view, below, off the main thread).
+            var acc = ListingAccumulator()
+            var loaded = 0   // the server's count, not ours (ours drops repeats): where the next batch starts
+            var publishedAt = 0L
+            var wasRefreshing = false
             while (true) {
-                val have = _state.value.listing.items
-                // From the server's count, not ours: ours drops repeats.
-                val r = runCatching { vod.getListing(s.type, cat.id, _state.value.listing.loaded) }.getOrElse { e ->
+                val r = runCatching { vod.getListing(s.type, cat.id, loaded) }.getOrElse { e ->
                     if (e is CancellationException) throw e
-                    _state.value = _state.value.copy(listing = _state.value.listing.copy(error = e.toApiError().message, complete = true))
+                    _state.value = _state.value.copy(listing = ListingState(acc.items, loaded, _state.value.listing.total, true, e.toApiError().message))
                     return@launch
                 }
-                _state.value = _state.value.copy(listing = ListingState((have + r.items).distinctBy { it.id }, r.loaded, r.total, r.complete, r.error))
-                if (r.complete || r.error != null) return@launch
+                val added = acc.add(r.items)
+                loaded = r.loaded
+                val done = r.complete || r.error != null
+                val now = System.currentTimeMillis()
+                // Taken in only when something changed: a list being updated is asked about
+                // every 10 s, and re-sorting thousands of titles for nothing new is waste.
+                val changed = added > 0 || r.refreshing != _state.value.listing.refreshing || !_state.value.listing.complete
+                if (changed && shouldPublish(publishedAt, now, done)) {
+                    publishedAt = now
+                    _state.value = _state.value.copy(listing = ListingState(acc.items, r.loaded, r.total, r.complete, r.error, r.refreshing))
+                }
+                if (done) {
+                    // Being read again behind its saved list ("Updating…"): ask again in 10 s,
+                    // and read it again from the start once that's done, for the new titles.
+                    if (r.refreshing) { wasRefreshing = true; delay(10_000); continue }
+                    if (wasRefreshing) { wasRefreshing = false; acc = ListingAccumulator(); loaded = 0; publishedAt = 0L; continue }
+                    return@launch
+                }
                 delay(1200)
             }
         }

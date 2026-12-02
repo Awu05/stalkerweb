@@ -532,6 +532,9 @@ export default function ChannelsPage() {
 
         {/* Progress bar — self-polls so its frequent ticks don't re-render the grid */}
         {!loading && <ChannelLoadProgress active={backendLoading} onDone={handleLoadDone} />}
+        {!loading && !backendLoading && rawData?.refreshing && (
+          <p className="px-4 pb-2 text-xs text-[var(--color-muted)]">Updating channels… the list stays as it is until the new one is in.</p>
+        )}
 
         {!loading && error && (
           <div className="flex flex-col items-center justify-center gap-3 h-48 text-center">

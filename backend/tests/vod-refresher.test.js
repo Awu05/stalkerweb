@@ -1,0 +1,212 @@
+import { describe, it, expect, beforeEach } from 'vitest'
+import { createRequire } from 'module'
+
+const require = createRequire(import.meta.url)
+const { VodRefresher } = require('../vod/VodRefresher.js')
+
+const HOUR = 60 * 60 * 1000
+let clock, refreshed, appState, holds, failFor, store
+
+// A connection whose Movies are categories 1 and 2 and Series category 10.
+function connection() {
+  return {
+    getCategories: async (type) => (type === 'series' ? [{ id: '10', title: 'Reality' }] : [{ id: '1', title: 'Action' }, { id: '2', title: 'Drama' }]),
+    refreshListing: async (type, id) => {
+      refreshed.push(`${type}:${id}`)
+      if (holds) await holds
+      if (failFor === `${type}:${id}`) throw new Error('portal timeout')
+      return { items: [], complete: true }
+    },
+    store,
+  }
+}
+
+function makeStore() {
+  let last = null
+  return { lastFullRefreshAt: () => last, setLastFullRefreshAt: (t) => { last = t }, counts: () => ({ vod: 12340, series: 6921 }) }
+}
+
+beforeEach(() => {
+  clock = 1_000_000_000_000
+  refreshed = []
+  holds = null
+  failFor = null
+  store = makeStore()
+  appState = { asleep: false, wakes: 0, ensureSession: async () => { appState.wakes++; appState.asleep = false } }
+  appState.vodManager = connection()
+})
+
+const refresher = () => new VodRefresher({ appState, now: () => clock })
+
+// Every Movies and Series category read again each day while connected, or
+// on Refresh now, one at a time; never two passes at once.
+describe('VodRefresher', () => {
+  it('runs when connected and a day has passed', async () => {
+    const r = refresher()
+    await r.tick()
+    expect(refreshed).toEqual(['vod:1', 'vod:2', 'series:10'])
+    expect(r.status().lastRefreshAt).toBe(clock)
+  })
+
+  it('does not run again within the day', async () => {
+    const r = refresher()
+    await r.tick()
+    refreshed = []
+    clock += HOUR
+    await r.tick()
+    expect(refreshed).toEqual([])
+  })
+
+  it('asleep: waits, then runs after the wake', async () => {
+    appState.asleep = true
+    const r = refresher()
+    await r.tick()
+    expect(refreshed).toEqual([])
+    expect(appState.wakes).toBe(0)
+    appState.asleep = false
+    await r.tick()
+    expect(refreshed).toEqual(['vod:1', 'vod:2', 'series:10'])
+  })
+
+  it('not connected at all: nothing happens', async () => {
+    appState.vodManager = null
+    await refresher().tick()
+    expect(refreshed).toEqual([])
+  })
+
+  it('refreshNow wakes an asleep server and refreshes', async () => {
+    appState.asleep = true
+    await refresher().refreshNow()
+    expect(appState.wakes).toBe(1)
+    expect(refreshed).toEqual(['vod:1', 'vod:2', 'series:10'])
+  })
+
+  it('refreshNow while running does not start a second', async () => {
+    let release
+    holds = new Promise((r) => { release = r })
+    const r = refresher()
+    const first = r.refreshNow()
+    const second = r.refreshNow()
+    await new Promise((res) => setTimeout(res, 0))
+    release()
+    await Promise.all([first, second])
+    expect(refreshed).toEqual(['vod:1', 'vod:2', 'series:10'])
+  })
+
+  it('reports progress', async () => {
+    let release
+    holds = new Promise((r) => { release = r })
+    const r = refresher()
+    const pass = r.refreshNow()
+    await new Promise((res) => setTimeout(res, 0))
+    expect(r.status()).toMatchObject({ running: true, done: 0, total: 3 })
+    release()
+    await pass
+    expect(r.status()).toEqual({ running: false, done: 3, total: 3, lastRefreshAt: clock, nextAt: clock + 24 * HOUR, saved: { movies: 12340, series: 6921, channels: 0 }, refreshing: { channels: false, categories: 0 }, lastError: null })
+  })
+
+  // Review: asleep (the usual state) the card must still show what's saved.
+  it('asleep, the status still shows the last connection\'s saved lists', async () => {
+    const r = refresher()
+    await r.refreshNow()
+    appState.vodManager = null   // the idle timeout dropped the session
+    appState.asleep = true
+    expect(r.status()).toMatchObject({ lastRefreshAt: clock, saved: { movies: 12340, series: 6921 } })
+  })
+
+  it('a new connection does not inherit the last one\'s refresh time', async () => {
+    const r = refresher()
+    await r.refreshNow()
+    store = makeStore()          // another portal: nothing refreshed yet
+    appState.vodManager = connection()
+    expect(r.status().lastRefreshAt).toBeNull()
+  })
+
+  it('a pass refreshes the channels first', async () => {
+    appState.channelManager = { refreshChannels: async () => { refreshed.push('live') } }
+    const r = refresher()
+    await r.refreshNow()
+    expect(refreshed).toEqual(['live', 'vod:1', 'vod:2', 'series:10'])
+    expect(r.status()).toMatchObject({ done: 4, total: 4 })
+  })
+
+  it('counts saved channels for the card', async () => {
+    store.counts = () => ({ vod: 12340, series: 6921, live: 3210 })
+    expect(refresher().status().saved).toEqual({ movies: 12340, series: 6921, channels: 3210 })
+  })
+
+  it('says what is being read again, and the last failure by name', () => {
+    const { RefreshTracker } = require('../vod/RefreshTracker.js')
+    appState.listRefresh = new RefreshTracker({ now: () => clock })
+    appState.vodManager.categoryTitle = (key) => ({ 'series:10': 'Reality' })[key] ?? null
+    appState.listRefresh.start('live')
+    appState.listRefresh.start('vod:1')
+    appState.listRefresh.start('series:10')
+    appState.listRefresh.failed('series:10', 'portal timeout')
+    const s = refresher().status()
+    expect(s.refreshing).toEqual({ channels: true, categories: 1 })
+    expect(s.lastError).toEqual({ at: clock, what: 'Series → Reality', message: 'portal timeout' })
+  })
+
+  it('names a failed channel list, and an unknown category by its id', () => {
+    const { RefreshTracker } = require('../vod/RefreshTracker.js')
+    appState.listRefresh = new RefreshTracker({ now: () => clock })
+    appState.listRefresh.failed('live', 'some pages failed')
+    expect(refresher().status().lastError.what).toBe('Channels')
+    appState.listRefresh.failed('vod:77', 'x')
+    expect(refresher().status().lastError.what).toBe('Movies → category 77')
+  })
+
+  it('a category that fails is skipped', async () => {
+    failFor = 'vod:2'
+    const r = refresher()
+    await r.refreshNow()
+    expect(refreshed).toEqual(['vod:1', 'vod:2', 'series:10'])
+    expect(r.status().running).toBe(false)
+  })
+})
+
+describe('VodRefresher passes (review)', () => {
+  it('a pass where everything failed is not counted, and is tried again after an hour', async () => {
+    appState.vodManager.refreshListing = async (type, id) => { refreshed.push(`${type}:${id}`); throw new Error('portal down') }
+    const r = refresher()
+    await r.tick()
+    expect(r.status().lastRefreshAt).toBeNull()
+    refreshed = []
+    clock += 30 * 60 * 1000
+    await r.tick()
+    expect(refreshed).toEqual([])
+    clock += 31 * 60 * 1000
+    await r.tick()
+    expect(refreshed.length).toBe(3)
+  })
+
+  it('keeps the session up while a pass runs', async () => {
+    let touches = 0
+    appState.touchActivity = () => { touches++ }
+    await refresher().refreshNow()
+    expect(touches).toBeGreaterThanOrEqual(3)
+  })
+})
+
+// Minor review points: a portal keeping its shows in the movie section (no
+// series section) — the card counts and names them as series.
+describe('VodRefresher on a portal without a series section', () => {
+  it('counts and names the show categories as series', async () => {
+    const counts = { 'vod:1': 100, 'vod:2': 40 }
+    store.countOf = (type, id) => counts[`${type}:${id}`] ?? 0
+    store.counts = () => ({ vod: 140, series: 0, live: 7 })
+    appState.vodManager.getCategories = async (type) => {
+      if (type === 'series') throw new Error('no series section')
+      return [{ id: '1', title: 'Action' }, { id: '2', title: 'TV SHOWS' }]
+    }
+    appState.vodManager.categoryTitle = (key) => ({ 'vod:1': 'Action', 'vod:2': 'TV SHOWS' })[key] ?? null
+    const { RefreshTracker } = require('../vod/RefreshTracker.js')
+    appState.listRefresh = new RefreshTracker({ now: () => clock })
+    const r = refresher()
+    await r.tick()
+    appState.listRefresh.failed('vod:2', 'portal timeout')
+    expect(r.status().saved).toEqual({ movies: 100, series: 40, channels: 7 })
+    expect(r.status().lastError.what).toBe('Series → TV SHOWS')
+  })
+})
