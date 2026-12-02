@@ -164,12 +164,39 @@ export async function getCachedChannelData() {
       // If backend is still loading, start polling so subscribers get the
       // complete list once it arrives — without blocking the caller.
       if (cache.loading) startPolling(gen)
+      else followRefresh(gen)
       return cache
     })
     .catch(e => { if (inflight === promise) inflight = null; throw e })
 
   inflight = promise
   return inflight
+}
+
+// The server reading its channel list again behind the saved one (Live TV's
+// "Updating channels…"): cache.refreshing while it does — asked every 10 s in
+// the background — then the new list, once it's done.
+let following = false
+async function followRefresh(gen) {
+  if (following) return
+  following = true
+  try {
+    let prog = await getChannelProgress(BG).catch(() => null)
+    if (!prog?.refreshing || gen !== generation) return
+    cache = { ...cache, refreshing: true }
+    notify(cache)
+    while (prog?.refreshing) {
+      await new Promise((r) => setTimeout(r, 10_000))
+      if (gen !== generation) return
+      prog = await getChannelProgress(BG).catch(() => null)
+    }
+    const chRes = await getChannels(null, false, BG).catch(() => null)
+    if (gen !== generation) return
+    cache = { ...cache, ...(chRes?.channels?.length ? { channels: chRes.channels } : {}), refreshing: false }
+    notify(cache)
+  } finally {
+    following = false
+  }
 }
 
 // Register a callback that fires whenever the full channel data arrives from

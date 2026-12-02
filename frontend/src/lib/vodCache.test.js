@@ -31,3 +31,31 @@ describe('vodCacheLine', () => {
       .toBe('Saved: 12,340 movies, 6,921 series titles, 3,210 channels · refreshed 5 min ago · next in 23 h')
   })
 })
+
+// Lists read again one by one (not a full pass), and the last failure.
+describe('vodCacheLine while lists are read again', () => {
+  it('says how many categories are being updated', () => {
+    expect(vodCacheLine({ running: false, refreshing: { channels: false, categories: 2 }, saved }, NOW)).toBe('Updating 2 categories…')
+    expect(vodCacheLine({ running: false, refreshing: { channels: true, categories: 1 }, saved }, NOW)).toBe('Updating channels and 1 category…')
+    expect(vodCacheLine({ running: false, refreshing: { channels: true, categories: 0 }, saved }, NOW)).toBe('Updating channels…')
+  })
+})
+
+describe('vodCacheError', () => {
+  it('says what failed, when and why', async () => {
+    const { vodCacheError } = await import('./vodCache')
+    expect(vodCacheError({ lastError: { at: NOW - 2 * HOUR, what: 'Series → Reality', message: 'portal timeout' } }, NOW))
+      .toBe('Last refresh failed 2 h ago: Series → Reality: portal timeout')
+    expect(vodCacheError({ lastError: null }, NOW)).toBeNull()
+  })
+})
+
+describe('newRefreshError', () => {
+  it('is the last failure only if this device has not shown it yet', async () => {
+    const { newRefreshError } = await import('./vodCache')
+    const lastError = { at: 5000, what: 'Channels', message: 'some pages failed' }
+    expect(newRefreshError({ lastError }, 4000)).toEqual(lastError)
+    expect(newRefreshError({ lastError }, 5000)).toBeNull()
+    expect(newRefreshError({ lastError: null }, 0)).toBeNull()
+  })
+})

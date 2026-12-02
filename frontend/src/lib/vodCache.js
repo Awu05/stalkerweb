@@ -14,11 +14,34 @@ function span(ms) {
 
 const count = (n) => Number(n || 0).toLocaleString('en-US')
 
+// Lists read again one by one, beyond a full pass: "Updating channels and 2 categories…".
+function updating(refreshing) {
+  const n = refreshing?.categories ?? 0
+  const cats = n ? `${n} ${n === 1 ? 'category' : 'categories'}` : ''
+  if (refreshing?.channels) return cats ? `Updating channels and ${cats}…` : 'Updating channels…'
+  return cats ? `Updating ${cats}…` : null
+}
+
 export function vodCacheLine(status, now = Date.now()) {
   if (status?.running) return `Refreshing ${status.done ?? 0} of ${status.total ?? 0} categories…`
+  const update = updating(status?.refreshing)
+  if (update) return update
   const saved = `Saved: ${count(status?.saved?.movies)} movies, ${count(status?.saved?.series)} series titles, ${count(status?.saved?.channels)} channels`
   if (status?.lastRefreshAt == null) return `${saved} · not refreshed yet`
   const when = `refreshed ${span(now - status.lastRefreshAt)} ago`
   const next = status.nextAt == null || status.nextAt <= now ? 'due now' : `next in ${span(status.nextAt - now)}`
   return `${saved} · ${when} · ${next}`
+}
+
+/** The last refresh that failed, in one line — or null. */
+export function vodCacheError(status, now = Date.now()) {
+  const e = status?.lastError
+  if (!e) return null
+  return `Last refresh failed ${span(Math.max(0, now - e.at))} ago: ${e.what}: ${e.message}`
+}
+
+/** The last failure, if this device hasn't shown it yet ([seenAt]: the newest it has). */
+export function newRefreshError(status, seenAt = 0) {
+  const e = status?.lastError
+  return e && e.at > (seenAt || 0) ? e : null
 }
