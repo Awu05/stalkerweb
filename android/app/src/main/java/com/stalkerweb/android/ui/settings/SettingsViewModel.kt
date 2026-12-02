@@ -128,9 +128,14 @@ class SettingsViewModel(
         }
     }
 
-    fun refreshVodCache() {
+    fun refreshVodCache() = startVodCache { settings.refreshVodCache() }
+
+    /** Retry failed: only the lists that failed, the rest left as they are. */
+    fun retryVodCache() = startVodCache { settings.retryVodCache() }
+
+    private fun startVodCache(call: suspend () -> VodCacheStatus) {
         viewModelScope.launch {
-            runCatching { settings.refreshVodCache() }
+            runCatching { call() }
                 .onSuccess { _state.value = _state.value.copy(vodCache = it); watchVodCache() }
                 .onFailure(::say)
         }

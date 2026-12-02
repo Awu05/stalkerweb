@@ -39,6 +39,7 @@ class SettingsRepository(private val apis: ApiProvider, private val prefs: AppPr
     // The server's saved movie & series lists: asked in the background (never waking it); Refresh now does wake it.
     suspend fun vodCache() = apis.get().getVodCache(background(true))
     suspend fun refreshVodCache() = apis.get().refreshVodCache()
+    suspend fun retryVodCache() = apis.get().retryVodCache()
     suspend fun updateProfile(p: Profile) = apis.get().updateProfile(p.id, p)
     suspend fun deleteProfile(id: String) = apis.get().deleteProfile(id)
 

@@ -127,6 +127,10 @@ interface StalkerApi {
     @POST("api/vod/cache/refresh")
     suspend fun refreshVodCache(): VodCacheStatus
 
+    // Retry failed: only the lists that failed, the rest left as they are.
+    @POST("api/vod/cache/retry")
+    suspend fun retryVodCache(): VodCacheStatus
+
     @GET("api/vod/categories")
     suspend fun getVodCategories(@Query("type") type: String): VodCategoriesResponse
 

@@ -341,7 +341,13 @@ data class VodCacheStatus(
     // Lists being read again one by one (beyond a full pass), and the last that failed.
     val refreshing: VodCacheRefreshing = VodCacheRefreshing(),
     val lastError: VodCacheError? = null,
+    // Every list that failed and hasn't read fine since (Retry failed), and what's running: "refresh" | "retry".
+    val failed: List<VodCacheFailure> = emptyList(),
+    val mode: String = "refresh",
 )
+
+@JsonClass(generateAdapter = false)
+data class VodCacheFailure(val what: String = "", val message: String = "")
 
 @JsonClass(generateAdapter = false)
 data class VodCacheRefreshing(val channels: Boolean = false, val categories: Int = 0)
