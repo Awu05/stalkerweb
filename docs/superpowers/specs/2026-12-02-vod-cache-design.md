@@ -121,3 +121,18 @@ slow and unresponsive while channels load (the web less so).
   one."), once per device; a failure while the app was closed shows on next
   open. Solo also posts an Android system notification (its server and job run
   on the device).
+
+## Addendum: retry failed lists, rate-limit slowdown, cleanup on delete (approved)
+
+- **Every failure kept:** the tracker keeps each list that failed (channels, a
+  Movies/Series category) with its reason, per connection, until it reads fine.
+  The card says "N lists failed: A, B, C (+n more)" and offers **Retry failed
+  (N)** beside Refresh now: a pass over only those lists ("Retrying x of y
+  lists…"), waking the server like Refresh now; lists read fine are left alone.
+- **HTTP 429 (rate-limited):** in a pass or a retry, a list the portal throttled
+  is tried once more after 60 s; throttled again, it's marked failed and every
+  following list waits 60 s first, for the rest of that pass. A part-way read
+  keeps the portal's reason (not "stopped part-way") so a 429 is recognised.
+- **Deleting a connection** (Settings) deletes its saved lists (its portal+MAC
+  folder), unless another saved connection has the same portal and MAC.
+- Not changed: the combined "All" stays keyed by portal (the owner's call).
