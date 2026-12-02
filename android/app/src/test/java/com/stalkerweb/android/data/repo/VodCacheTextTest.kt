@@ -14,7 +14,7 @@ class VodCacheTextTest {
     private val saved = VodCacheSaved(movies = 12340, series = 6921, channels = 3210)
 
     @Test fun `while refreshing, says how far it has got`() {
-        assertEquals("Refreshing 12 of 40 categories…", vodCacheLine(VodCacheStatus(running = true, done = 12, total = 40, saved = saved), now))
+        assertEquals("Refreshing 12 of 40 lists…", vodCacheLine(VodCacheStatus(running = true, done = 12, total = 40, saved = saved), now))
     }
 
     @Test fun `says what is saved, when it was refreshed, and when it will be again`() {

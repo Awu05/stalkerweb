@@ -91,6 +91,12 @@ class VodListStore {
     return out;
   }
 
+  /** Titles saved for one category (0 when none), from meta.json. */
+  countOf(type, categoryId) {
+    const n = this._meta().counts[fileOf(type, categoryId)];
+    return Number.isFinite(n) ? n : 0;
+  }
+
   lastFullRefreshAt() {
     return this._meta().lastFullRefreshAt;
   }

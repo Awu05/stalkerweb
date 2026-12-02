@@ -19,7 +19,7 @@ private fun span(ms: Long): String = when {
 private fun count(n: Int) = String.format(Locale.US, "%,d", n)
 
 fun vodCacheLine(s: VodCacheStatus, now: Long): String {
-    if (s.running) return "Refreshing ${s.done} of ${s.total} categories…"
+    if (s.running) return "Refreshing ${s.done} of ${s.total} lists…"
     updating(s.refreshing)?.let { return it }
     val saved = "Saved: ${count(s.saved.movies)} movies, ${count(s.saved.series)} series titles, ${count(s.saved.channels)} channels"
     val last = s.lastRefreshAt ?: return "$saved · not refreshed yet"

@@ -23,7 +23,7 @@ function updating(refreshing) {
 }
 
 export function vodCacheLine(status, now = Date.now()) {
-  if (status?.running) return `Refreshing ${status.done ?? 0} of ${status.total ?? 0} categories…`
+  if (status?.running) return `Refreshing ${status.done ?? 0} of ${status.total ?? 0} lists…`
   const update = updating(status?.refreshing)
   if (update) return update
   const saved = `Saved: ${count(status?.saved?.movies)} movies, ${count(status?.saved?.series)} series titles, ${count(status?.saved?.channels)} channels`

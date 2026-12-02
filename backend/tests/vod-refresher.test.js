@@ -188,3 +188,25 @@ describe('VodRefresher passes (review)', () => {
     expect(touches).toBeGreaterThanOrEqual(3)
   })
 })
+
+// Minor review points: a portal keeping its shows in the movie section (no
+// series section) — the card counts and names them as series.
+describe('VodRefresher on a portal without a series section', () => {
+  it('counts and names the show categories as series', async () => {
+    const counts = { 'vod:1': 100, 'vod:2': 40 }
+    store.countOf = (type, id) => counts[`${type}:${id}`] ?? 0
+    store.counts = () => ({ vod: 140, series: 0, live: 7 })
+    appState.vodManager.getCategories = async (type) => {
+      if (type === 'series') throw new Error('no series section')
+      return [{ id: '1', title: 'Action' }, { id: '2', title: 'TV SHOWS' }]
+    }
+    appState.vodManager.categoryTitle = (key) => ({ 'vod:1': 'Action', 'vod:2': 'TV SHOWS' })[key] ?? null
+    const { RefreshTracker } = require('../vod/RefreshTracker.js')
+    appState.listRefresh = new RefreshTracker({ now: () => clock })
+    const r = refresher()
+    await r.tick()
+    appState.listRefresh.failed('vod:2', 'portal timeout')
+    expect(r.status().saved).toEqual({ movies: 100, series: 40, channels: 7 })
+    expect(r.status().lastError.what).toBe('Series → TV SHOWS')
+  })
+})

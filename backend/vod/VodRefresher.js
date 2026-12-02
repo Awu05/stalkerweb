@@ -65,6 +65,7 @@ class VodRefresher {
   /** The timer's check: a pass when connected and a day has gone by. */
   async tick() {
     this._store();   // noted while connected, for the card while asleep
+    if (this._connected()) await this._noteLayout(this.appState.vodManager);
     if (this.pass || !this._connected()) return;
     if (this.retryAt && this.now() < this.retryAt) return;   // the last pass read nothing
     const last = this._lastRefreshAt();
@@ -88,9 +89,25 @@ class VodRefresher {
     return this.pass;
   }
 
+  // Which categories are the Series ones — on a portal without a series section,
+  // movie categories named for shows (lib/seriesCategories.js) — so the card
+  // counts and names them as series. From the cached category lists.
+  async _noteLayout(vm) {
+    try { this.layout = await vodLayout(vm); } catch { /* keep the last one */ }
+    return this.layout;
+  }
+
+  // Series categories kept in the movie section (and not also movie ones).
+  _showsInMovies() {
+    const l = this.layout;
+    if (!l || l.seriesType !== 'vod' || !l.series?.length) return new Set();
+    const movies = new Set(l.movies.map((c) => String(c.id)));
+    return new Set(l.series.map((c) => String(c.id)).filter((id) => !movies.has(id)));
+  }
+
   async _passOver(vm) {
     if (vm.store) this.lastStore = vm.store;
-    const layout = await vodLayout(vm);
+    const layout = await this._noteLayout(vm);
     const seen = new Set();
     const order = [
       ...layout.movies.map((c) => ['vod', c.id]),
@@ -147,14 +164,20 @@ class VodRefresher {
     const [type, ...rest] = String(key).split(':');
     const id = rest.join(':');
     const title = this.appState.vodManager?.categoryTitle?.(key) ?? `category ${id}`;
-    return `${type === 'series' ? 'Series' : 'Movies'} → ${title}`;
+    const series = type === 'series' || (type === 'vod' && this._showsInMovies().has(id));
+    return `${series ? 'Series' : 'Movies'} → ${title}`;
   }
 
   status() {
     const last = this._lastRefreshAt();
     const snap = this.appState.listRefresh?.snapshot() ?? { running: [], lastError: null };
     const err = snap.lastError;
-    const counts = this._store()?.counts() ?? { vod: 0, series: 0, live: 0 };
+    const store = this._store();
+    const counts = store?.counts() ?? { vod: 0, series: 0, live: 0 };
+    // Shows kept in the movie section are counted as series, not movies.
+    const shows = [...this._showsInMovies()].reduce((n, id) => n + (store?.countOf?.('vod', id) ?? 0), 0);
+    counts.vod -= shows;
+    counts.series += shows;
     return {
       running: !!this.pass,
       done: this.done,

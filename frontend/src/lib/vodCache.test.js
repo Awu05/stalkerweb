@@ -8,7 +8,7 @@ const saved = { movies: 12340, series: 6921, channels: 3210 }
 // Settings → Connection → Movies & series: the saved lists, said in one line.
 describe('vodCacheLine', () => {
   it('while refreshing, says how far it has got', () => {
-    expect(vodCacheLine({ running: true, done: 12, total: 40, saved }, NOW)).toBe('Refreshing 12 of 40 categories…')
+    expect(vodCacheLine({ running: true, done: 12, total: 40, saved }, NOW)).toBe('Refreshing 12 of 40 lists…')
   })
 
   it('says what is saved, when it was refreshed, and when it will be again', () => {

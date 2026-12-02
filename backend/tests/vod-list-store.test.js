@@ -75,3 +75,12 @@ describe('VodListStore', () => {
     expect(new VodListStore(dir, PORTAL, MAC).lastFullRefreshAt()).toBe(5)
   })
 })
+
+describe('VodListStore counts by category', () => {
+  it('counts one category, without reading it', () => {
+    const store = new VodListStore(dir, PORTAL, MAC)
+    store.save('vod', '2', [{ id: '1' }, { id: '2' }])
+    expect(new VodListStore(dir, PORTAL, MAC).countOf('vod', '2')).toBe(2)
+    expect(new VodListStore(dir, PORTAL, MAC).countOf('vod', '9')).toBe(0)
+  })
+})
