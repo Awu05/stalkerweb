@@ -1,0 +1,115 @@
+import { describe, it, expect, beforeEach } from 'vitest'
+import { createRequire } from 'module'
+
+const require = createRequire(import.meta.url)
+const { VodRefresher } = require('../vod/VodRefresher.js')
+
+const HOUR = 60 * 60 * 1000
+let clock, refreshed, appState, holds, failFor, store
+
+// A connection whose Movies are categories 1 and 2 and Series category 10.
+function connection() {
+  return {
+    getCategories: async (type) => (type === 'series' ? [{ id: '10', title: 'Reality' }] : [{ id: '1', title: 'Action' }, { id: '2', title: 'Drama' }]),
+    refreshListing: async (type, id) => {
+      refreshed.push(`${type}:${id}`)
+      if (holds) await holds
+      if (failFor === `${type}:${id}`) throw new Error('portal timeout')
+      return { items: [], complete: true }
+    },
+    store,
+  }
+}
+
+function makeStore() {
+  let last = null
+  return { lastFullRefreshAt: () => last, setLastFullRefreshAt: (t) => { last = t }, counts: () => ({ vod: 12340, series: 6921 }) }
+}
+
+beforeEach(() => {
+  clock = 1_000_000_000_000
+  refreshed = []
+  holds = null
+  failFor = null
+  store = makeStore()
+  appState = { asleep: false, wakes: 0, ensureSession: async () => { appState.wakes++; appState.asleep = false } }
+  appState.vodManager = connection()
+})
+
+const refresher = () => new VodRefresher({ appState, now: () => clock })
+
+// Every Movies and Series category read again each day while connected, or
+// on Refresh now, one at a time; never two passes at once.
+describe('VodRefresher', () => {
+  it('runs when connected and a day has passed', async () => {
+    const r = refresher()
+    await r.tick()
+    expect(refreshed).toEqual(['vod:1', 'vod:2', 'series:10'])
+    expect(r.status().lastRefreshAt).toBe(clock)
+  })
+
+  it('does not run again within the day', async () => {
+    const r = refresher()
+    await r.tick()
+    refreshed = []
+    clock += HOUR
+    await r.tick()
+    expect(refreshed).toEqual([])
+  })
+
+  it('asleep: waits, then runs after the wake', async () => {
+    appState.asleep = true
+    const r = refresher()
+    await r.tick()
+    expect(refreshed).toEqual([])
+    expect(appState.wakes).toBe(0)
+    appState.asleep = false
+    await r.tick()
+    expect(refreshed).toEqual(['vod:1', 'vod:2', 'series:10'])
+  })
+
+  it('not connected at all: nothing happens', async () => {
+    appState.vodManager = null
+    await refresher().tick()
+    expect(refreshed).toEqual([])
+  })
+
+  it('refreshNow wakes an asleep server and refreshes', async () => {
+    appState.asleep = true
+    await refresher().refreshNow()
+    expect(appState.wakes).toBe(1)
+    expect(refreshed).toEqual(['vod:1', 'vod:2', 'series:10'])
+  })
+
+  it('refreshNow while running does not start a second', async () => {
+    let release
+    holds = new Promise((r) => { release = r })
+    const r = refresher()
+    const first = r.refreshNow()
+    const second = r.refreshNow()
+    await new Promise((res) => setTimeout(res, 0))
+    release()
+    await Promise.all([first, second])
+    expect(refreshed).toEqual(['vod:1', 'vod:2', 'series:10'])
+  })
+
+  it('reports progress', async () => {
+    let release
+    holds = new Promise((r) => { release = r })
+    const r = refresher()
+    const pass = r.refreshNow()
+    await new Promise((res) => setTimeout(res, 0))
+    expect(r.status()).toMatchObject({ running: true, done: 0, total: 3 })
+    release()
+    await pass
+    expect(r.status()).toEqual({ running: false, done: 3, total: 3, lastRefreshAt: clock, nextAt: clock + 24 * HOUR, saved: { movies: 12340, series: 6921 } })
+  })
+
+  it('a category that fails is skipped', async () => {
+    failFor = 'vod:2'
+    const r = refresher()
+    await r.refreshNow()
+    expect(refreshed).toEqual(['vod:1', 'vod:2', 'series:10'])
+    expect(r.status().running).toBe(false)
+  })
+})

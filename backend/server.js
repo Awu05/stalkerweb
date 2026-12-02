@@ -465,6 +465,9 @@ const httpServer = listenOn(app, config.port, () => {
     ? 'access key set — sign-in required for the web UI, links carry a token'
     : 'no ACCESS_KEY — anyone who can reach this server can use it (fine on a home network; set one before exposing it to the internet)');
   portalSession.autoConnect();
+  // The saved movie & series lists, read again daily while connected (and on Refresh now).
+  appState.vodRefresher = new (require('./vod/VodRefresher').VodRefresher)({ appState });
+  appState.vodRefresher.start();
 });
 // The port taken (EADDRINUSE) or not allowed: say so, and stop with an error —
 // a server that can't listen is no use, and Solo's app picks other ports

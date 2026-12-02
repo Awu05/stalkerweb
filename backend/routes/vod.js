@@ -439,5 +439,19 @@ module.exports = function vodRoutes(appState, config, { watchStore = null, skipS
   router.put('/watch/episodes/:key', watchAnswer((req) => watchStore.setEpisodeWatched(req.viewer.id, portalOf(), req.params.key, req.body?.watched === true)));
   router.put('/watch/list/:id/completed', watchAnswer((req) => watchStore.setListCompleted(req.viewer.id, portalOf(), req.params.id, req.body?.completed === true)));
 
+  // GET /api/vod/cache — the saved movie & series lists (vod/VodRefresher):
+  // { running, done, total, lastRefreshAt, nextAt, saved: { movies, series } }.
+  // POST /api/vod/cache/refresh — Refresh now (wakes an asleep server), answering
+  // the status at once. Not behind the session guard: the status needs no
+  // portal, and a refresh wakes the server itself.
+  const noRefresher = { running: false, done: 0, total: 0, lastRefreshAt: null, nextAt: null, saved: { movies: 0, series: 0 } };
+  router.get('/cache', (req, res) => res.json(appState.vodRefresher?.status() ?? noRefresher));
+  router.post('/cache/refresh', (req, res) => {
+    const r = appState.vodRefresher;
+    if (!r) return res.json(noRefresher);
+    r.refreshNow().catch((e) => log.warn(TAG, `refresh now: ${e.message}`));
+    res.json(r.status());
+  });
+
   return router;
 };
