@@ -18,18 +18,48 @@ fun serverAddress(input: String): String {
     return (if ("://" in a) a else "http://$a").trimEnd('/')
 }
 
-/** The source's connections split into those to offer and those Solo already has. */
+/**
+ * The source's connections: those to offer, those Solo already has, and
+ * those the source itself lists more than once (offered once, as the first).
+ */
 data class CopyChoice(val toCopy: List<Profile>, val alreadyHere: List<Profile>, val repeated: List<Profile> = emptyList())
 
-fun isThisServer(source: List<Profile>, existing: List<Profile>): Boolean = false
+/**
+ * Whether the "other" server is this app's own: a server makes its
+ * connections' ids itself, so the very same set means the same server
+ * (typed as 127.0.0.1 or as the device's own Wi-Fi address).
+ */
+fun isThisServer(source: List<Profile>, existing: List<Profile>): Boolean =
+    source.isNotEmpty() && source.map { it.id }.toSet() == existing.map { it.id }.toSet()
 
-private fun keyOf(p: Profile) = normalizePortal(p.portal) + "|" + p.mac.uppercase()
+const val OWN_SERVER_MESSAGE = "That's this app's own server. Enter the address of your other StalkerWeb server."
+
+/** The portal as the web compares it (normalizePortal), its scheme and host in lower case: they don't tell servers apart. */
+private fun portalKey(url: String): String {
+    val n = normalizePortal(url)
+    val hostStart = n.indexOf("://").takeIf { it >= 0 }?.plus(3) ?: return n
+    val hostEnd = n.indexOf('/', hostStart).takeIf { it >= 0 } ?: n.length
+    return n.substring(0, hostEnd).lowercase() + n.substring(hostEnd)
+}
+
+private fun keyOf(p: Profile) = portalKey(p.portal) + "|" + p.mac.uppercase()
 
 /** Same portal and MAC is the same connection: one already in Solo, or earlier in the source list, isn't offered. */
 fun connectionsToCopy(source: List<Profile>, existing: List<Profile>): CopyChoice {
-    val seen = existing.map(::keyOf).toMutableSet()
-    val (toCopy, alreadyHere) = source.partition { seen.add(keyOf(it)) }
-    return CopyChoice(toCopy, alreadyHere)
+    val here = existing.map(::keyOf).toSet()
+    val seen = mutableSetOf<String>()
+    val toCopy = mutableListOf<Profile>()
+    val alreadyHere = mutableListOf<Profile>()
+    val repeated = mutableListOf<Profile>()
+    for (p in source) {
+        val key = keyOf(p)
+        when {
+            key in here -> alreadyHere += p
+            !seen.add(key) -> repeated += p
+            else -> toCopy += p
+        }
+    }
+    return CopyChoice(toCopy, alreadyHere, repeated)
 }
 
 /** A connection as Solo saves it: a new id (the server makes one), and no channel filters (those are a viewer's). */
@@ -66,7 +96,8 @@ private fun errorOf(e: HttpException): String? = runCatching {
 
 fun copyResultMessage(o: CopyOutcome): String {
     val done = when {
-        o.copied == 0 && o.error == null -> return "Nothing to copy: all ${o.skipped} are already here."
+        o.copied == 0 && o.error == null ->
+            return if (o.skipped == 1) "Nothing to copy: it's already here." else "Nothing to copy: all ${o.skipped} are already here."
         o.skipped > 0 -> "Copied ${o.copied}, skipped ${o.skipped} already here."
         else -> "Copied ${o.copied}."
     }
@@ -87,5 +118,7 @@ fun copyErrorMessage(e: Throwable, keyGiven: Boolean = false): String = when (e)
     }
     is JsonDataException, is JsonEncodingException -> "That address isn't a StalkerWeb server."
     is IOException -> "Couldn't reach that server. Check the address, and that it's on."
+    // OkHttp's answer to an address it can't read ("192.168.1.5 :8983", a port with a letter in it).
+    is IllegalArgumentException -> "That isn't a server address (like 192.168.1.5:8983)."
     else -> "Couldn't copy: ${e.message}"
 }

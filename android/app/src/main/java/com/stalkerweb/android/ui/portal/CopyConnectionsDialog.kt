@@ -26,6 +26,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -51,7 +53,8 @@ fun CopyConnectionsDialog(viewModel: CopyConnectionsViewModel, onClose: (copied:
     val firstFocus = remember { FocusRequester() }
     fun close() { val copied = state.copied; viewModel.reset(); onClose(copied) }
 
-    LaunchedEffect(state.step) { runCatching { firstFocus.requestFocus() } }
+    // On each step, and back to the address after an error (a TV remote has nothing focused otherwise).
+    LaunchedEffect(state.step, state.error) { runCatching { firstFocus.requestFocus() } }
 
     when (state.step) {
         CopyStep.Address -> AlertDialog(
@@ -60,7 +63,7 @@ fun CopyConnectionsDialog(viewModel: CopyConnectionsViewModel, onClose: (copied:
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Copies IPTV connections from another StalkerWeb server into this app. Nothing changes on that server.")
-                    TvTextField(address, { address = it }, singleLine = true, keyboardOptions = tvKeyboardOptions(),
+                    TvTextField(address, { address = it }, singleLine = true, keyboardOptions = tvKeyboardOptions(KeyboardOptions(keyboardType = KeyboardType.Uri)),
                         label = { Text("Server address") }, placeholder = { Text("192.168.1.5:8983") },
                         modifier = Modifier.fillMaxWidth().focusRequester(firstFocus))
                     TvTextField(key, { key = it }, singleLine = true, keyboardOptions = tvKeyboardOptions(),
@@ -72,7 +75,8 @@ fun CopyConnectionsDialog(viewModel: CopyConnectionsViewModel, onClose: (copied:
                 }
             },
             confirmButton = {
-                Button(onClick = { viewModel.look(address, key) }, enabled = !state.busy && address.isNotBlank()) {
+                // Not disabled while busy: on a TV that would drop the remote focus (look() ignores a second press).
+                Button(onClick = { viewModel.look(address, key) }, enabled = address.isNotBlank()) {
                     Text(if (state.busy) "Looking…" else "Next")
                 }
             },
@@ -109,14 +113,18 @@ fun CopyConnectionsDialog(viewModel: CopyConnectionsViewModel, onClose: (copied:
                             Text("${choice.alreadyHere.size} already here, not shown", style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
+                        if (choice.repeated.isNotEmpty()) {
+                            Text("${choice.repeated.size} listed there more than once, shown once", style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 },
                 confirmButton = {
-                    Button(onClick = viewModel::copy, enabled = !state.busy && state.selected.isNotEmpty()) {
+                    Button(onClick = viewModel::copy, enabled = state.selected.isNotEmpty()) {
                         Text(if (state.busy) "Copying…" else "Copy")
                     }
                 },
-                dismissButton = { TextButton(onClick = viewModel::back, enabled = !state.busy) { Text("Back") } },
+                dismissButton = { TextButton(onClick = viewModel::back) { Text("Back") } },
             )
         }
 

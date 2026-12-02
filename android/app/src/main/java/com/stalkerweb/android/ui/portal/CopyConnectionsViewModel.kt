@@ -6,7 +6,9 @@ import com.stalkerweb.android.data.repo.CopyChoice
 import com.stalkerweb.android.data.repo.CopyOutcome
 import com.stalkerweb.android.data.repo.ServerRepository
 import com.stalkerweb.android.data.repo.SettingsRepository
+import com.stalkerweb.android.data.repo.OWN_SERVER_MESSAGE
 import com.stalkerweb.android.data.repo.connectionsToCopy
+import com.stalkerweb.android.data.repo.isThisServer
 import com.stalkerweb.android.data.repo.copyConnections
 import com.stalkerweb.android.data.repo.copyErrorMessage
 import com.stalkerweb.android.data.repo.copyResultMessage
@@ -63,6 +65,7 @@ class CopyConnectionsViewModel(
                 val source = server.profilesFrom(serverAddress(address), key)
                 val choice = connectionsToCopy(source, existing)
                 _state.value = when {
+                    isThisServer(source, existing) -> _state.value.copy(busy = false, error = OWN_SERVER_MESSAGE)
                     source.isEmpty() -> CopyState(step = CopyStep.Done, result = "That server has no IPTV connections.")
                     choice.toCopy.isEmpty() -> CopyState(step = CopyStep.Done, result = copyResultMessage(CopyOutcome(0, choice.alreadyHere.size)))
                     else -> CopyState(step = CopyStep.Choose, choice = choice, selected = choice.toCopy.indices.toSet())
@@ -94,7 +97,7 @@ class CopyConnectionsViewModel(
     }
 
     /** From the list back to the address, keeping what was typed (the dialog holds it). */
-    fun back() { _state.value = CopyState() }
+    fun back() { if (!_state.value.busy) _state.value = CopyState() }
 
     /** Ready for the next time the dialog opens: a lookup still running is dropped. */
     fun reset() {
