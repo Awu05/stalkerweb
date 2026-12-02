@@ -223,6 +223,7 @@ export const setWatchedEpisode     = (key, watched)  => _put(`/vod/watch/episode
 // The server's saved movie & series lists (backend vod/VodRefresher): status, and Refresh now.
 export const getVodCacheStatus = () => _get('/vod/cache', { background: true })
 export const refreshVodCache   = () => _post('/vod/cache/refresh', {})
+export const retryVodCache     = () => _post('/vod/cache/retry', {})
 
 export const getVodCategories = (type = 'vod') =>
   _get(`/vod/categories?type=${type}`)
