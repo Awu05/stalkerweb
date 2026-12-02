@@ -2,10 +2,12 @@ package com.stalkerweb.android.data.repo
 
 import com.squareup.moshi.JsonDataException
 import com.stalkerweb.android.data.api.Profile
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import retrofit2.HttpException
 import retrofit2.Response
@@ -58,6 +60,28 @@ class CopyConnectionsTest {
         assertEquals("Copied 2.", copyResultMessage(CopyOutcome(2, 0)))
         assertEquals("Copied 2, skipped 1 already here.", copyResultMessage(CopyOutcome(2, 1)))
         assertEquals("Nothing to copy: all 3 are already here.", copyResultMessage(CopyOutcome(0, 3)))
+    }
+
+    // The server answers 401 to a missing key and to a wrong one alike, and 429 after too many wrong ones (backend lib/access.js).
+    @Test fun `a key that was given and turned away is refused, not missing`() {
+        assertEquals("The access key was refused.", copyErrorMessage(httpError(401, """{"error":"Access key required.","accessRequired":true}"""), keyGiven = true))
+        assertEquals("This server needs its access key.", copyErrorMessage(httpError(401, """{"error":"Access key required.","accessRequired":true}"""), keyGiven = false))
+    }
+
+    @Test fun `too many wrong keys says to wait, in the server's words`() {
+        val locked = httpError(429, """{"error":"Too many wrong access keys — try again in 2 minutes.","lockedOut":true}""")
+        assertEquals("Too many wrong access keys — try again in 2 minutes.", copyErrorMessage(locked, keyGiven = true))
+    }
+
+    @Test fun `a save Solo refuses names Solo and its reason`() = runBlocking {
+        val o = copyConnections(listOf(Profile("a")), skipped = 0) { throw httpError(400, """{"error":"mac is required"}""") }
+        assertEquals(CopyOutcome(copied = 0, skipped = 0, error = "Solo's server refused it: mac is required"), o)
+    }
+
+    @Test fun `leaving mid-copy stops it, and isn't reported as an error`() {
+        assertThrows(CancellationException::class.java) {
+            runBlocking { copyConnections(listOf(Profile("a")), skipped = 0) { throw CancellationException("left") } }
+        }
     }
 
     @Test fun `errors in plain words`() {
