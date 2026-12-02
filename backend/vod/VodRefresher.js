@@ -15,6 +15,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const CHECK_EVERY_MS = 10 * 60 * 1000;
 const RETRY_AFTER_FAILED_PASS_MS = 60 * 60 * 1000;
 const RATE_LIMIT_PAUSE_MS = 60 * 1000;
+const PAUSE_SLICE_MS = 15 * 1000;   // a pause counts as use this often (the idle timeout can be 1 minute)
 
 class VodRefresher {
   constructor({
@@ -80,9 +81,16 @@ class VodRefresher {
     await this._run();
   }
 
-  /** Refresh now: a pass at once (waking the server), or the one already under way. */
+  /**
+   * Refresh now: a pass at once (waking the server), or the one already under
+   * way — a retry of failed lists under way: the full pass right after it.
+   */
   async refreshNow() {
-    if (this.pass) return this.pass;
+    if (this.pass) {
+      if (this.mode !== 'retry') return this.pass;
+      this._fullNext ??= this.pass.catch(() => {}).then(() => { this._fullNext = null; return this.refreshNow(); });
+      return this._fullNext;
+    }
     this.mode = 'refresh';
     this.pass = (async () => {
       if (this.appState.asleep || !this.appState.vodManager) await this.appState.ensureSession?.();
@@ -105,23 +113,53 @@ class VodRefresher {
    */
   async retryFailed() {
     if (this.pass) return this.pass;
+    const tracker = this.appState.listRefresh;
+    if (!tracker?.failures().length) return;   // nothing to retry: the server isn't woken for it
     this.mode = 'retry';
     this.pass = (async () => {
       if (this.appState.asleep || !this.appState.vodManager) await this.appState.ensureSession?.();
       const vm = this.appState.vodManager;
-      const keys = (this.appState.listRefresh?.failures() ?? []).map((f) => f.key);
-      if (!vm || !keys.length) return;
+      if (!vm) return;
+      // A list no longer the portal's (its category gone) can't be read again: forgotten.
+      const current = await this._steps(vm);
+      const keys = [];
+      for (const { key } of tracker.failures()) {
+        if (current && !current.includes(key)) tracker.forget(key);
+        else keys.push(key);
+      }
+      if (!keys.length) return;
       log.info(TAG, `retrying ${keys.length} lists that failed`);
       await this._readEach(vm, keys);
     })().finally(() => { this.pass = null; });
     return this.pass;
   }
 
+  // The connection still the one the pass began on (and its channel list's).
+  _same(vm, cm) {
+    return this.appState.vodManager === vm && this.appState.channelManager === cm;
+  }
+
+  // The rate limit's pause: in slices, each counting as use (the idle timeout
+  // mustn't drop the session meanwhile). False when the connection changed.
+  async _pause(vm, cm) {
+    for (let left = this.rateLimitPauseMs; left > 0;) {
+      const ms = Math.min(PAUSE_SLICE_MS, left);
+      await this.wait(ms);
+      left -= ms;
+      if (!this._same(vm, cm)) return false;
+      this.appState.touchActivity?.();
+    }
+    return true;
+  }
+
   // One list read again: the channel list ('live') or a category ('vod:5').
-  // Whether it read fine — it didn't throw, and the tracker has no failure for it.
-  async _readOne(vm, key) {
+  // Whether it read fine — it didn't throw, and this read recorded no failure
+  // (an older one, from before it, doesn't count).
+  async _readOne(vm, cm, key) {
+    const tracker = this.appState.listRefresh;
+    const before = tracker?.failure(key);
     try {
-      if (key === 'live') await this.appState.channelManager?.refreshChannels();
+      if (key === 'live') await cm?.refreshChannels();
       else {
         const [type, ...rest] = key.split(':');
         await vm.refreshListing(type, rest.join(':'));
@@ -130,7 +168,8 @@ class VodRefresher {
       log.warn(TAG, `${key}: ${e.message} — skipped`);
       return false;
     }
-    return !this.appState.listRefresh?.failures().some((f) => f.key === key);
+    const after = tracker?.failure(key);
+    return !after || after === before;
   }
 
   /**
@@ -142,25 +181,31 @@ class VodRefresher {
    */
   async _readEach(vm, keys) {
     const tracker = this.appState.listRefresh;
+    const cm = this.appState.channelManager;   // 'live' is this connection's channel list
+    const changed = () => { log.info(TAG, 'the connection changed — refresh stopped'); return null; };
     this.done = 0;
     this.total = keys.length;
     let read = 0;
     let slow = false;
     for (const key of keys) {
-      if (this.appState.vodManager !== vm) {
-        log.info(TAG, 'the connection changed — refresh stopped');
-        return null;
-      }
-      if (slow) await this.wait(this.rateLimitPauseMs);
-      let ok = await this._readOne(vm, key);
-      if (!ok && tracker?.rateLimited(key)) {
-        log.warn(TAG, `${key}: the portal is rate-limiting — trying again in ${Math.round(this.rateLimitPauseMs / 1000)} s`);
-        await this.wait(this.rateLimitPauseMs);
-        ok = await this._readOne(vm, key);
-        if (!ok && tracker.rateLimited(key) && !slow) {
-          slow = true;
-          log.warn(TAG, `the portal keeps rate-limiting — slowing down to one list every ${Math.round(this.rateLimitPauseMs / 1000)} s`);
+      if (!this._same(vm, cm)) return changed();
+      if (slow && !(await this._pause(vm, cm))) return changed();
+      // A rate-limited first try isn't announced (toast, notification) unless the second fails too.
+      tracker?.hold(key);
+      let ok;
+      try {
+        ok = await this._readOne(vm, cm, key);
+        if (!ok && tracker?.rateLimited(key)) {
+          log.warn(TAG, `${key}: the portal is rate-limiting — trying again in ${Math.round(this.rateLimitPauseMs / 1000)} s`);
+          if (!(await this._pause(vm, cm))) return changed();
+          ok = await this._readOne(vm, cm, key);
+          if (!ok && tracker.rateLimited(key) && !slow) {
+            slow = true;
+            log.warn(TAG, `the portal keeps rate-limiting — slowing down to one list every ${Math.round(this.rateLimitPauseMs / 1000)} s`);
+          }
         }
+      } finally {
+        tracker?.release(key);
       }
       if (ok) read++;
       this.done++;
@@ -185,18 +230,29 @@ class VodRefresher {
     return new Set(l.series.map((c) => String(c.id)).filter((id) => !movies.has(id)));
   }
 
-  async _passOver(vm) {
-    if (vm.store) this.lastStore = vm.store;
-    const layout = await this._noteLayout(vm);
+  // Every list of the connection, in order: the channel list, then each movie
+  // and series category ('vod:5'). Null when the categories can't be had.
+  async _steps(vm) {
+    let layout;
+    try { layout = this.layout = await vodLayout(vm); } catch { return null; }   // never an older one: it may be another portal's
     const seen = new Set();
     const order = [
       ...layout.movies.map((c) => ['vod', c.id]),
       ...layout.series.map((c) => [layout.seriesType, c.id]),
-    ].filter(([type, id]) => { const k = `${type}:${id}`; return seen.has(k) ? false : (seen.add(k), true); });
-    const steps = [...(this.appState.channelManager ? ['live'] : []), ...order.map(([type, id]) => `${type}:${id}`)];
+    ].map(([type, id]) => `${type}:${id}`).filter((k) => (seen.has(k) ? false : (seen.add(k), true)));
+    return [...(this.appState.channelManager ? ['live'] : []), ...order];
+  }
+
+  async _passOver(vm) {
+    if (vm.store) this.lastStore = vm.store;
+    const steps = await this._steps(vm);
+    if (!steps) throw new Error('could not read the portal\'s categories');
     log.info(TAG, `refreshing ${steps.length} lists (channels, movie and series categories)`);
     const read = await this._readEach(vm, steps);
     if (read === null) return;   // the connection changed
+    // A failure of a list that's no longer the portal's (its category gone): forgotten.
+    const tracker = this.appState.listRefresh;
+    for (const { key } of tracker?.failures() ?? []) if (!steps.includes(key)) tracker.forget(key);
     // Nothing read at all (the portal down, or refusing): not a refresh — the
     // saved lists stay as they were, and it's tried again in an hour, not a day.
     if (read === 0 && this.total > 0) {

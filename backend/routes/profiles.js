@@ -14,8 +14,9 @@ const log = require('../logger');
 const { VodListStore } = require('../vod/VodListStore');
 
 // [savedListsDir]: where each connection's saved lists are (vod/VodListStore) —
-// a deleted connection's go with it, unless another one has the same portal and MAC.
-module.exports = function profilesModule(profilesManager, { savedListsDir = null } = {}) {
+// a deleted connection's go with it, unless another one has the same portal and
+// MAC, or [inUse](folder): the connection the server is on (or wakes to) reads them.
+module.exports = function profilesModule(profilesManager, { savedListsDir = null, inUse = () => false } = {}) {
   const router = express.Router();
 
   const sameConnection = (a, b) =>
@@ -28,6 +29,10 @@ module.exports = function profilesModule(profilesManager, { savedListsDir = null
     const folder = VodListStore.folderForProfile(savedListsDir, gone.portal, gone.mac);
     // Only ever a connection's own folder, inside the saved lists' one.
     if (path.dirname(path.resolve(folder)) !== path.resolve(savedListsDir)) return;
+    if (inUse(folder)) {
+      log.info('profiles', `kept the saved lists of ${gone.name || gone.portal}: the connection in use`);
+      return;
+    }
     try {
       fs.rmSync(folder, { recursive: true, force: true });
       log.info('profiles', `deleted the saved lists of ${gone.name || gone.portal}`);

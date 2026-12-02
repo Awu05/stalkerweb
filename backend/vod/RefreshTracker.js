@@ -12,6 +12,7 @@ class RefreshTracker {
     this.running = new Set();
     this.lastError = null;   // { at, key, message }
     this._failures = new Map();   // every list that failed, until it reads fine: key → { at, message }
+    this._held = new Map();       // lists being tried again at once: key → whether they failed meanwhile
   }
 
   /**
@@ -25,6 +26,7 @@ class RefreshTracker {
     this.running.clear();
     this.lastError = null;
     this._failures.clear();
+    this._held.clear();
   }
 
   start(key) { this.running.add(key); }
@@ -40,10 +42,36 @@ class RefreshTracker {
 
   failed(key, message) {
     this.running.delete(key);
-    this.lastError = { at: this.now(), key, message: String(message || 'failed') };
+    const f = { at: this.now(), message: String(message || 'failed') };
     this._failures.delete(key);   // to the end: the newest last
-    this._failures.set(key, { at: this.lastError.at, message: this.lastError.message });
+    this._failures.set(key, f);
+    // Being tried again (hold): not announced yet — only if it still fails (release).
+    if (this._held.has(key)) this._held.set(key, true);
+    else this.lastError = { key, ...f };
   }
+
+  /**
+   * [key] is being tried again at once (the portal's rate limit: a pause, then
+   * a second read): a failure meanwhile is listed but not announced (lastError,
+   * the toast and notification) until release — and not at all if it reads fine.
+   */
+  hold(key) { if (!this._held.has(key)) this._held.set(key, false); }
+
+  release(key) {
+    const failedMeanwhile = this._held.get(key);
+    this._held.delete(key);
+    const f = this._failures.get(key);
+    if (failedMeanwhile && f) this.lastError = { at: this.now(), key, message: f.message };
+  }
+
+  /** A list that's gone (no longer the portal's): its failure forgotten. */
+  forget(key) {
+    this._failures.delete(key);
+    if (this.lastError?.key === key) this.lastError = null;
+  }
+
+  /** [key]'s failure as recorded (a new one per failure), or undefined. */
+  failure(key) { return this._failures.get(key); }
 
   /** Every list that failed and hasn't read fine since (Retry failed), oldest first: [{ key, at, message }]. */
   failures() {

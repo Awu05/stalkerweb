@@ -252,3 +252,103 @@ describe('VodRefresher retry failed, and the portal\'s rate limit', () => {
     expect(r.status().failed.map((f) => f.what)).toEqual(['Movies → category 2'])
   })
 })
+
+describe('VodRefresher review fixes', () => {
+  const tracked = () => {
+    const { RefreshTracker } = require('../vod/RefreshTracker.js')
+    appState.listRefresh = new RefreshTracker({ now: () => clock })
+    const plain = appState.vodManager.refreshListing
+    appState.vodManager.refreshListing = async (type, id) => {
+      try { await plain(type, id); appState.listRefresh.done(`${type}:${id}`) } catch (e) { appState.listRefresh.failed(`${type}:${id}`, e.message); throw e }
+    }
+  }
+  const throttleOnce = (key) => {
+    const plain = appState.vodManager.refreshListing
+    let left = 1
+    appState.vodManager.refreshListing = async (type, id) => {
+      if (`${type}:${id}` === key && left-- > 0) { refreshed.push(key); appState.listRefresh.failed(key, 'HTTP 429'); return }
+      return plain(type, id)
+    }
+  }
+
+  it('the connection changing during a rate-limit pause stops the pass there', async () => {
+    tracked()
+    throttleOnce('vod:1')
+    const other = connection()
+    const r = new VodRefresher({ appState, now: () => clock, rateLimitPauseMs: 5, wait: async () => { appState.vodManager = other } })
+    await r.refreshNow()
+    expect(refreshed).toEqual(['vod:1'])   // not read again through the old connection
+    expect(store.lastFullRefreshAt()).toBeNull()
+  })
+
+  it('a pause counts as use in slices, so the idle timeout doesn\'t drop the session', async () => {
+    tracked()
+    throttleOnce('vod:1')
+    let touches = 0
+    appState.touchActivity = () => { touches++ }
+    const waits = []
+    const r = new VodRefresher({ appState, now: () => clock, rateLimitPauseMs: 60_000, wait: async (ms) => { waits.push(ms) } })
+    await r.refreshNow()
+    expect(waits).toEqual([15_000, 15_000, 15_000, 15_000])
+    expect(touches).toBe(4 + 3)   // each slice, and each of the 3 lists
+  })
+
+  it('a throttled list that reads fine on the second try is never announced', async () => {
+    tracked()
+    throttleOnce('vod:2')
+    const during = []   // what the toast's poll sees while the pass pauses
+    const r = new VodRefresher({ appState, now: () => clock, rateLimitPauseMs: 1, wait: async () => { during.push(appState.listRefresh.snapshot().lastError) } })
+    await r.refreshNow()
+    expect(during).toEqual([null])
+    expect(appState.listRefresh.snapshot().lastError).toBeNull()
+    expect(r.status().failed).toEqual([])
+  })
+
+  it('a failure of a category no longer the portal\'s is dropped by a full pass and by a retry', async () => {
+    tracked()
+    appState.listRefresh.failed('vod:99', 'HTTP 429')
+    await refresher().refreshNow()
+    expect(appState.listRefresh.failures()).toEqual([])
+    appState.listRefresh.failed('vod:98', 'HTTP 429')
+    refreshed = []
+    await refresher().retryFailed()
+    expect(refreshed).toEqual([])
+    expect(appState.listRefresh.failures()).toEqual([])
+  })
+
+  it('an older failure doesn\'t make a good read count as failed', async () => {
+    tracked()
+    appState.listRefresh.failed('live', 'HTTP 429')
+    let reads = 0
+    appState.channelManager = { refreshChannels: async () => { reads++ } }   // joins a load: the tracker untouched
+    const waits = []
+    const r = new VodRefresher({ appState, now: () => clock, rateLimitPauseMs: 5, wait: async (ms) => { waits.push(ms) } })
+    await r.retryFailed()
+    expect(reads).toBe(1)
+    expect(waits).toEqual([])
+  })
+
+  it('Refresh now during a retry runs the full refresh after it', async () => {
+    tracked()
+    appState.listRefresh.failed('vod:2', 'HTTP 500')
+    let release
+    holds = new Promise((res) => { release = res })
+    const r = refresher()
+    const retry = r.retryFailed()
+    await new Promise((res) => setTimeout(res, 0))
+    const full = r.refreshNow()
+    holds = null
+    release()
+    await retry
+    await full
+    expect(refreshed).toEqual(['vod:2', 'vod:1', 'vod:2', 'series:10'])
+    expect(store.lastFullRefreshAt()).toBe(clock)
+  })
+
+  it('Retry failed with nothing failed doesn\'t wake the server', async () => {
+    tracked()
+    appState.asleep = true
+    await refresher().retryFailed()
+    expect(appState.wakes).toBe(0)
+  })
+})

@@ -134,7 +134,11 @@ class ChannelManager {
     if (this._loadChannelsPromise) return this._loadChannelsPromise;
     if (!this._channels.length && this._fromStore()) return Promise.resolve(this._channels);
     this._loadChannelsPromise = this._doLoadChannels()
-      .then((list) => { if (this._lastLoadComplete) this._save(); return list; })
+      .then((list) => {
+        // Complete: saved, and a failure of an earlier read of it (a Retry failed that joined this load) cleared.
+        if (this._lastLoadComplete) { this._save(); this.tracker?.done('live'); }
+        return list;
+      })
       .finally(() => { this._loadChannelsPromise = null; });
     return this._loadChannelsPromise;
   }
@@ -195,7 +199,9 @@ class ChannelManager {
         this.tracker?.done('live');
         log.info(TAG, `channel list refreshed: ${list.length} channels`);
       } else {
-        this.tracker?.failed('live', list.length ? 'some pages failed' : 'the portal sent no channels');
+        // The portal's own reason kept (a rate limit — HTTP 429 — is then recognised and paced).
+        const why = shadow._lastPageError;
+        this.tracker?.failed('live', list.length ? `some pages failed${why ? `: ${why}` : ''}` : 'the portal sent no channels');
         log.warn(TAG, 'channel refresh incomplete — keeping the current list');
       }
       return this._channels;
@@ -208,6 +214,7 @@ class ChannelManager {
   async _doLoadChannels() {
     const t0 = Date.now();
     this._lastLoadComplete = false;
+    this._lastPageError = null;   // why the last page that failed did
     this._channels = [];
     this._channelIndex = new Map();   // reset so stale entries don't linger during reload
     this._legacyIndex  = new Map();
@@ -260,6 +267,7 @@ class ChannelManager {
           log.debug(TAG, `channel load [3/3]${label}: page ${p}/${maxPages} ok → +${this._channels.length - before} (running total ${this._channels.length})`);
         } catch (e) {
           failed.push(p);
+          this._lastPageError = e.message;
           log.warn(TAG, `channel load [3/3]${label}: page ${p}/${maxPages} failed: ${e.message}`);
         } finally {
           this._progress.page = Math.max(this._progress.page, p);

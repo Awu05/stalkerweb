@@ -81,3 +81,37 @@ describe('RefreshTracker.rateLimited', () => {
     expect(['a', 'b', 'c', 'd'].map((k) => t.rateLimited(k))).toEqual([true, true, false, false])
   })
 })
+
+describe('RefreshTracker hold, forget (review)', () => {
+  it('a held list\'s failure is listed, but announced only if it still fails at release', () => {
+    let clock = 1
+    const t = new RefreshTracker({ now: () => clock++ })
+    t.hold('vod:1')
+    t.failed('vod:1', 'HTTP 429')
+    expect(t.snapshot().lastError).toBeNull()
+    expect(t.failures().map((f) => f.key)).toEqual(['vod:1'])
+    t.done('vod:1')
+    t.release('vod:1')
+    expect(t.snapshot().lastError).toBeNull()   // read fine on the second try: no toast
+    t.hold('vod:2')
+    t.failed('vod:2', 'HTTP 429')
+    t.failed('vod:2', 'HTTP 429')
+    t.release('vod:2')
+    expect(t.snapshot().lastError).toMatchObject({ key: 'vod:2', message: 'HTTP 429' })
+  })
+
+  it('a release without a failure meanwhile announces nothing, and forget drops a failure', () => {
+    const t = new RefreshTracker()
+    t.failed('vod:3', 'old')
+    t.lastError = null
+    t.hold('vod:3')
+    t.release('vod:3')
+    expect(t.snapshot().lastError).toBeNull()
+    const before = t.failure('vod:3')
+    t.failed('vod:3', 'again')
+    expect(t.failure('vod:3')).not.toBe(before)   // a new record per failure
+    t.forget('vod:3')
+    expect(t.failures()).toEqual([])
+    expect(t.snapshot().lastError).toBeNull()
+  })
+})

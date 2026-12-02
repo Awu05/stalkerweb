@@ -47,3 +47,17 @@ describe('DELETE /api/profiles/:id', () => {
     expect(fs.existsSync(folder)).toBe(true)
   })
 })
+
+describe('DELETE /api/profiles/:id — the connection in use (review)', () => {
+  it('keeps the saved lists the server is reading', async () => {
+    const folder = savedFor('http://tv.example.com/c/', '00:1A:79:00:00:01')
+    const app = express()
+    app.use(express.json())
+    app.use('/api/profiles', profilesModule(pm, { savedListsDir: path.join(dir, 'cache', 'vod'), inUse: (f) => path.resolve(f) === path.resolve(folder) }))
+    const s = await new Promise((r) => { const x = app.listen(0, () => r(x)) })
+    const p = pm.create({ portal: 'http://tv.example.com', mac: '00:1a:79:00:00:01' })
+    await fetch(`http://127.0.0.1:${s.address().port}/api/profiles/${p.id}`, { method: 'DELETE' })
+    s.closeAllConnections(); s.close()
+    expect(fs.existsSync(folder)).toBe(true)
+  })
+})

@@ -337,7 +337,13 @@ const xmltvRoutes = require('./routes/xmltv')(appState);
 const logosRoutes     = require('./routes/logos')(logoManager, appState);
 const favoritesRoutes = require('./routes/favorites')(viewersManager, appState);
 const viewersRoutes   = require('./routes/viewers')(viewersManager);
-const profilesRoutes  = require('./routes/profiles')(profilesManager, { savedListsDir: path.join(config.dataDir, 'cache', 'vod') });
+// A deleted connection's saved lists go too — not the one in use: the session's
+// store, or the last connection's (the tracker's scope), which a wake goes back to.
+const profilesRoutes  = require('./routes/profiles')(profilesManager, {
+  savedListsDir: path.join(config.dataDir, 'cache', 'vod'),
+  inUse: (folder) => [appState.vodManager?.store?.dir, appState.listRefresh?.scope]
+    .some((d) => d && path.resolve(d) === path.resolve(folder)),
+});
 const exportRoutes    = require('./routes/export')(config);
 const logsRoutes      = require('./routes/logs');
 const XtreamIdStore   = require('./lib/XtreamIdStore');
