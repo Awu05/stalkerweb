@@ -101,3 +101,23 @@ slow and unresponsive while channels load (the web less so).
   loading ends — or at most every ~10 s meanwhile. The flaky-channel count is
   worked out once per change, not on every read.
 - **Web:** while loading, re-fetch the list at most every ~10 s, and once at the end.
+
+## Addendum: refresh status, "Updating…" notes, failure notifications (approved)
+
+- **Server** tracks what is being read again right now (the channel list,
+  VOD categories) and the last failure (what, why, when) — a re-read that
+  throws, stops part-way, or comes back empty where a list was saved. A later
+  successful re-read of the same list clears it. Reported in `/api/vod/cache`
+  (`refreshing`, `lastError`), `/api/channels/progress` (`refreshing`) and
+  `/api/vod/listing` (`refreshing`, for the category or any category of an
+  added "All").
+- **Pages:** Live TV shows "Updating channels…" while the list is re-read behind
+  the saved one, and reloads it when done; Movies/Series show "Updating…" while
+  the shown listing is, checking every ~10 s, and reload when done.
+- **Settings card:** "Updating N categories…" for single re-reads; a red "Last
+  refresh failed 2 h ago: Series → Reality: portal timeout" until cleared.
+- **Notification:** an in-app toast (web and Android) for a failure not seen
+  before on this device ("Couldn't refresh the Series list: … Showing the saved
+  one."), once per device; a failure while the app was closed shows on next
+  open. Solo also posts an Android system notification (its server and job run
+  on the device).
