@@ -8,6 +8,7 @@ import com.stalkerweb.android.data.repo.ServerRepository
 import com.stalkerweb.android.data.repo.SettingsRepository
 import com.stalkerweb.android.data.repo.OWN_SERVER_MESSAGE
 import com.stalkerweb.android.data.repo.connectionsToCopy
+import com.stalkerweb.android.data.repo.isLoopback
 import com.stalkerweb.android.data.repo.isThisServer
 import com.stalkerweb.android.data.repo.copyConnections
 import com.stalkerweb.android.data.repo.copyErrorMessage
@@ -50,6 +51,10 @@ class CopyConnectionsViewModel(
     /** Reads [address]'s connections and offers those Solo doesn't have. */
     fun look(address: String, key: String) {
         if (_state.value.busy) return
+        if (isLoopback(serverAddress(address))) {
+            _state.value = _state.value.copy(error = OWN_SERVER_MESSAGE)
+            return
+        }
         _state.value = _state.value.copy(busy = true, error = null)
         job = viewModelScope.launch {
             // Solo's own list first, and not as "none" when it can't be read: every connection would look new.

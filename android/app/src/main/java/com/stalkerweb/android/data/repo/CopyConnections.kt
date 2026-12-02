@@ -32,7 +32,15 @@ data class CopyChoice(val toCopy: List<Profile>, val alreadyHere: List<Profile>,
 fun isThisServer(source: List<Profile>, existing: List<Profile>): Boolean =
     source.isNotEmpty() && source.map { it.id }.toSet() == existing.map { it.id }.toSet()
 
-fun isLoopback(url: String): Boolean = false
+/**
+ * Whether [url] (from serverAddress) names this device: Solo's own server
+ * listens only there, behind the app's own key, so asking it would only say
+ * "needs its access key".
+ */
+fun isLoopback(url: String): Boolean {
+    val host = runCatching { java.net.URI(url).host }.getOrNull()?.lowercase()?.removePrefix("[")?.removeSuffix("]") ?: return false
+    return host == "localhost" || host == "::1" || host.startsWith("127.")
+}
 
 const val OWN_SERVER_MESSAGE = "That's this app's own server. Enter the address of your other StalkerWeb server."
 
