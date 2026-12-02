@@ -100,8 +100,13 @@ private fun compareChunks(xs: List<String>, ys: List<String>): Int {
 // worked out once per title instead of on every comparison.
 private class ChunkKey(val digits: String?, val key: CollationKey)
 
-private fun keysOf(name: String): List<ChunkKey> =
-    chunksOf(name).map { c -> ChunkKey(if (c[0].isDigit()) c.trimStart('0') else null, collator.getCollationKey(c)) }
+private fun keysOf(name: String, by: Collator): List<ChunkKey> =
+    chunksOf(name).map { c -> ChunkKey(if (c[0].isDigit()) c.trimStart('0') else null, by.getCollationKey(c)) }
+
+// Sorting and the filter choices run off the main thread (VodViewModel), several
+// at once while typing: each takes its own copy of the collator (an ICU one on
+// Android, not documented as safe to share between threads).
+private fun ownCollator(): Collator = collator.clone() as Collator
 
 private fun compareKeys(xs: List<ChunkKey>, ys: List<ChunkKey>): Int {
     for (i in 0 until minOf(xs.size, ys.size)) {
@@ -116,10 +121,11 @@ private fun compareKeys(xs: List<ChunkKey>, ys: List<ChunkKey>): Int {
 }
 
 /** "name": A–Z; "added": newest first, undated titles last by name. */
-fun sortVodItems(items: List<VodItem>, sort: String): List<VodItem> =
+fun sortVodItems(items: List<VodItem>, sort: String): List<VodItem> {
     // Each title's name keys and date worked out once, not on every comparison
     // (Series → All sorts thousands of titles).
-    items.map { Triple(it, keysOf(it.name), if (sort == "added") parseAdded(it.added) else null) }
+    val by = ownCollator()
+    return items.map { Triple(it, keysOf(it.name, by), if (sort == "added") parseAdded(it.added) else null) }
         .sortedWith { (_, na, ta), (_, nb, tb) ->
             when {
                 ta == null && tb == null -> compareKeys(na, nb)
@@ -129,6 +135,7 @@ fun sortVodItems(items: List<VodItem>, sort: String): List<VodItem> =
             }
         }
         .map { it.first }
+}
 
 /** The titles passing every filter. [watched]: ids started or finished; [search]: part of the name. */
 fun applyVodFilters(items: List<VodItem>, f: VodFilterState, watched: Set<String>, search: String, now: Long = System.currentTimeMillis()): List<VodItem> {
@@ -165,7 +172,7 @@ fun filterOptions(items: List<VodItem>): FilterOptions {
     }
     val yearChoices = if (years.size <= MAX_SINGLE_YEARS) years.sortedDescending().map { it.toString() }
                       else decades.sortedByDescending(::decadeRank)
-    return FilterOptions(genres.sortedWith(collator), yearChoices, hasRating, hasHD, hasAdded)
+    return FilterOptions(genres.sortedWith(ownCollator()), yearChoices, hasRating, hasHD, hasAdded)
 }
 
 // ── Categories ────────────────────────────────────────────────────────────────

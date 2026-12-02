@@ -105,6 +105,23 @@ describe('VodRefresher', () => {
     expect(r.status()).toEqual({ running: false, done: 3, total: 3, lastRefreshAt: clock, nextAt: clock + 24 * HOUR, saved: { movies: 12340, series: 6921 } })
   })
 
+  // Review: asleep (the usual state) the card must still show what's saved.
+  it('asleep, the status still shows the last connection\'s saved lists', async () => {
+    const r = refresher()
+    await r.refreshNow()
+    appState.vodManager = null   // the idle timeout dropped the session
+    appState.asleep = true
+    expect(r.status()).toMatchObject({ lastRefreshAt: clock, saved: { movies: 12340, series: 6921 } })
+  })
+
+  it('a new connection does not inherit the last one\'s refresh time', async () => {
+    const r = refresher()
+    await r.refreshNow()
+    store = makeStore()          // another portal: nothing refreshed yet
+    appState.vodManager = connection()
+    expect(r.status().lastRefreshAt).toBeNull()
+  })
+
   it('a category that fails is skipped', async () => {
     failFor = 'vod:2'
     const r = refresher()

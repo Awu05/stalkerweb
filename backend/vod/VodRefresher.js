@@ -24,6 +24,7 @@ class VodRefresher {
     this.done = 0;
     this.total = 0;
     this.lastAt = null;          // without a store: this process's last pass
+    this.lastStore = null;       // the last connection's saved lists (shown while asleep)
     this.timer = null;
   }
 
@@ -42,12 +43,27 @@ class VodRefresher {
     return !!this.appState.vodManager && !this.appState.asleep;
   }
 
+  // The connection's saved lists — or, while asleep (no connection), the last
+  // connection's: the Settings card still says what's saved.
+  _store() {
+    const vm = this.appState.vodManager;
+    if (vm) {
+      if (vm.store) this.lastStore = vm.store;
+      return vm.store ?? null;
+    }
+    return this.lastStore ?? null;
+  }
+
+  // From the store; this process's own last pass only when there's no store
+  // at all (never another connection's time).
   _lastRefreshAt() {
-    return this.appState.vodManager?.store?.lastFullRefreshAt() ?? this.lastAt;
+    const store = this._store();
+    return store ? store.lastFullRefreshAt() : this.lastAt;
   }
 
   /** The timer's check: a pass when connected and a day has gone by. */
   async tick() {
+    this._store();   // noted while connected, for the card while asleep
     if (this.pass || !this._connected()) return;
     const last = this._lastRefreshAt();
     if (last != null && this.now() - last < this.periodMs) return;
@@ -71,6 +87,7 @@ class VodRefresher {
   }
 
   async _passOver(vm) {
+    if (vm.store) this.lastStore = vm.store;
     const layout = await vodLayout(vm);
     const seen = new Set();
     const order = [
@@ -100,7 +117,7 @@ class VodRefresher {
 
   status() {
     const last = this._lastRefreshAt();
-    const counts = this.appState.vodManager?.store?.counts() ?? { vod: 0, series: 0 };
+    const counts = this._store()?.counts() ?? { vod: 0, series: 0 };
     return {
       running: !!this.pass,
       done: this.done,

@@ -91,6 +91,37 @@ describe('VodManager with saved lists', () => {
     expect(ids(store.get('series', '10').items)).toEqual(['new'])
   })
 
+  // Review: opening "All" with old saved lists must not read the portal all at once.
+  it('stale saved lists are read again one category at a time', async () => {
+    const now = Date.now()
+    for (const id of ['1', '2', '3']) store.save('series', id, [{ id: 'old' + id }], now - 25 * HOUR)
+    let inFlight = 0
+    let most = 0
+    const client = {
+      _stalkerCall: async (q) => {
+        inFlight++
+        most = Math.max(most, inFlight)
+        await new Promise((r) => setTimeout(r, 5))
+        inFlight--
+        return { js: { total_items: 1, max_page_items: 2, data: [{ id: 'new' + q.category, name: 'x' }] } }
+      },
+    }
+    const vm = new VodManager(client, { pageGapMs: 0, store, now: () => now })
+    await Promise.all(['1', '2', '3'].map((id) => vm.getAllItems('series', id)))
+    await new Promise((r) => setTimeout(r, 100))
+    expect(most).toBe(1)
+    expect(ids(store.get('series', '3').items)).toEqual(['new3'])
+  })
+
+  // Review: a portal hiccup ("0 titles") mustn't empty a category for a day.
+  it('an empty read does not replace a saved list', async () => {
+    const now = Date.now()
+    store.save('series', '10', [{ id: 'old' }], now - 25 * HOUR)
+    const vm = new VodManager(portal({}), { pageGapMs: 0, store, now: () => now })
+    await vm.refreshListing('series', '10')
+    expect(ids(store.get('series', '10').items)).toEqual(['old'])
+  })
+
   it('knows its store', () => {
     expect(new VodManager(portal({}), { store }).store).toBe(store)
   })

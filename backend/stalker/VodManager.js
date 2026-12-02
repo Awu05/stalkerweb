@@ -49,6 +49,10 @@ class VodManager {
     this.store = store;            // each category's last complete list on disk, or null
     this._now = now;
     this._refreshes = new Map();   // `${type}:${categoryId}` → the re-read under way
+    // Stale saved lists read again in the background, one category at a time:
+    // opening "All" with every list old mustn't walk them all at once.
+    this._background = Promise.resolve();
+    this._queued = new Set();
     this._linkCache = new Map(); // `${videoId}:${series}` → { url, ts }
     this._categoryCache = new Map(); // type → { value, ts } | { pending }
     this._listingCache = new Map();  // `${type}:${categoryId}` → { value, ts } | { pending }
@@ -175,15 +179,31 @@ class VodManager {
     if (!saved) return null;
     const listing = { items: saved.items, complete: true };
     this._listingCache.set(`${type}:${categoryId}`, { value: listing, ts: Date.now(), ttl: LISTING_TTL_MS });
-    if (this._now() - saved.savedAt >= VOD_LIST_FRESH_MS) {
-      this.refreshListing(type, categoryId).catch((e) => log.warn(TAG, `refresh ${type}/${categoryId}: ${e.message}`));
-    }
+    if (this._now() - saved.savedAt >= VOD_LIST_FRESH_MS) this._refreshBehind(type, categoryId);
     return listing;
   }
 
-  // A complete read saved.
+  // Queues a background re-read (one at a time, each category once).
+  _refreshBehind(type, categoryId) {
+    const key = `${type}:${categoryId}`;
+    if (this._queued.has(key)) return;
+    this._queued.add(key);
+    this._background = this._background
+      .then(() => this.refreshListing(type, categoryId))
+      .catch((e) => log.warn(TAG, `refresh ${type}/${categoryId}: ${e.message}`))
+      .finally(() => this._queued.delete(key));
+  }
+
+  // Whether a read should be kept: complete, and not an empty answer where a
+  // saved list has titles (a portal hiccup mustn't empty a category for a day).
+  _worthKeeping(type, categoryId, r) {
+    if (!r.complete) return false;
+    return r.items.length > 0 || !this.store?.get(type, categoryId)?.items.length;
+  }
+
+  // A read worth keeping, saved.
   _keep(type, categoryId, r) {
-    if (r.complete) this.store?.save(type, String(categoryId), r.items, this._now());
+    if (this._worthKeeping(type, categoryId, r)) this.store?.save(type, String(categoryId), r.items, this._now());
     return r;
   }
 
@@ -200,7 +220,7 @@ class VodManager {
     for (const k of [...this._pageCache.keys()]) if (k.startsWith(key + ':')) this._pageCache.delete(k);
     const read = this._fetchAllItems(type, String(categoryId))
       .then((r) => {
-        if (r.complete) this._listingCache.set(key, { value: r, ts: Date.now(), ttl: LISTING_TTL_MS });
+        if (this._worthKeeping(type, categoryId, r)) this._listingCache.set(key, { value: r, ts: Date.now(), ttl: LISTING_TTL_MS });
         return this._keep(type, categoryId, r);
       })
       .finally(() => this._refreshes.delete(key));

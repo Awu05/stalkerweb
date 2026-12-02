@@ -23,7 +23,7 @@ class VodListStore {
     const key = crypto.createHash('sha1').update(`${String(portal).trim()}|${String(mac).trim().toUpperCase()}`).digest('hex').slice(0, 16);
     this.dir = path.join(dir, key);
     this._lists = new Map();   // file name → { items, savedAt } | null (read once)
-    this._allRead = false;
+    this._metaCache = null;    // meta.json, read once
   }
 
   _read(name) {
@@ -57,39 +57,44 @@ class VodListStore {
     try {
       this._write(name, { savedAt: now, items });
       this._lists.set(name, { items, savedAt: now });
+      const meta = this._meta();
+      this._writeMeta({ ...meta, counts: { ...meta.counts, [name]: items.length } });
     } catch (e) {
       log.warn(TAG, `${name}: couldn't save (${e.message})`);
     }
   }
 
+  // meta.json: { lastFullRefreshAt, counts: { file → titles } } — the counts
+  // kept as lists are saved, so the Settings card never parses the lists.
+  _meta() {
+    if (this._metaCache) return this._metaCache;
+    let meta = {};
+    try { meta = JSON.parse(fs.readFileSync(path.join(this.dir, META), 'utf8')) ?? {}; } catch { /* none yet, or unreadable */ }
+    this._metaCache = { lastFullRefreshAt: Number.isFinite(meta.lastFullRefreshAt) ? meta.lastFullRefreshAt : null, counts: meta.counts && typeof meta.counts === 'object' ? meta.counts : {} };
+    return this._metaCache;
+  }
+
+  _writeMeta(meta) {
+    this._write(META, meta);
+    this._metaCache = meta;
+  }
+
   /** Titles saved per section. */
   counts() {
-    if (!this._allRead) {
-      let names = [];
-      try { names = fs.readdirSync(this.dir); } catch { /* nothing saved yet */ }
-      for (const n of names) if (n.endsWith('.json') && n !== META) this._read(n);
-      this._allRead = true;
-    }
     const out = { vod: 0, series: 0 };
-    for (const [name, v] of this._lists) {
-      if (!v) continue;
+    for (const [name, n] of Object.entries(this._meta().counts)) {
       const type = name.slice(0, name.indexOf('-'));
-      if (type in out) out[type] += v.items.length;
+      if (type in out && Number.isFinite(n)) out[type] += n;
     }
     return out;
   }
 
   lastFullRefreshAt() {
-    try {
-      const at = JSON.parse(fs.readFileSync(path.join(this.dir, META), 'utf8')).lastFullRefreshAt;
-      return Number.isFinite(at) ? at : null;
-    } catch {
-      return null;
-    }
+    return this._meta().lastFullRefreshAt;
   }
 
   setLastFullRefreshAt(ts) {
-    try { this._write(META, { lastFullRefreshAt: ts }); } catch (e) { log.warn(TAG, `meta: couldn't save (${e.message})`); }
+    try { this._writeMeta({ ...this._meta(), lastFullRefreshAt: ts }); } catch (e) { log.warn(TAG, `meta: couldn't save (${e.message})`); }
   }
 }
 
