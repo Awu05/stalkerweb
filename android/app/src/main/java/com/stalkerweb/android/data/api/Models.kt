@@ -341,7 +341,11 @@ data class VodCacheStatus(
 )
 
 @JsonClass(generateAdapter = false)
-data class VodCacheSaved(val movies: Int = 0, val series: Int = 0)
+data class VodCacheSaved(val movies: Int = 0, val series: Int = 0, val channels: Int = 0)
+
+/** How far the server has got reading its channel list (GET /api/channels/progress). */
+@JsonClass(generateAdapter = false)
+data class ChannelProgress(val loading: Boolean = false, val page: Int = 0, val totalPages: Int = 0, val channelCount: Int = 0)
 
 @JsonClass(generateAdapter = false)
 data class ProfilesResponse(

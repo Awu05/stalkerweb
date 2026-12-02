@@ -435,7 +435,7 @@ private fun ConnectionTab(viewModel: SettingsViewModel, state: SettingsState, se
                 }
             }
         }
-        if (shows(SettingsCard.VodCache)) Card("Movies & series", "Each category's titles are saved on the server, so Movies and Series open at once. They're read again from the portal every day while connected.") {
+        if (shows(SettingsCard.VodCache)) Card("Movies, series & channels", "The channel list and each category's titles are saved on the server, so Live TV, Movies and Series open at once. They're read again from the portal every day while connected.") {
             val cache = state.vodCache
             Text(cache?.let { vodCacheLine(it, System.currentTimeMillis()) } ?: "Loading…", color = SwColors.Text)
             OutlinedButton(onClick = viewModel::refreshVodCache, enabled = cache != null && !cache.running) { Icon(Icons.Default.Refresh, null); Text(" Refresh now") }

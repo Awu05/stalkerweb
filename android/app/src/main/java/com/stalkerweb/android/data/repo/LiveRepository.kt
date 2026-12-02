@@ -3,6 +3,9 @@ package com.stalkerweb.android.data.repo
 import com.stalkerweb.android.data.api.background
 import com.stalkerweb.android.data.api.AddFavoriteRequest
 import com.stalkerweb.android.data.api.ChannelHealth
+import com.stalkerweb.android.data.api.ChannelsResponse
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.stalkerweb.android.data.api.FavoritesResponse
 import com.stalkerweb.android.data.api.LogoOverrideRequest
 import com.stalkerweb.android.data.api.NameRequest
@@ -40,6 +43,14 @@ class LiveRepository(
     suspend fun loadChannels(background: Boolean = false): ChannelList {
         val filter = viewers.filter()
         val res = apis.get().getChannels(background(background))
+        // Thousands of channels filtered, de-duplicated and saved: off the main thread.
+        return withContext(Dispatchers.Default) { keepChannels(res, filter) }
+    }
+
+    /** How far the server has got reading its channel list (never wakes it). */
+    suspend fun channelProgress(background: Boolean = true) = apis.get().getChannelProgress(background(background))
+
+    private fun keepChannels(res: ChannelsResponse, filter: ViewerFilter): ChannelList {
         val fresh = res.channels
             .filter(filter::keepsChannel)
             // The channel and player lists key by uniqueId; a portal returning the

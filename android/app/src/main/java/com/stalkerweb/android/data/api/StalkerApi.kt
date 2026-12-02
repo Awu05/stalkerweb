@@ -116,6 +116,10 @@ interface StalkerApi {
     suspend fun getMyViewer(): ViewerDetails
 
     // ── VOD ───────────────────────────────────────────────────────────────────
+    // How far the server has got reading its channel list: cheap, for following a load.
+    @GET("api/channels/progress")
+    suspend fun getChannelProgress(@Tag background: Background? = null): ChannelProgress
+
     // The server's saved movie & series lists (Settings → Connection), and Refresh now.
     @GET("api/vod/cache")
     suspend fun getVodCache(@Tag background: Background? = null): VodCacheStatus

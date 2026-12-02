@@ -11,6 +11,7 @@ import com.stalkerweb.android.data.api.toApiError
 import com.stalkerweb.android.data.prefs.AppPrefs
 import com.stalkerweb.android.data.prefs.WatchedChannel
 import com.stalkerweb.android.data.repo.LiveRepository
+import com.stalkerweb.android.data.repo.fetchListNow
 import com.stalkerweb.android.data.repo.ServerRepository
 import com.stalkerweb.android.data.repo.ViewerRepository
 import com.stalkerweb.android.data.repo.filterChannels
@@ -162,9 +163,16 @@ class ChannelViewModel(
 
     // The server still loading its list (it came back empty): ask again every
     // few seconds until it's in — a loop's requests (ApiClient.kt Background).
+    // It asks the cheap progress every 3 s, and downloads the whole list (thousands
+    // of channels) at most every 10 s and once it's done (fetchListNow).
     private suspend fun followLoad() {
-        repeat(20) {
+        var fetchedAt = System.currentTimeMillis()   // the list was just fetched (still loading)
+        repeat(40) {
             kotlinx.coroutines.delay(3_000)
+            val loading = runCatching { live.channelProgress() }.getOrNull()?.loading ?: true
+            val now = System.currentTimeMillis()
+            if (!fetchListNow(fetchedAt, now, loading)) return@repeat
+            fetchedAt = now
             val list = runCatching { live.loadChannels(background = true) }.getOrNull() ?: return@repeat
             if (list.channels.isNotEmpty()) _state.value = _state.value.copy(channels = list.channels)
             if (!list.refetch) {

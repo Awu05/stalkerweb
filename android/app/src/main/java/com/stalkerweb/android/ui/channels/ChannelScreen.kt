@@ -154,8 +154,10 @@ fun ChannelScreen(viewModel: ChannelViewModel, onSelectChannel: (Channel) -> Uni
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SearchField(state.query, viewModel::setQuery, "Search channels…", Modifier.weight(1f), onFocusChange = { searchFocused = it })
-            if (state.flaky > 0) {
-                Pill(if (state.hideFlaky) "Flaky hidden" else "Hide flaky (${state.flaky})", state.hideFlaky,
+            // Worked out once per change of the list or its health, not on every read (thousands of channels).
+            val flaky = remember(state.channels, state.health) { state.flaky }
+            if (flaky > 0) {
+                Pill(if (state.hideFlaky) "Flaky hidden" else "Hide flaky ($flaky)", state.hideFlaky,
                     { viewModel.setHideFlaky(!state.hideFlaky) }, leading = Icons.Default.Warning)
             }
             Text("${displayed.size} ${if (displayed.size == 1) "channel" else "channels"}", style = MaterialTheme.typography.labelMedium, color = SwColors.Muted)

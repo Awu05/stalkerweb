@@ -33,3 +33,11 @@ fun <T> moveItem(list: List<T>, index: Int, delta: Int): List<T> {
     if (index !in list.indices || to !in list.indices) return list
     return list.toMutableList().apply { add(to, removeAt(index)) }
 }
+
+/**
+ * Whether to download the whole channel list again while the server still reads
+ * it: the first time, then at most every [everyMs] (thousands of channels every
+ * 3 s made the app sluggish), and always once it's done.
+ */
+fun fetchListNow(lastFetchAt: Long, now: Long, loading: Boolean, everyMs: Long = 10_000): Boolean =
+    !loading || lastFetchAt == 0L || now - lastFetchAt >= everyMs
