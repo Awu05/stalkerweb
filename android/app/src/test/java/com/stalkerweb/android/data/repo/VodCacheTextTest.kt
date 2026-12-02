@@ -9,28 +9,28 @@ import org.junit.Test
 class VodCacheTextTest {
     private val hour = 60 * 60 * 1000L
     private val now = 1_800_000_000_000L
-    private val saved = VodCacheSaved(movies = 12340, series = 6921)
+    private val saved = VodCacheSaved(movies = 12340, series = 6921, channels = 3210)
 
     @Test fun `while refreshing, says how far it has got`() {
         assertEquals("Refreshing 12 of 40 categories…", vodCacheLine(VodCacheStatus(running = true, done = 12, total = 40, saved = saved), now))
     }
 
     @Test fun `says what is saved, when it was refreshed, and when it will be again`() {
-        assertEquals("Saved: 12,340 movies, 6,921 series titles · refreshed 3 h ago · next in 21 h",
+        assertEquals("Saved: 12,340 movies, 6,921 series titles, 3,210 channels · refreshed 3 h ago · next in 21 h",
             vodCacheLine(VodCacheStatus(lastRefreshAt = now - 3 * hour, nextAt = now + 21 * hour, saved = saved), now))
     }
 
     @Test fun `says when it has never been refreshed`() {
-        assertEquals("Saved: 0 movies, 0 series titles · not refreshed yet", vodCacheLine(VodCacheStatus(), now))
+        assertEquals("Saved: 0 movies, 0 series titles, 0 channels · not refreshed yet", vodCacheLine(VodCacheStatus(), now))
     }
 
     @Test fun `says when a refresh is due`() {
-        assertEquals("Saved: 12,340 movies, 6,921 series titles · refreshed 1 d ago · due now",
+        assertEquals("Saved: 12,340 movies, 6,921 series titles, 3,210 channels · refreshed 1 d ago · due now",
             vodCacheLine(VodCacheStatus(lastRefreshAt = now - 26 * hour, nextAt = now - 2 * hour, saved = saved), now))
     }
 
     @Test fun `counts minutes for a recent refresh`() {
-        assertEquals("Saved: 12,340 movies, 6,921 series titles · refreshed 5 min ago · next in 23 h",
+        assertEquals("Saved: 12,340 movies, 6,921 series titles, 3,210 channels · refreshed 5 min ago · next in 23 h",
             vodCacheLine(VodCacheStatus(lastRefreshAt = now - 5 * 60 * 1000L, nextAt = now + 23 * hour, saved = saved), now))
     }
 }
