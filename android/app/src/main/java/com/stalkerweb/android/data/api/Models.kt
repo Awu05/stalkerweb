@@ -318,6 +318,11 @@ data class Profile(
     val uid: String = "",
     /** How the device IDs are made ("typed", "mac", "mac-plain", "serial", "uid" — the web's names); "": not saved yet. */
     @param:Json(name = "device_id_source") val deviceIdSource: String = "",
+    // The web UI's STBEmu device for this connection, for its STBEmu backup export.
+    // Carried as they are (null: not set, and not sent) so copying or editing one here keeps them.
+    @param:Json(name = "stb_model")        val stbModel: String? = null,
+    @param:Json(name = "firmware")         val firmware: String? = null,
+    @param:Json(name = "custom_firmware")  val customFirmware: String? = null,
     val disabledGenres: List<String> = emptyList(),
     // Coarser than disabledGenres and applied to VOD too (server-side). Hides
     // every genre whose "LANGUAGE | SECTION" name starts with one of these.

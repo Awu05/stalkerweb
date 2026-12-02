@@ -1,6 +1,8 @@
 package com.stalkerweb.android.ui.settings
 
 import com.stalkerweb.android.ui.components.TvTextField
+import com.stalkerweb.android.ui.portal.CopyConnectionsDialog
+import com.stalkerweb.android.ui.portal.CopyConnectionsViewModel
 
 import com.stalkerweb.android.ui.components.TipIconButton
 
@@ -126,7 +128,7 @@ private val SHOWN_FIELDS = shownFields(BuildConfig.IS_SOLO)
 
 /** Settings, with the web's tabs: Viewers, Connection, Links, Playback, Logos — and App (version, updates). */
 @Composable
-fun SettingsScreen(viewModel: SettingsViewModel, updates: UpdateViewModel, serverUrl: String?, onOpenServer: () -> Unit, onOwnViewerDeleted: () -> Unit) {
+fun SettingsScreen(viewModel: SettingsViewModel, updates: UpdateViewModel, serverUrl: String?, onOpenServer: () -> Unit, onOwnViewerDeleted: () -> Unit, copyConnections: CopyConnectionsViewModel? = null) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val viewer by viewModel.viewers.current.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -144,7 +146,7 @@ fun SettingsScreen(viewModel: SettingsViewModel, updates: UpdateViewModel, serve
         Box(Modifier.fillMaxSize().padding(16.dp)) {
             when (tab) {
                 "viewers" -> ViewersTab(viewModel, state, onOwnViewerDeleted)
-                "connection" -> ConnectionTab(viewModel, state, serverUrl, onOpenServer)
+                "connection" -> ConnectionTab(viewModel, state, serverUrl, onOpenServer, copyConnections)
                 "links" -> LinksTab(state, serverUrl, viewModel.viewers.savedViewerId(), viewer?.name)
                 "playback" -> PlaybackTab(viewModel, state)
                 "logos" -> LogosTab(viewModel, state)
@@ -401,9 +403,10 @@ private fun AppTab(updates: UpdateViewModel) {
 }
 
 @Composable
-private fun ConnectionTab(viewModel: SettingsViewModel, state: SettingsState, serverUrl: String?, onOpenServer: () -> Unit) {
+private fun ConnectionTab(viewModel: SettingsViewModel, state: SettingsState, serverUrl: String?, onOpenServer: () -> Unit, copyConnections: CopyConnectionsViewModel?) {
     var editing by remember { mutableStateOf<Profile?>(null) }
     var deleting by remember { mutableStateOf<Profile?>(null) }
+    var copying by remember { mutableStateOf(false) }
     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (shows(SettingsCard.Server)) Card("StalkerWeb server", serverUrl ?: "Not set up") {
             OutlinedButton(onClick = onOpenServer) { Icon(Icons.Default.Dns, null); Text(" Change server or access key") }
@@ -415,6 +418,8 @@ private fun ConnectionTab(viewModel: SettingsViewModel, state: SettingsState, se
                 OutlinedButton(onClick = viewModel::disconnect, enabled = !state.busy && portalUsable(state.status)) { Text("Disconnect") }
                 OutlinedButton(onClick = { editing = Profile(id = "") }) { Icon(Icons.Default.Add, null); Text(" Add") }
             }
+            // Solo: copy the connections a StalkerWeb server already has (CopyConnectionsDialog).
+            if (copyConnections != null) OutlinedButton(onClick = { copying = true }, enabled = !state.busy) { Text("Copy from a server") }
             state.profiles.profiles.forEach { p ->
                 val active = p.id == state.profiles.activeProfileId
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -434,6 +439,7 @@ private fun ConnectionTab(viewModel: SettingsViewModel, state: SettingsState, se
         }
     }
     editing?.let { p -> ProfileDialog(p, onSave = { viewModel.saveProfile(it) }, onDismiss = { editing = null }) }
+    if (copying && copyConnections != null) CopyConnectionsDialog(copyConnections) { copied -> copying = false; if (copied) viewModel.load() }
     deleting?.let { p ->
         AlertDialog(
             onDismissRequest = { deleting = null },

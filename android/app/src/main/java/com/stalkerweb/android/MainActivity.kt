@@ -69,6 +69,7 @@ import com.stalkerweb.android.ui.theme.StalkerTheme
 import androidx.compose.material3.MaterialTheme
 import com.stalkerweb.android.ui.portal.PortalScreen
 import com.stalkerweb.android.ui.portal.PortalViewModel
+import com.stalkerweb.android.ui.portal.CopyConnectionsViewModel
 import com.stalkerweb.android.ui.update.UpdateDialog
 import com.stalkerweb.android.ui.update.UpdateViewModel
 import com.stalkerweb.android.ui.vod.VodPlayerScreen
@@ -227,6 +228,14 @@ class MainActivity : ComponentActivity() {
                         @Suppress("UNCHECKED_CAST")
                         override fun <T : ViewModel> create(modelClass: Class<T>): T =
                             PortalViewModel(container.server) as T
+                    }
+                }
+                // Solo: copying connections from a StalkerWeb server (Portal screen and Settings).
+                val copyConnectionsVmFactory = remember {
+                    object : ViewModelProvider.Factory {
+                        @Suppress("UNCHECKED_CAST")
+                        override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                            CopyConnectionsViewModel(container.server, container.settings) as T
                     }
                 }
 
@@ -460,6 +469,7 @@ class MainActivity : ComponentActivity() {
                                     serverUrl = container.server.getServerUrl(),
                                     onOpenServer = { navController.navigate(Screen.Setup.go()) },
                                     onOwnViewerDeleted = { toPicker(required = true) },
+                                    copyConnections = if (BuildConfig.IS_SOLO) viewModel(factory = copyConnectionsVmFactory) else null,
                                 )
                             },
                             reminders = reminders,
@@ -473,6 +483,7 @@ class MainActivity : ComponentActivity() {
                         val portalViewModel: PortalViewModel = viewModel(factory = portalVmFactory)
                         PortalScreen(
                             viewModel = portalViewModel,
+                            copyConnections = if (BuildConfig.IS_SOLO) viewModel(factory = copyConnectionsVmFactory) else null,
                             onBack    = {
                                 // Connecting a portal doesn't touch ChannelViewModel,
                                 // which is created once and never reloaded on

@@ -45,6 +45,13 @@ class ServerRepository(private val prefs: AppPrefs, private val apis: ApiProvide
     suspend fun testServerUrl(url: String, accessKey: String? = null): StatusResponse =
         StalkerApi.create(url.trimEnd('/'), accessKey?.trim()?.ifEmpty { null }).getStatus()
 
+    /** Another StalkerWeb server's IPTV connections, read to copy into Solo (CopyConnections.kt); throws when it can't. */
+    suspend fun profilesFrom(url: String, accessKey: String?): List<Profile> =
+        StalkerApi.create(url, accessKey?.trim()?.ifEmpty { null }).getProfiles().profiles
+
+    /** This app's own connections; throws when they can't be read (unlike getProfiles, which says "none"). */
+    suspend fun ownProfiles(): List<Profile> = apis.get().getProfiles().profiles
+
     /** Told the portal in use whenever a status check finds one connected or asleep (reminders follow it). */
     var onPortal: (String?) -> Unit = {}
 
