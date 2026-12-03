@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import VodManager from '../stalker/VodManager.js'
 
 // A portal that lists seasons and episodes newest first, as many do.
@@ -64,5 +64,16 @@ describe('season and episode order', () => {
       },
     })
     expect((await vm.getSeasons('show')).map((s) => s.seasonNumber)).toEqual(Array.from({ length: 20 }, (_, i) => String(i + 1)))
+  })
+
+  it('resolves an inline episode by number and passes the number to create_link', async () => {
+    const request = vi.fn(async (q) => {
+      if (q.action === 'create_link') return { js: { url: 'https://cdn.example/episode-5.mp4' } }
+      return { js: { data: [{ id: 'file2', series_number: 2 }, { id: 'file5', series_number: 5 }] } }
+    })
+    const vm = new VodManager({ _stalkerCall: request })
+    expect(await vm.getStreamUrl('show', '', 5, { seasonId: 'inline', episodeId: '5' })).toBe('https://cdn.example/episode-5.mp4')
+    expect(request.mock.calls[0][0]).toMatchObject({ season_id: '0', episode_id: '0' })
+    expect(request.mock.calls[1][0]).toMatchObject({ action: 'create_link', cmd: '/media/file_file5.mpg', series: '5' })
   })
 })

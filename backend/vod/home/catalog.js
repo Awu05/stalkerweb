@@ -152,4 +152,16 @@ function visibleCatalog(store, filters) {
   return index.views.get(key);
 }
 
-module.exports = { catalogIndex, visibleCatalog, visibleTo, searchCatalog, titleKeyOf };
+function viewerCatalog(appState, store) {
+  const showAdult = appState.getShowAdult?.() === true;
+  return {
+    ...visibleCatalog(store, {
+      hiddenCategories: appState.getHiddenVodCategories?.() ?? new Set(),
+      hiddenLanguages: appState.getHiddenLanguages?.() ?? new Set(),
+      showAdult,
+    }),
+    showAdult,
+  };
+}
+
+module.exports = { catalogIndex, visibleCatalog, viewerCatalog, visibleTo, searchCatalog, titleKeyOf };

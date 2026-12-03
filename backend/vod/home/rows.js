@@ -15,7 +15,7 @@ const { titleKeyOf } = require('./catalog');
 const { isAdult } = require('../../lib/exportFilter');
 const { matchToCatalog, titleIdentity, uniqueTitles } = require('./titleMatch');
 
-const MAX_ITEMS = 40;   // what one row may send; the apps scroll a strip
+const ROW_PAGE_SIZE = 40;
 
 // The default order and titles. A viewer's Settings may reorder these and
 // switch them off; new rows are appended on, so an older saved order still
@@ -34,7 +34,7 @@ const ROWS = [
 ];
 
 const ROW_IDS = new Set(ROWS.map((r) => r.id));
-const TMDB_ROWS = new Set(['trendingMovies', 'trendingSeries', 'trendingAnime']);
+const TRENDING_ROWS = ['trendingMovies', 'trendingSeries', 'trendingAnime'];
 
 /**
  * The viewer's row order, completed with every row they have not saved yet.
@@ -63,7 +63,7 @@ function rowOrderOf(saved) {
 /** The rows a request can offer: the three Trending ones need TMDB. */
 function rowsAvailable(ctx = {}) {
   const ids = new Set(ROW_IDS);
-  if (!ctx.tmdbLists) for (const id of TMDB_ROWS) ids.delete(id);
+  if (!ctx.tmdbLists) for (const id of TRENDING_ROWS) ids.delete(id);
   return ids;
 }
 
@@ -97,9 +97,9 @@ function toItem(entry, extra = {}) {
     director: String(entry.director ?? ''),
     actors: String(entry.actors ?? ''),
     added: String(entry.added ?? ''),
-    line: null,
-    params: null,
-    progress: null,
+    line: entry.line ?? null,
+    params: entry.params ?? null,
+    progress: entry.progress ?? null,
     ...extra,
   };
 }
@@ -193,28 +193,40 @@ function listItem(l, ctx) {
   return toItem(entry, { key: `list:${id}` });
 }
 
-// The TMDB anime lists matched to the catalogue, as one set of entry keys: a
-// title only some viewers' lists call "anime" still belongs in the row.
-function animeKeysOf(tmdb, entries) {
-  const keys = new Set();
-  if (!tmdb) return keys;
-  for (const e of matchToCatalog(tmdb.animeMovies ?? [], entries, 'movie')) keys.add(e.key);
-  for (const e of matchToCatalog(tmdb.animeSeries ?? [], entries, 'series')) keys.add(e.key);
-  return keys;
+function visibleWatchList(list, ctx) {
+  return list.filter((saved) => {
+    const item = saved.item ?? {};
+    const known = ctx.byTitle.get(titleKeyOf(listKind(item), String(saved.id ?? item.id ?? '')));
+    return entryVisible(known, item.name, ctx);
+  });
 }
 
-/**
- * One row's items, at most 40, in the order the row promises. An unknown id is
- * an empty row rather than an error: a newer app may ask for a row this server
- * does not have yet.
- */
-function buildRow(id, ctx = {}) {
+function mixedMatches(entries, movieList = [], seriesList = []) {
+  const movies = matchToCatalog(movieList, entries, 'movie');
+  const series = matchToCatalog(seriesList, entries, 'series');
+  const matches = [];
+  for (let i = 0; i < Math.max(series.length, movies.length); i++) {
+    if (series[i]) matches.push(series[i]);
+    if (movies[i]) matches.push(movies[i]);
+  }
+  return matches;
+}
+
+function rankRow(id, ctx = {}, limit = ROW_PAGE_SIZE) {
   const entries = Array.isArray(ctx.entries) ? ctx.entries : [];
   const byTitle = ctx.byTitle ?? new Map(entries.map((e) => [titleKeyOf(e.kind, e.id), e]));
   const visibleByKey = ctx.visibleByKey ?? new Map(entries.map((e) => [e.key, e]));
   const watch = ctx.watch ?? {};
   const tmdb = ctx.tmdbLists ?? null;
   const watchCtx = { byTitle, visibleByKey, showAdult: ctx.showAdult };
+  const rankedRecommendations = (size) => {
+    const matches = tmdb ? mixedMatches(entries, tmdb.popularMovies, tmdb.popularSeries) : [];
+    if (matches.length) {
+      const ranked = recommend(matches, watch, byTitle, { limit: size });
+      if (ranked.length) return ranked;
+    }
+    return recommend(entries, watch, byTitle, { limit: size });
+  };
 
   switch (id) {
     case 'continue': {
@@ -230,7 +242,7 @@ function buildRow(id, ctx = {}) {
         const item = continueItem(p, watchCtx);
         if (item) items.push(item);
       }
-      return uniqueTitles(items, MAX_ITEMS);
+      return uniqueTitles(items, limit);
     }
 
     case 'mylist': {
@@ -240,7 +252,7 @@ function buildRow(id, ctx = {}) {
         const item = listItem(l, watchCtx);
         if (item) items.push(item);
       }
-      return uniqueTitles(items, MAX_ITEMS);
+      return uniqueTitles(items, limit);
     }
 
     case 'newEpisodes': {
@@ -252,49 +264,41 @@ function buildRow(id, ctx = {}) {
         const entry = visibleByKey.get(found.entry.key);
         if (entry) items.push(toItem(entry, { line: found.line ?? null }));
       }
-      return uniqueTitles(items, MAX_ITEMS);
+      return uniqueTitles(items, limit);
     }
 
     case 'recommended':
-      return recommend(entries, watch, byTitle, { limit: MAX_ITEMS })
-        .map((e) => toItem(e));
+      return rankedRecommendations(limit);
 
     case 'recommendedAnime': {
-      const animeKeys = animeKeysOf(tmdb, entries);
+      const matches = tmdb ? mixedMatches(entries, tmdb.animeMovies, tmdb.animeSeries) : [];
       const generalEnabled = rowOrderOf(ctx.homeRows).some((row) => row.id === 'recommended' && row.on);
       const excluded = generalEnabled
-        ? recommend(entries, watch, byTitle, { limit: MAX_ITEMS }).map(titleIdentity)
+        ? rankedRecommendations(ROW_PAGE_SIZE).map(titleIdentity)
         : [];
-      return recommend(entries, watch, byTitle, {
-        limit: MAX_ITEMS,
-        only: (e) => isAnime(e, animeKeys),
-        excluded,
-      }).map((e) => toItem(e));
+      const candidates = [matches, entries.filter(isAnime)];
+      for (const pool of candidates) {
+        if (!pool.length) continue;
+        for (const exclusions of excluded.length ? [excluded, []] : [[]]) {
+          const ranked = recommend(pool, watch, byTitle, { limit, excluded: exclusions });
+          if (ranked.length) return ranked;
+        }
+      }
+      return [];
     }
 
     case 'trendingMovies':
       return tmdb
-        ? uniqueTitles(matchToCatalog(tmdb.trendingMovies ?? [], entries, 'movie'), MAX_ITEMS).map((e) => toItem(e))
+        ? uniqueTitles(matchToCatalog(tmdb.trendingMovies ?? [], entries, 'movie'), limit)
         : [];
 
     case 'trendingSeries':
       return tmdb
-        ? uniqueTitles(matchToCatalog(tmdb.trendingSeries ?? [], entries, 'series'), MAX_ITEMS).map((e) => toItem(e))
+        ? uniqueTitles(matchToCatalog(tmdb.trendingSeries ?? [], entries, 'series'), limit)
         : [];
 
-    case 'trendingAnime': {
-      if (!tmdb) return [];
-      const series = matchToCatalog(tmdb.animeSeries ?? [], entries, 'series');
-      const movies = matchToCatalog(tmdb.animeMovies ?? [], entries, 'movie');
-      const items = [];
-      // Series lead, a show then a film, so a strip is not all one kind while
-      // both lists have matches.
-      for (let i = 0; i < Math.max(series.length, movies.length); i++) {
-        if (series[i]) items.push(series[i]);
-        if (movies[i]) items.push(movies[i]);
-      }
-      return uniqueTitles(items, MAX_ITEMS).map((e) => toItem(e));
-    }
+    case 'trendingAnime':
+      return tmdb ? uniqueTitles(mixedMatches(entries, tmdb.animeMovies, tmdb.animeSeries), limit) : [];
 
     case 'topRated': {
       const finished = watchedTitles(watch, byTitle);
@@ -303,14 +307,14 @@ function buildRow(id, ctx = {}) {
         .filter((e) => Number(e.rating) >= 7)
         .sort((a, b) => (Number(b.rating) - Number(a.rating))
           || (Number(b.year) - Number(a.year)));
-      return uniqueTitles(ranked, MAX_ITEMS, excluded).map((e) => toItem(e));
+      return uniqueTitles(ranked, limit, excluded);
     }
 
     case 'recentlyAdded': {
       const ranked = entries
         .filter((e) => e.added)
         .sort((a, b) => (a.added < b.added ? 1 : a.added > b.added ? -1 : 0));
-      return uniqueTitles(ranked, MAX_ITEMS).map((e) => toItem(e));
+      return uniqueTitles(ranked, limit);
     }
 
     default:
@@ -318,7 +322,10 @@ function buildRow(id, ctx = {}) {
   }
 }
 
+function buildRow(id, ctx, { offset = 0, limit = ROW_PAGE_SIZE } = {}) {
+  return rankRow(id, ctx, offset + limit).slice(offset).map((entry) => toItem(entry));
+}
+
 module.exports = {
-  ROWS, rowOrderOf, rowsAvailable, buildRow,
-  toItem,
+  ROWS, ROW_PAGE_SIZE, rowOrderOf, rowsAvailable, buildRow, rankRow, toItem, visibleWatchList,
 };

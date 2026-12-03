@@ -16,7 +16,10 @@ const express = require('express');
 const { compareText } = require('../lib/text');
 const router  = express.Router();
 const sessionMiddleware = require('../middleware/session');
-const { watchPortalOf } = require('../lib/portalSession');
+const { vodStoreOf, watchPortalOf } = require('../lib/portalSession');
+const { catalogIndex, titleKeyOf, viewerCatalog } = require('../vod/home/catalog');
+const { visibleWatchList } = require('../vod/home/rows');
+const { INLINE_SEASON_ID } = require('../stalker/VodManager');
 const { visibleVodCategories, isAllCategory } = require('../lib/vodCategoryFilter');
 const { vodLayout } = require('../lib/seriesCategories');
 const { refuseIfGone } = require('./viewers');
@@ -35,6 +38,16 @@ const TAG = 'vod';
 
 module.exports = function vodRoutes(appState, config, { watchStore = null, skipSegments = null, subtitles = null } = {}) {
   const guard = sessionMiddleware(appState);
+
+  function inlineEpisodes(req, showId) {
+    const cached = catalogIndex(vodStoreOf(appState)).byTitle.get(titleKeyOf('series', showId));
+    const recent = appState.vodManager?.inlineEpisodeNumbers?.(showId);
+    const bookmark = () => req.viewer && watchStore?.get(req.viewer.id, watchPortalOf(appState)).list?.find((e) => e.id === showId)?.item?.episodes;
+    const numbers = recent?.length ? recent : (cached?.episodes.length ? cached.episodes : bookmark());
+    return [...new Set((numbers ?? []).map(Number).filter((n) => Number.isSafeInteger(n) && n > 0))]
+      .sort((a, b) => a - b)
+      .map((n) => ({ episodeId: String(n), seriesNumber: String(n), name: `Episode ${n}`, screenshotUrl: cached?.screenshotUrl ?? null }));
+  }
 
   // GET /api/vod/categories?type=vod|series[&all=1]
   //
@@ -254,7 +267,14 @@ module.exports = function vodRoutes(appState, config, { watchStore = null, skipS
   // GET /api/vod/seasons/:movieId
   router.get('/seasons/:movieId', guard, async (req, res) => {
     const { vodManager } = appState;
-    const seasons = await vodManager.getSeasons(req.params.movieId);
+    const episodes = inlineEpisodes(req, req.params.movieId);
+    const seasons = await vodManager.getSeasons(req.params.movieId, { hasInlineEpisodes: episodes.length > 0 }).catch((error) => {
+      if (!episodes.length) throw error;
+      return [];
+    });
+    if (!seasons.length && episodes.length) {
+      return res.json({ seasons: [{ id: INLINE_SEASON_ID, name: 'Season 1', seasonNumber: '1', screenshotUrl: episodes[0].screenshotUrl }] });
+    }
     const normalized = seasons.map(s => ({
       ...s,
       screenshotUrl: s.screenshotUri ? vodManager.resolveScreenshot(s.screenshotUri) : null,
@@ -266,6 +286,7 @@ module.exports = function vodRoutes(appState, config, { watchStore = null, skipS
   // GET /api/vod/episodes/:showId/:seasonId — episodes within a season
   router.get('/episodes/:showId/:seasonId', guard, async (req, res) => {
     const { vodManager } = appState;
+    if (req.params.seasonId === INLINE_SEASON_ID) return res.json({ episodes: inlineEpisodes(req, req.params.showId) });
     const episodes = await vodManager.getEpisodes(req.params.showId, req.params.seasonId);
     const normalized = episodes.map(e => ({
       ...e,
@@ -436,7 +457,10 @@ module.exports = function vodRoutes(appState, config, { watchStore = null, skipS
   const watchAnswer = (fn) => (req, res) => {
     if (!watchStore) return res.json({ progress: [], history: [], watched: [], watchedEpisodes: [] });
     try {
-      res.json(fn(req));
+      const watch = fn(req);
+      if (!watch.list?.length) return res.json(watch);
+      const catalog = viewerCatalog(appState, vodStoreOf(appState));
+      res.json({ ...watch, list: visibleWatchList(watch.list, catalog) });
     } catch (e) {
       log.error(TAG, `watch: ${e.message}`);
       res.status(500).json({ error: 'Could not save what you watched.' });

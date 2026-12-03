@@ -97,15 +97,15 @@ const share = (map, key, max) => (!key || !max ? 0 : (map.get(key) ?? 0) / max);
 /**
  * The titles to offer, best first.
  *
- * Candidates are everything `only` allows that the viewer has not finished,
- * started, played or saved. With fewer than two known titles there is no
+ * Candidates exclude titles the viewer finished, started, played or saved.
+ * With fewer than two known titles there is no
  * taste to go by, so the best rated (then newest) lead. Otherwise each title
  * scores its category, genres, director, actors, rating and recency. A title
  * with no taste match at all comes after every title that has one, so the row
  * is not padded with random titles ahead of the matches.
  */
 function recommend(entries, watch, byTitle, {
-  limit = 40, only = () => true, excluded = [], nowYear = new Date().getFullYear(),
+  limit = 40, excluded = [], nowYear = new Date().getFullYear(),
 } = {}) {
   const seen = seenTitles(watch, byTitle);
   const identities = new Set(excluded);
@@ -116,7 +116,7 @@ function recommend(entries, watch, byTitle, {
   const taste = tasteOf(watch, byTitle);
   const candidates = entries
     .map((entry, index) => ({ entry, index }))
-    .filter(({ entry }) => only(entry) && !seen.has(titleKeyOf(entry.kind, entry.id)));
+    .filter(({ entry }) => !seen.has(titleKeyOf(entry.kind, entry.id)));
 
   if (taste.size < 2) {
     candidates.sort((a, b) => (b.entry.rating - a.entry.rating)
@@ -156,14 +156,8 @@ function recommend(entries, watch, byTitle, {
   return uniqueTitles(scored.map(({ entry }) => entry), limit, identities);
 }
 
-/**
- * Is this title anime? A TMDB anime list says so, or the portal puts it in a
- * category with "anime" in its name, or a genre says "Anime". "Animation" is
- * a genre on many children's films and is not anime by itself.
- */
-function isAnime(entry, tmdbAnimeKeys = new Set()) {
-  return tmdbAnimeKeys.has(entry.key)
-    || /\banime\b/i.test(entry.categoryTitle ?? '')
+function isAnime(entry) {
+  return /\banime\b/i.test(entry.categoryTitle ?? '')
     || (entry.genres ?? []).some((g) => /\banime\b/i.test(g));
 }
 

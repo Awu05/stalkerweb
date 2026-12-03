@@ -20,11 +20,14 @@ afterEach(() => {
 
 it.each([false, true])('opens completed-only My List when the row fails: %s', async (fails) => {
   let rowAttempts = 0
-  const fetch = vi.fn(async (url) => {
-    if (url === '/api/vod/watch') return Response.json({
-      progress: [], history: [], watched: [],
-      list: [{ id: '1', item: { id: '1', name: 'Completed movie', genres: [] }, completedAt: 1 }],
-    })
+  const entry = { id: '1', item: { id: '1', name: 'Saved movie', genres: [] }, completedAt: 1 }
+  const watch = () => Response.json({ progress: [], history: [], watched: [], list: [entry] })
+  const fetch = vi.fn(async (url, options) => {
+    if (url === '/api/vod/watch') return watch()
+    if (url === '/api/vod/watch/list/1/completed') {
+      entry.completedAt = JSON.parse(options.body).completed ? 1 : null
+      return watch()
+    }
     if (url === '/api/vod/home') return Response.json({ rows: [{ id: 'mylist', title: 'My List' }, { id: 'recentlyWatched', title: 'Recently Watched' }] })
     if (url === '/api/vod/home/rows/mylist') {
       if (fails && ++rowAttempts <= 2) return Response.json({ error: 'Unavailable' }, { status: 500 })
@@ -48,8 +51,19 @@ it.each([false, true])('opens completed-only My List when the row fails: %s', as
   expect(fetch.mock.calls.map(([url]) => url).sort()).toEqual(['/api/vod/home', '/api/vod/home/rows/mylist', '/api/vod/watch'])
   expect(button('My List')).toBeUndefined()
   if (fails) expect(host.textContent).toContain("Couldn't load My List.")
-  await act(async () => { button('See all').click() })
-  expect(host.textContent).toContain('Completed movie')
+  await act(async () => { button('See All').click() })
+  const toWatch = host.querySelector('section[aria-label="To watch"]')
+  const completed = host.querySelector('section[aria-label="Completed"]')
+  expect(completed.querySelector('h2').textContent).toBe('Completed 1')
+  expect(completed.textContent).toContain('Saved movie')
+  await act(async () => { button('Back to To watch').click() })
+  expect(toWatch.querySelector('h2').textContent).toBe('To watch 1')
+  expect(toWatch.textContent).toContain('Saved movie')
+  expect(completed.querySelector('h2').textContent).toBe('Completed 0')
+  expect(completed.textContent).toContain('No completed titles yet.')
+  await act(async () => { button('Mark completed').click() })
+  expect(toWatch.querySelector('h2').textContent).toBe('To watch 0')
+  expect(completed.textContent).toContain('Saved movie')
   if (fails) {
     await act(async () => { host.querySelector('h1').parentElement.querySelector('button').click() })
     await act(async () => { button('Retry').click() })
@@ -77,4 +91,94 @@ it('shows a Home search error and retries the same query', async () => {
   await act(async () => { await vi.advanceTimersByTimeAsync(300) })
   expect(search.mock.calls).toEqual([['/api/vod/home/search?q=Heat'], ['/api/vod/home/search?q=Heat']])
   expect(host.textContent).toContain('No titles match.')
+})
+
+it('opens a full Home category and keeps its grid while retrying the next page', async () => {
+  const first = { id: '1', kind: 'movie', type: 'vod', name: 'Preview Movie' }
+  const second = { id: '2', kind: 'movie', type: 'vod', name: 'Later Movie' }
+  let attempts = 0
+  vi.stubGlobal('fetch', async (url) => {
+    if (url === '/api/vod/home') return Response.json({ rows: [{ id: 'trendingMovies', title: 'Trending Movies' }] })
+    if (url === '/api/vod/home/rows/trendingMovies') return Response.json({ items: [first] })
+    if (url.endsWith('/trendingMovies?page=1')) return Response.json({ items: [first], nextPage: 2, cursor: 'first' })
+    if (url.endsWith('/trendingMovies?page=2&cursor=first')) {
+      if (++attempts === 1) return Response.json({ error: 'Unavailable' }, { status: 500 })
+      return Response.json({ items: [second], nextPage: 3, cursor: 'second' })
+    }
+    if (url.endsWith('/trendingMovies?page=3&cursor=second')) return Response.json({ items: [first], nextPage: null, restarted: true })
+    throw new Error('Unexpected request ' + url)
+  })
+  const onOpenItem = vi.fn()
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  root = createRoot(host)
+  const click = async (label) => {
+    const button = [...host.querySelectorAll('button')].find((el) =>
+      el.getAttribute('aria-label') === label || el.textContent.trim() === label)
+    await act(async () => { button.click() })
+  }
+  await act(async () => { root.render(<HomeView onOpenItem={onOpenItem} />) })
+  await click('See All Trending Movies')
+  expect(host.querySelector('h1').textContent).toBe('Trending Movies')
+  await click('Load more')
+  expect(host.textContent).toContain('Preview Movie')
+  expect(host.textContent).toContain("Couldn't load titles.")
+  await click('Retry')
+  expect(host.textContent).toContain('Later Movie')
+  await click('Open: Later Movie')
+  expect(onOpenItem).toHaveBeenCalledWith(second)
+  await click('Load more')
+  expect(host.textContent).toContain('Showing the first page again.')
+  expect(host.textContent).not.toContain('Later Movie')
+  expect(host.textContent).not.toContain('Load more')
+  await click('Home')
+  expect(host.querySelector('h2').textContent).toBe('Trending Movies')
+  expect(host.textContent).not.toContain('Later Movie')
+})
+
+it.each(['3', 'inline'])('queues a movie and downloads from season %s', async (seasonId) => {
+  const queued = []
+  const movie = { id: '1', kind: 'movie', name: 'Movie', cmd: 'movie' }
+  const show = { id: '2', kind: 'series', name: 'Show', cmd: 'show' }
+  const season = { id: seasonId, name: 'Season 1' }
+  const episodes = [
+    { episodeId: '4', seriesNumber: '1', name: 'Episode 1' },
+    { episodeId: '5', seriesNumber: '2', name: 'Episode 2' },
+  ]
+  vi.stubGlobal('fetch', async (url, options) => {
+    if (url === '/api/vod/watch') return Response.json({ progress: [], history: [], watched: [] })
+    if (url === '/api/vod/home') return Response.json({ rows: [{ id: 'recommended', title: 'Recommended for You' }] })
+    if (url === '/api/vod/home/rows/recommended') return Response.json({ items: [movie, show] })
+    if (url === '/api/vod/seasons/2') return Response.json({ seasons: [season] })
+    if (url === `/api/vod/episodes/2/${seasonId}`) return Response.json({ episodes })
+    if (url === '/api/downloads') {
+      queued.push(JSON.parse(options.body).items)
+      return Response.json({ success: true })
+    }
+    throw new Error('Unexpected request ' + url)
+  })
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  root = createRoot(host)
+  await act(async () => {
+    root.render(
+      <AppContext.Provider value={{ viewer: { id: 'v' }, disabledLanguages: new Set(), showAdult: false }}>
+        <MemoryRouter><VodPage /></MemoryRouter>
+      </AppContext.Provider>,
+    )
+  })
+
+  await act(async () => { host.querySelector('button[aria-label="Download to server"]').click() })
+  expect(queued).toEqual([[{ videoId: '1', cmd: 'movie', series: 0, title: 'Movie' }]])
+
+  await act(async () => { host.querySelector('button[aria-label="Choose episodes to download"]').click() })
+  expect(queued).toHaveLength(1)
+  const seasonButton = [...document.body.querySelectorAll('button')].find(el => el.textContent.trim() === 'Season 1')
+  await act(async () => { seasonButton.click() })
+  await act(async () => { document.body.querySelector('button[aria-label="Download Episode 2 to server"]').click() })
+  await act(async () => { document.body.querySelector('button[aria-label="Download whole season"]').click() })
+
+  const pilot = { videoId: '2', cmd: 'show', series: '1', seasonId, episodeId: '4', title: 'Episode 1', seriesTitle: 'Show' }
+  const secondEpisode = { ...pilot, series: '2', episodeId: '5', title: 'Episode 2' }
+  expect(queued.slice(1)).toEqual([[secondEpisode], [pilot, secondEpisode]])
 })

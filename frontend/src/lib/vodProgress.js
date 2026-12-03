@@ -63,8 +63,10 @@ export function setEpisodeWatched(key, watched) {
 }
 
 export async function loadWatch() {
-  try { await request(getWatch) } catch { /* offline or signed out — keep what's here */ }
-  return watch
+  try {
+    await request(getWatch)
+    return watch
+  } catch { return null }
 }
 
 // Composite key so a movie and each episode of a series track independently.

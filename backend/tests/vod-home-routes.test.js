@@ -7,6 +7,7 @@ import ViewersManager from '../viewers/ViewersManager.js'
 import { createViewerContext } from '../lib/viewerContext.js'
 import { installViewerFilters } from '../lib/viewerFilters.js'
 import WatchStore from '../viewers/WatchStore.js'
+import VodManager from '../stalker/VodManager.js'
 import { VodListStore } from '../vod/VodListStore.js'
 import vodHomeRoutes from '../routes/vodHome.js'
 import vodModule from '../routes/vod.js'
@@ -141,5 +142,70 @@ describe('VOD Home routes', () => {
     const r = await call('GET', '/api/vod/home/tmdb')
     expect(r.body).toEqual({ configured: false, ok: false })
     expect(tmdbChecked).toBe(0)
+  })
+
+  it('serves matches past the preview and preserves viewer filters on every page', async () => {
+    const titles = Array.from({ length: 43 }, (_, i) => ({ id: `page-${i}`, name: `Paged Title ${i}`, rating: 9 }))
+    store.save('vod', '7', titles, 1, 'PAGED')
+    try {
+      const row = '/api/vod/home/rows/topRated'
+      const { body: preview } = await call('GET', row)
+      const { body: first } = await call('GET', `${row}?page=1`)
+      const { body: second } = await call('GET', `${row}?page=2&cursor=${first.cursor}`)
+      expect(first.items).toEqual(preview.items)
+      expect(first.nextPage).toBe(2)
+      expect(second.items.slice(0, 3).map((item) => item.id)).toEqual(['page-40', 'page-41', 'page-42'])
+      expect(second.nextPage).toBeNull()
+
+      store.save('vod', '7', titles.slice(1), 2)
+      const { body: refreshed } = await call('GET', `${row}?page=2&cursor=${first.cursor}`)
+      expect(refreshed).toMatchObject({ restarted: true, nextPage: 2 })
+      expect(refreshed.items[0].id).toBe('page-1')
+      expect(refreshed.items.at(-1).id).toBe('page-40')
+      const { body: lastPage } = await call('GET', `${row}?page=2&cursor=${refreshed.cursor}`)
+      expect(lastPage).toMatchObject({ restarted: false, nextPage: null })
+      expect(lastPage.items[0].id).toBe('page-41')
+
+      const viewer = viewers.create({ name: 'Paged Filter' })
+      viewers.setFilters(viewer.id, { disabledVodCategories: ['PAGED'] })
+      expect((await call('GET', `${row}?page=2`, null, viewer.id)).body.items).toEqual([])
+      expect((await call('GET', `${row}?page=0`)).status).toBe(400)
+    } finally {
+      store.save('vod', '7', [])
+    }
+  })
+
+  it('applies catalog visibility to both saved and completed titles without removing bookmarks', async () => {
+    const viewer = viewers.create({ name: 'Saved Filters' })
+    const saved = '/api/vod/watch/list'
+    await call('PUT', saved, { id: '1', name: 'Heat' }, viewer.id)
+    await call('PUT', saved, { id: '4', name: 'Cartoon Special' }, viewer.id)
+    const watch = () => call('GET', '/api/vod/watch', null, viewer.id)
+    viewers.setFilters(viewer.id, { disabledVodCategories: ['KIDS'] })
+    expect((await watch()).body.list.map((item) => item.id)).toEqual(['1'])
+    const action = await call('PUT', `${saved}/4/completed`, { completed: true }, viewer.id)
+    expect(action.body.list.map((item) => item.id)).toEqual(['1'])
+    viewers.setFilters(viewer.id, { disabledVodCategories: [] })
+    const visible = (await watch()).body.list
+    expect(visible.find((item) => item.id === '4').completedAt).toEqual(expect.any(Number))
+  })
+
+  it('serves a synthetic season for an inline episode listing', async () => {
+    const priorManager = appState.vodManager
+    store.save('series', '5', [{ id: '8', name: 'Inline Show', isSeries: true, episodes: ['5', '2', 2, null] }], 1, 'SERIES')
+    const request = vi.fn(async () => ({ js: { data: [] } }))
+    appState.vodManager = new VodManager({ _stalkerCall: request }, { store })
+    appState.sessionManager = { isAuthenticated: () => true }
+    try {
+      const { body } = await call('GET', '/api/vod/seasons/8')
+      expect(body.seasons).toMatchObject([{ id: 'inline', seasonNumber: '1' }])
+      const { body: listing } = await call('GET', '/api/vod/episodes/8/inline')
+      expect(listing.episodes.map(({ episodeId, seriesNumber }) => [episodeId, seriesNumber])).toEqual([['2', '2'], ['5', '5']])
+      expect(request).toHaveBeenCalledTimes(1)
+    } finally {
+      appState.vodManager = priorManager
+      delete appState.sessionManager
+      store.save('series', '5', [])
+    }
   })
 })

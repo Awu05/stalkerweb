@@ -8,8 +8,8 @@ import { cn } from '@/lib/utils'
 import { isAdult } from '@/lib/adultFilter'
 import { useApp } from '@/lib/appContext'
 import { getVodCategories, getVodItems, getVodSeasons, getVodEpisodes } from '../stalkerApi'
-import { loadWatch, onWatchChange, getWatchedVodIds, getMyList, setMyListCompleted, getWatchState, setEpisodeWatched } from '@/lib/vodProgress'
-import { continueTarget, hasWatchedShow, episodeLabel, episodeRowLabel, seasonNoOf, watchedInSeason, watchedOfEpisodes, seasonWatchedLabel } from '@/lib/seriesProgress'
+import { loadWatch, onWatchChange, getWatchedVodIds, setMyListCompleted, getWatchState, setEpisodeWatched } from '@/lib/vodProgress'
+import { continueTarget, hasWatchedShow, isSeriesTitle, episodeLabel, episodeRowLabel, seasonNoOf, watchedInSeason, watchedOfEpisodes, seasonWatchedLabel } from '@/lib/seriesProgress'
 import { VOD_TABS, lastVodTab, rememberVodTab } from '@/lib/vodHome'
 import HomeView from '@/components/vodHome/HomeView'
 import MyListButton from '@/components/MyListButton'
@@ -40,40 +40,40 @@ function CompletedLink({ id, done }) {
   )
 }
 
-// My List as a category: To watch, then Completed. Each title can move
-// between the two by hand.
-function MyListView({ toWatch, completed, empty, kind, onOpen, onDownload }) {
-  if (empty) {
+function MyListView({ entries, onOpen, onDownload }) {
+  if (!entries.length) {
     return (
       <div className="flex flex-col items-center justify-center gap-2 py-16 text-[var(--color-muted)]">
         <Bookmark size={32} className="opacity-30" />
-        <p className="text-sm">No {kind} on My List yet.</p>
+        <p className="text-sm">No titles on My List yet.</p>
         <p className="text-xs">Use the bookmark on any title to save it for later.</p>
       </div>
     )
   }
-  const grid = (entries, done) => (
-    <div className={TILE_GRID}>
-      {entries.map((e) => (
-        <div key={e.id} className="flex flex-col gap-1">
-          <VodCard item={e.item} onClick={onOpen} onDownload={onDownload} />
-          <CompletedLink id={e.id} done={done} />
-        </div>
-      ))}
-    </div>
-  )
+  const sections = [
+    { title: 'To watch', titles: entries.filter((e) => !e.completedAt), done: false, emptyMessage: 'Nothing to watch.' },
+    { title: 'Completed', titles: entries.filter((e) => e.completedAt), done: true, emptyMessage: 'No completed titles yet.' },
+  ]
   return (
     <div className="flex flex-col gap-8">
-      <section aria-label="To watch">
-        <h2 className="text-sm font-semibold text-[var(--color-text)] mb-3">To watch <span className="text-[var(--color-muted)] font-normal">{toWatch.length}</span></h2>
-        {toWatch.length ? grid(toWatch, false) : <p className="text-xs text-[var(--color-muted)]">Nothing here{completed.length ? ' — all watched.' : '.'}</p>}
-      </section>
-      {completed.length > 0 && (
-        <section aria-label="Completed">
-          <h2 className="text-sm font-semibold text-[var(--color-text)] mb-3">Completed <span className="text-[var(--color-muted)] font-normal">{completed.length}</span></h2>
-          {grid(completed, true)}
+      {sections.map(({ title, titles, done, emptyMessage }) => (
+        <section key={title} aria-label={title}>
+          <h2 className="mb-3 flex items-baseline gap-2 py-1 text-sm font-semibold text-[var(--color-text)]">
+            {title}{' '}
+            <span className="font-normal tabular-nums text-[var(--color-muted)]">{titles.length}</span>
+          </h2>
+          {titles.length ? (
+            <div className={TILE_GRID}>
+              {titles.map((e) => (
+                <div key={e.id} className="flex flex-col gap-1">
+                  <VodCard item={e.item} onClick={onOpen} onDownload={onDownload} />
+                  <CompletedLink id={e.id} done={done} />
+                </div>
+              ))}
+            </div>
+          ) : <p className="text-xs text-[var(--color-muted)]">{emptyMessage}</p>}
         </section>
-      )}
+      ))}
     </div>
   )
 }
@@ -127,7 +127,7 @@ function Thumb({ src, name, isHD }) {
 
 // ── VOD item card ─────────────────────────────────────────────────────────
 function VodCard({ item, onClick, onDownload }) {
-  const hasSeries = item.episodes?.length > 0
+  const downloadLabel = isSeriesTitle(item) ? 'Choose episodes to download' : 'Download to server'
   return (
     <button
       onClick={() => onClick(item)}
@@ -141,19 +141,18 @@ function VodCard({ item, onClick, onDownload }) {
         {/* Above the hover shade (z-10), or the shade takes the click and plays the title. */}
         <MyListButton item={item} overlay className="absolute top-1.5 left-1.5 z-10" />
         <CompletedButton item={item} overlay className="absolute top-1.5 left-12 z-10" />
-        {!hasSeries && (
-          <div
-            role="button"
-            tabIndex={0}
-            title="Download to server"
-            onClick={e => { e.stopPropagation(); onDownload(item) }}
-            onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); onDownload(item) } }}
-            className="absolute top-1.5 right-1.5 z-10 p-2 rounded-full bg-black/60 text-white/80 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-black/80 hover:text-white transition-all"
-          >
-            <Download size={18} />
-          </div>
-        )}
-        {hasSeries && (
+        <div
+          role="button"
+          tabIndex={0}
+          title={downloadLabel}
+          aria-label={downloadLabel}
+          onClick={e => { e.stopPropagation(); onDownload(item) }}
+          onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); onDownload(item) } }}
+          className="absolute top-1.5 right-1.5 z-10 p-2 rounded-full bg-black/60 text-white/80 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 hover:bg-black/80 hover:text-white transition-all"
+        >
+          <Download size={18} />
+        </div>
+        {item.episodes?.length > 0 && (
           <span className="absolute bottom-1 left-1 text-[9px] font-bold px-1.5 py-0.5 rounded bg-black/70 text-white leading-none">
             {item.episodes.length} ep
           </span>
@@ -355,9 +354,10 @@ function SeasonsSheet({ item, onClose, onPlayEpisode, onDownloadEpisode, onDownl
             <button
               onClick={() => onDownloadSeason(item, selectedSeason, episodes)}
               title="Download whole season"
+              aria-label="Download whole season"
               className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] text-xs font-medium bg-[var(--color-surface-2)] text-[var(--color-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-3)] transition-colors"
             >
-              <Download size={13} /> Season
+              <Download size={13} /> Download season
             </button>
           )}
           <button onClick={onClose} className="text-[var(--color-muted)] hover:text-[var(--color-text)] transition-colors p-1" aria-label="Close">
@@ -509,6 +509,7 @@ function EpisodeList({ showId, season, episodes, watch, highlightId, onPlay, onD
             <button
               onClick={() => onDownload(ep)}
               title="Download to server"
+              aria-label={`Download ${episodeRowLabel(ep)} to server`}
               className="shrink-0 p-2 mr-2 rounded-md text-[var(--color-muted)] hover:text-[var(--color-primary-light)] hover:bg-[var(--color-surface-2)] transition-colors"
             >
               <Download size={14} />
@@ -576,7 +577,9 @@ export default function VodPage() {
   const [catsOpen, setCatsOpen]       = useState(false)   // phones: the category sheet
   const closeCats = useCallback(() => setCatsOpen(false), [])
   const [seriesSheet, setSeriesSheet] = useState(null) // item to show seasons for
-  const [myList, setMyList] = useState(() => getMyList()) // My List
+  const watchScope = vodFilterKey + showAdult
+  const [savedList, setSavedList] = useState(null)
+  const myList = savedList?.scope === watchScope ? savedList.entries : []
 
   const searchTimer = useRef(null)
   // Bumped on every category/search/type change so a slow, stale getVodItems()
@@ -597,10 +600,17 @@ export default function VodPage() {
   // reads): fetched fresh when the page opens — it remounts when returning from
   // the player — and kept in step with every change.
   useEffect(() => {
-    const stop = onWatchChange((w) => { setMyList(w.list ?? []) })
-    loadWatch()
-    return stop
-  }, [])
+    let active = true
+    let ready = false
+    const update = (watch) => setSavedList({ scope: watchScope, entries: watch.list ?? [] })
+    const stop = onWatchChange((watch) => { if (ready) update(watch) })
+    loadWatch().then((watch) => {
+      if (!active) return
+      ready = true
+      if (watch) update(watch)
+    })
+    return () => { active = false; stop() }
+  }, [watchScope])
 
   // A tab change is remembered, and the library tab drives vodType.
   function changeTab(next) {
@@ -790,8 +800,7 @@ export default function VodPage() {
   }, [tab, moreToShow, filtering, itemsLoading, itemsError, shownItems.length])
 
   function handleItemClick(item) {
-    const hasSeries = item.isSeries || item.episodes?.length > 0
-    if (hasSeries) {
+    if (isSeriesTitle(item)) {
       setSeriesSheet(item)
     } else {
       navigate(`/vod-player?${buildPlayerParams(item)}`)
@@ -811,7 +820,11 @@ export default function VodPage() {
     })}`)
   }
 
-  async function downloadMovie(item) {
+  async function handleDownload(item) {
+    if (isSeriesTitle(item)) {
+      setSeriesSheet(item)
+      return
+    }
     try {
       await queueDownload([{ videoId: item.id, cmd: item.cmd || '', series: 0, title: item.name }])
       showToast(`Queued "${item.name}" for download`, 'success')
@@ -867,12 +880,9 @@ export default function VodPage() {
 
   const mylistSection = (
     <MyListView
-      toWatch={myList.filter((e) => !e.completedAt)}
-      completed={myList.filter((e) => e.completedAt)}
-      empty={myList.length === 0}
-      kind="titles"
+      entries={myList}
       onOpen={handleItemClick}
-      onDownload={downloadMovie}
+      onDownload={handleDownload}
     />
   )
 
@@ -916,7 +926,7 @@ export default function VodPage() {
               search={homeSearch}
               onOpenItem={handleItemClick}
               onOpenHistory={openHistoryEntry}
-              onDownload={downloadMovie}
+              onDownload={handleDownload}
               hasMyList={myList.length > 0}
               renderMyList={() => mylistSection}
             />
@@ -1011,7 +1021,7 @@ export default function VodPage() {
             <>
               <div className={TILE_GRID}>
                 {shownItems.map(item => (
-                  <VodCard key={item.id} item={item} onClick={handleItemClick} onDownload={downloadMovie} />
+                  <VodCard key={item.id} item={item} onClick={handleItemClick} onDownload={handleDownload} />
                 ))}
               </div>
 

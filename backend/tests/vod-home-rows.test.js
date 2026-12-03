@@ -94,8 +94,47 @@ describe('rows', () => {
     expect(rowsAvailable(c).has('trendingMovies')).toBe(true)
   })
 
-  it('at most 40', () => {
+  it('uses only available TMDB candidates for both recommendation rows', () => {
+    const movie = E('movie', { name: 'Matched Movie' })
+    const show = E('show', { name: 'Matched Show', kind: 'series' })
+    const anime = E('anime', { name: 'Matched Anime', kind: 'series' })
+    const local = E('local', { name: 'Local Anime', rating: 9, categoryTitle: 'Anime' })
+    const c = ctx([movie, show, anime, local], {
+      watch: W({ watched: [show.id] }),
+      tmdbLists: {
+        popularMovies: [{ title: movie.name }, { title: 'Unavailable' }],
+        popularSeries: [{ title: show.name }],
+        animeMovies: [],
+        animeSeries: [{ title: anime.name }, { title: 'Uncached Anime' }],
+      },
+    })
+    expect(buildRow('recommended', c).map((item) => item.id)).toEqual([movie.id])
+    expect(buildRow('recommendedAnime', c).map((item) => item.id)).toEqual([anime.id])
+    expect(buildRow('trendingAnime', c).map((item) => item.id)).toEqual([anime.id])
+  })
+
+  it('uses catalog recommendations when TMDB matches are exhausted', () => {
+    const local = E('local', { name: 'Local Anime', categoryTitle: 'Anime' })
+    const watched = E('seen', { name: 'Seen Title' })
+    const c = ctx([local, watched], {
+      watch: W({ watched: [watched.id] }),
+      tmdbLists: { popularMovies: [{ title: watched.name }], animeMovies: [{ title: 'Uncached Anime' }] },
+    })
+    expect(buildRow('recommended', c).map((item) => item.id)).toEqual([local.id])
+    expect(buildRow('recommendedAnime', c).map((item) => item.id)).toEqual([local.id])
+  })
+
+  it('keeps the anime row if its only eligible TMDB match appears in the general preview', () => {
+    const anime = E('anime', { name: 'Matched Anime', kind: 'series' })
+    const c = ctx([anime], { tmdbLists: { popularSeries: [{ title: anime.name }], animeSeries: [{ title: anime.name }] } })
+    expect(buildRow('recommendedAnime', c).map((item) => item.id)).toEqual([anime.id])
+  })
+
+  it('limits the preview to 40 and pages the same ranking in See All', () => {
     const c = ctx(Array.from({ length: 90 }, (_, i) => E(String(i), { rating: 8 })))
-    expect(buildRow('topRated', c).length).toBe(40)
+    const preview = buildRow('topRated', c)
+    expect(preview.length).toBe(40)
+    const rest = buildRow('topRated', c, { offset: 40, limit: 50 })
+    expect([...preview, ...rest].map((item) => Number(item.id))).toEqual(c.entries.map((_, i) => i))
   })
 })

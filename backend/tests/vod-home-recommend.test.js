@@ -25,18 +25,16 @@ describe('recommend', () => {
     expect(recommend(entries, watch(), byTitle(entries)).map((e) => e.id)).toEqual(['y', 'z', 'x'])
   })
 
-  it('only narrows the candidates, and limit caps them', () => {
+  it('caps the number of candidates', () => {
     const entries = Array.from({ length: 60 }, (_, i) => E(String(i), 'S'))
     expect(recommend(entries, watch(), byTitle(entries), { limit: 40 }).length).toBe(40)
-    expect(recommend(entries, watch(), byTitle(entries), { only: (e) => e.id === '7' }).map((e) => e.id)).toEqual(['7'])
   })
 })
 
 describe('isAnime', () => {
-  it('by TMDB, by category or genre name — never for Animation alone', () => {
+  it('recognizes anime by category or genre name', () => {
     expect(isAnime(E('f', 'ENGLISH TV SHOWS', { genres: ['Animation', 'Comedy'] }))).toBe(false)
     expect(isAnime(E('n', 'ANIME MOVIES/SERIES (PG)'))).toBe(true)
     expect(isAnime(E('g', 'SHOWS', { genres: ['Anime'] }))).toBe(true)
-    expect(isAnime(E('t', 'SHOWS'), new Set(['series:t']))).toBe(true)
   })
 })

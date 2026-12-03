@@ -7,28 +7,34 @@
 // the rows and one per row returns its items, so a slow row can't hold up Home.
 
 const express = require('express');
+const { createHash } = require('node:crypto');
 const log = require('../logger');
 const { refuseIfGone } = require('./viewers');
-const { visibleCatalog, searchCatalog } = require('../vod/home/catalog');
+const { viewerCatalog, searchCatalog } = require('../vod/home/catalog');
 const { vodStoreOf, watchPortalOf } = require('../lib/portalSession');
-const { ROWS, rowOrderOf, rowsAvailable, buildRow, toItem } = require('../vod/home/rows');
+const { ROWS, ROW_PAGE_SIZE, rowOrderOf, rowsAvailable, buildRow, rankRow, toItem } = require('../vod/home/rows');
 
 const TAG = 'vodHome';
-const TMDB_ROWS = new Set(['trendingMovies', 'trendingSeries', 'trendingAnime', 'recommendedAnime']);
+const POPULAR_LISTS = ['popularMovies', 'popularSeries'];
+const ANIME_LISTS = ['animeMovies', 'animeSeries'];
+const ROW_LISTS = new Map([
+  ['trendingMovies', ['trendingMovies']],
+  ['trendingSeries', ['trendingSeries']],
+  ['trendingAnime', ANIME_LISTS],
+  ['recommended', POPULAR_LISTS],
+  ['recommendedAnime', [...ANIME_LISTS, ...POPULAR_LISTS]],
+]);
 const TMDB_READY = { ready: true };      // rowsAvailable only asks whether TMDB is usable
 const emptyWatch = () => ({ progress: [], history: [], watched: [], watchedEpisodes: [], list: [] });
+
+function pageCursor(id, store, ranked, end) {
+  const keys = ranked.slice(0, end).map((entry) => [entry.kind, entry.key, entry.id]);
+  return createHash('sha256').update(JSON.stringify([id, store?.dir, keys])).digest('base64url');
+}
 
 module.exports = function vodHomeRoutes(appState, { watchStore, tmdb = null, newEpisodes = null }) {
   const router = express.Router();
   const titles = new Map(ROWS.map((row) => [row.id, row.title]));
-
-  function catalogue(store) {
-    return visibleCatalog(store, {
-      hiddenCategories: appState.getHiddenVodCategories?.() ?? new Set(),
-      hiddenLanguages: appState.getHiddenLanguages?.() ?? new Set(),
-      showAdult: appState.getShowAdult?.() === true,
-    });
-  }
 
   // One answer for anything that went wrong while building: the apps show it
   // under this row and keep the rest of Home.
@@ -54,20 +60,35 @@ module.exports = function vodHomeRoutes(appState, { watchStore, tmdb = null, new
     }
   });
 
-  // GET /api/vod/home/rows/:id — one row's items (at most 40). An unknown id is
-  // a 404: the apps ask only for rows Home listed, so this is a newer app asking
-  // for a row this server does not have yet.
+  // Without a page, return the Home preview. See All requests numbered pages.
   router.get('/rows/:id', async (req, res) => {
     try {
       const id = req.params.id;
       if (!titles.has(id)) return res.status(404).json({ error: 'No such row.' });
+      const hasPage = req.query.page !== undefined;
+      const page = hasPage ? Number(req.query.page) : 1;
+      if (!Number.isSafeInteger(page * ROW_PAGE_SIZE + 1) || !Number.isInteger(page) || page < 1
+        || (hasPage && typeof req.query.page !== 'string')) {
+        return res.status(400).json({ error: 'Invalid row page.' });
+      }
       // Only the rows that use TMDB wait for its lists; the rest answer from disk.
-      const tmdbLists = TMDB_ROWS.has(id) ? await tmdb?.lists() : null;
+      const lists = ROW_LISTS.get(id);
+      const tmdbLists = lists ? await tmdb?.lists(lists) : null;
       const store = vodStoreOf(appState);
       const watch = watchStore?.get(req.viewer.id, watchPortalOf(appState)) ?? emptyWatch();
-      const ctx = { ...catalogue(store), watch, tmdbLists, homeRows: req.viewer.homeRows, showAdult: appState.getShowAdult?.() === true };
+      const ctx = { ...viewerCatalog(appState, store), watch, tmdbLists, homeRows: req.viewer.homeRows };
       if (id === 'newEpisodes' && store && newEpisodes) ctx.newEpisodes = newEpisodes.newFor(watch, store);
-      res.json({ id, title: titles.get(id), items: buildRow(id, ctx) });
+      const title = titles.get(id);
+      if (!hasPage) return res.json({ id, title, items: buildRow(id, ctx) });
+      let offset = (page - 1) * ROW_PAGE_SIZE;
+      const ranked = rankRow(id, ctx, offset + ROW_PAGE_SIZE + 1);
+      const restarted = page > 1 && req.query.cursor !== undefined && req.query.cursor !== pageCursor(id, store, ranked, offset);
+      if (restarted) offset = 0;
+      const end = offset + ROW_PAGE_SIZE;
+      const items = ranked.slice(offset, end).map((entry) => toItem(entry));
+      const nextPage = ranked.length > end ? (restarted ? 2 : page + 1) : null;
+      const cursor = nextPage ? pageCursor(id, store, ranked, end) : null;
+      res.json({ id, title, items, nextPage, cursor, restarted });
     } catch (e) {
       failed(res, e);
     }
@@ -79,7 +100,7 @@ module.exports = function vodHomeRoutes(appState, { watchStore, tmdb = null, new
     try {
       const q = String(req.query.q ?? '').trim();
       if (q.length < 2) return res.json({ items: [] });
-      const { entries } = catalogue(vodStoreOf(appState));
+      const { entries } = viewerCatalog(appState, vodStoreOf(appState));
       res.json({ items: searchCatalog(entries, q).map((entry) => toItem(entry)) });
     } catch (e) {
       failed(res, e);
