@@ -1,6 +1,11 @@
 services:
   stalkerweb:
-    image: ghcr.io/rangodj/stalkerweb:latest
+    # Builds from this folder, so a clone — modified or not — runs what it contains:
+    # `docker compose up -d --build` rebuilds after you pull or edit.
+    build: .
+    image: ghcr.io/awu05/stalkerweb:local
+    # Always build; never pull a prebuilt image.
+    pull_policy: build
     container_name: stalkerweb
     restart: unless-stopped
     ports:

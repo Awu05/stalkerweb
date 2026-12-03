@@ -32,7 +32,10 @@ Self-hosted IPTV web app that replicates [Kodi's pvr.stalker](https://github.com
 # docker-compose.yml
 services:
   stalkerweb:
-    image: ghcr.io/rangodj/stalkerweb:latest
+    # Builds from the cloned folder, so any changes you make are what runs.
+    build: .
+    image: ghcr.io/awu05/stalkerweb:local
+    pull_policy: build   # always build; never pull a prebuilt image
     container_name: stalkerweb
     restart: unless-stopped
     ports:
@@ -53,8 +56,10 @@ services:
 ```
 
 ```bash
-docker-compose up -d
+docker compose up -d --build
 ```
+
+Clone the repo first (`git clone https://github.com/Awu05/stalkerweb.git`) and run this inside it. The image is built on your machine from that folder, so the first start takes a few minutes, and any changes you make are what runs. Run the same command again after you `git pull` or edit the code.
 
 Then open **http://localhost:8983** and use the **Setup** page to add a portal profile (URL, MAC, and optional advanced fields) and click **Connect**.
 
