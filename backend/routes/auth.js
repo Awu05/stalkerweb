@@ -17,7 +17,7 @@ const { VodListStore } = require('../vod/VodListStore');
 const path = require('path');
 const { validateHeaderValue } = require('node:http');
 const { createIdentity, FINGERPRINT_FIELDS } = require('../stalker/identity');
-const { DEVICE_PROFILE } = require('../stalker/deviceProfile');
+const { describeDevice } = require('../stalker/deviceProfile');
 const CacheManager = require('../cache/CacheManager');
 const log = require('../logger');
 const rateLimit = require('express-rate-limit');
@@ -318,6 +318,13 @@ module.exports = function authModule(appState, config, { connectOnce } = {}) {
     }
   });
 
+  // GET /api/auth/device-defaults?mac=&serial_number=
+  router.get('/device-defaults', (req, res) => {
+    res.json(StalkerClient.defaultFingerprint({
+      mac: String(req.query.mac || ''), serial_number: String(req.query.serial_number || ''),
+    }));
+  });
+
   // ── GET /api/auth/status ───────────────────────────────────────────────────
   // asleep: the idle timeout dropped the session — the next real use (a data
   // request through the session guard) reconnects to the last portal that
@@ -338,7 +345,7 @@ module.exports = function authModule(appState, config, { connectOnce } = {}) {
       mac: shown?.mac || null,
       profile: connected ? appState.sessionManager.getProfile() : null,
       token: connected ? appState.identity?.token : null,
-      device: DEVICE_PROFILE,
+      device: describeDevice(connected ? appState.sessionManager.identity : asleep ? shown : null),
       watchdog: watchdog ? { lastPingAt: watchdog.lastPingAt, pingCount: watchdog.pingCount } : null,
       lastActivityAt: appState.lastActivityAt || null,
       idleTimeoutMs: appState.idleTimeoutMs || null,

@@ -42,7 +42,7 @@ function fakeSessionManager() {
 async function start(dir, clock, opts = {}) {
   const appState = {}
   const s = { appState, calls: [], bodies: [], fail: null, gate: null, lists: null }
-  const connectOnce = async (body) => {
+  const connectOnce = async (body, fingerprint) => {
     s.calls.push(body.portal)
     s.bodies.push(body)
     // What the real one does before authenticating: the old session goes, the attempted portal is saved.
@@ -52,6 +52,7 @@ async function start(dir, clock, opts = {}) {
     if (s.gate) await s.gate
     if (s.fail) throw new Error(s.fail)
     appState.sessionManager = fakeSessionManager()
+    appState.sessionManager.identity = fingerprint
     appState.channelManager = {}
     appState.channelsReady = s.lists ? s.lists.p : Promise.resolve()
     return { token: 't', profile: {} }
@@ -313,6 +314,16 @@ describe('portal wake', () => {
     expect(s.appState.sessionManager).toBe(active)
     expect(active.isAuthenticated()).toBe(true)
     expect(s.saved().last_good.portal).toBe(A)
+  })
+
+  it('status shows the active or sleeping device and resets to defaults after disconnect', async () => {
+    const s = await start(dataDir(), { t: 1_000_000 })
+    await s.appState.connectPortal({ portal: A, mac: MAC, stb_type: 'Custom STB' })
+    expect(await s.status()).toMatchObject({ connected: true, device: { stb_type: 'Custom STB' } })
+    s.session.idleDisconnect()
+    expect(await s.status()).toMatchObject({ asleep: true, device: { stb_type: 'Custom STB' } })
+    await s.send('DELETE', '/auth/disconnect')
+    expect(await s.status()).toMatchObject({ connected: false, asleep: false, device: { stb_type: 'MAG250' } })
   })
 
   it('a password portal: the wake sends its password; no answer carries it', async () => {

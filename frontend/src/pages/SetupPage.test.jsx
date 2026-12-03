@@ -1,0 +1,100 @@
+// @vitest-environment jsdom
+import { afterEach, expect, it, vi } from 'vitest'
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { MemoryRouter } from 'react-router-dom'
+import { AppContext } from '@/lib/appContext'
+import SetupPage from './SetupPage'
+
+globalThis.IS_REACT_ACT_ENVIRONMENT = true
+
+let host, root
+const profile = { id: 'p1', name: 'Test portal', portal: 'https://example.com/c/', mac: '00-1a-79-aa-bb-cc', stb_type: 'Custom STB' }
+const button = (text) => [...host.querySelectorAll('button')].find(el => el.textContent.trim() === text)
+
+async function mount(deviceDefaults) {
+  const fetch = vi.fn(async (url, options) => {
+    if (url === '/api/profiles') return Response.json({ profiles: [profile], activeProfileId: null })
+    if (url === '/api/profiles/p1') return Response.json(JSON.parse(options.body))
+    if (url.startsWith('/api/auth/device-defaults?')) return deviceDefaults()
+    return Response.json({})
+  })
+  vi.stubGlobal('fetch', fetch)
+  vi.stubGlobal('ResizeObserver', class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  })
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  root = createRoot(host)
+  const render = (deviceProfile) => act(async () => {
+    root.render(
+      <AppContext.Provider value={{ badge: { tone: 'idle' }, deviceProfile }}>
+        <MemoryRouter initialEntries={['/settings?tab=connection']}><SetupPage /></MemoryRouter>
+      </AppContext.Provider>,
+    )
+  })
+  await render()
+  return { fetch, render }
+}
+
+afterEach(async () => {
+  await act(async () => root.unmount())
+  host.remove()
+  vi.unstubAllGlobals()
+  localStorage.clear()
+})
+
+it('opens saved custom fields and sends the same normalized MAC when filling and saving', async () => {
+  const { fetch } = await mount(() => Response.json({ adid: 'derived-adid', stb_type: 'MAG250' }))
+  await act(async () => host.querySelector('button[title="Edit"]').click())
+  expect(host.querySelector('#prof-fp-stb_type').value).toBe('Custom STB')
+  await act(async () => button('Fill with defaults').click())
+  expect(host.querySelector('#prof-fp-adid').value).toBe('derived-adid')
+  await act(async () => button('Save Profile').click())
+
+  const [defaultsUrl] = fetch.mock.calls.find(([url]) => url.startsWith('/api/auth/device-defaults?'))
+  const [, save] = fetch.mock.calls.find(([url]) => url === '/api/profiles/p1')
+  const saved = JSON.parse(save.body)
+  expect(new URL(defaultsUrl, 'https://example.com').searchParams.get('mac')).toBe('00:1A:79:AA:BB:CC')
+  expect(saved).toMatchObject({ mac: '00:1A:79:AA:BB:CC', adid: 'derived-adid', stb_type: 'Custom STB' })
+})
+
+it('ignores a defaults response that arrives after removing the custom device', async () => {
+  let resolveDefaults
+  const pending = new Promise(resolve => { resolveDefaults = resolve })
+  const { fetch } = await mount(() => pending)
+  await act(async () => host.querySelector('button[title="Edit"]').click())
+  await act(async () => button('Fill with defaults').click())
+  await act(async () => button('Remove custom device').click())
+  await act(async () => resolveDefaults(Response.json({ adid: 'stale-adid', stb_type: 'MAG250' })))
+  await act(async () => button('Save Profile').click())
+  const [, save] = fetch.mock.calls.find(([url]) => url === '/api/profiles/p1')
+  expect(JSON.parse(save.body)).toMatchObject({ adid: '', stb_type: '' })
+})
+
+it('clears generated values when the serial changes and preserves typed overrides', async () => {
+  await mount(() => Response.json({ adid: 'derived-adid', stb_type: 'MAG250' }))
+  await act(async () => host.querySelector('button[title="Edit"]').click())
+  await act(async () => button('Fill with defaults').click())
+  expect(host.querySelector('#prof-fp-adid').value).toBe('derived-adid')
+
+  const serial = host.querySelector('#prof-sn')
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+  await act(async () => {
+    setValue.call(serial, 'new-serial')
+    serial.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(host.querySelector('#prof-fp-adid').value).toBe('')
+  expect(host.querySelector('#prof-fp-stb_type').value).toBe('Custom STB')
+})
+
+it('updates the device card from connection status published in app context', async () => {
+  const { render } = await mount()
+  await render({ stb_type: 'First STB' })
+  expect(host.textContent).toContain('First STB')
+  await render({ stb_type: 'Second STB' })
+  expect(host.textContent).toContain('Second STB')
+  expect(host.textContent).not.toContain('First STB')
+})

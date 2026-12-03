@@ -24,6 +24,10 @@ const LEGACY_PROFILES_KEY = 'stalkerweb_profiles'
 const LEGACY_ACTIVE_KEY   = 'stalkerweb_active_profile'
 const LEGACY_GENRES_MIGRATED_KEY = 'stalkerweb_genres_migrated'
 
+// The custom-device fingerprint a profile can carry (backend stalker/identity.js FINGERPRINT_FIELDS).
+export const FINGERPRINT_FIELDS = ['user_agent', 'x_user_agent', 'stb_ver', 'stb_type',
+  'hw_version', 'image_version', 'adid', 'prehash', 'hw_version_2', 'metrics_random']
+
 export const DEFAULT_FORM = {
   name: '',
   portal: '', mac: '', timezone: 'Europe/London', lang: 'en',

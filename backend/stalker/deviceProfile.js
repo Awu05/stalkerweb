@@ -26,4 +26,20 @@ const DEVICE_PROFILE = {
   ...parseVersionString(STB_VERSION_STRING),
 };
 
-module.exports = { DEVICE_PROFILE };
+// Apply the connection's fingerprint overrides to the display defaults.
+function describeDevice(source) {
+  if (!source) return DEVICE_PROFILE;
+  const pick = (v, fallback) => (typeof v === 'string' && v.trim()) || fallback;
+  const version = pick(source.stb_ver, '');
+  return {
+    ...DEVICE_PROFILE,
+    ...(version ? parseVersionString(version) : {}),
+    stb_type:      pick(source.stb_type, DEVICE_PROFILE.stb_type),
+    hw_version:    pick(source.hw_version, DEVICE_PROFILE.hw_version),
+    image_version: pick(source.image_version, DEVICE_PROFILE.image_version),
+    user_agent:    pick(source.user_agent, DEVICE_PROFILE.user_agent),
+    x_user_agent:  pick(source.x_user_agent, DEVICE_PROFILE.x_user_agent),
+  };
+}
+
+module.exports = { DEVICE_PROFILE, describeDevice };

@@ -10,7 +10,7 @@ const axios = require('axios');
 const crypto = require('crypto');
 const { CookieJar, Cookie } = require('tough-cookie');
 const { withCookieJar } = require('../lib/cookieJarAxios');
-const { STB_VERSION_STRING } = require('./identity');
+const { STB_VERSION_STRING, createIdentity } = require('./identity');
 const log = require('../logger');
 const TAG = 'StalkerClient';
 
@@ -254,6 +254,20 @@ class StalkerClient {
   getMetricsRandom() {
     const id = this.identity;
     return id.metrics_random || deriveHex('sha1', id.mac, 'metrics');      // 40 hex
+  }
+
+  // The ten fingerprint values this client sends when a profile overrides none
+  // of them (identity.js FINGERPRINT_FIELDS) — what the profile form's "Fill
+  // with defaults" shows. The hashes are the ones derived from mac/serial.
+  static defaultFingerprint({ mac, serial_number } = {}) {
+    const client = new StalkerClient();
+    client.setIdentity(createIdentity({ mac: mac || '00:1A:79:00:00:00', serial_number: serial_number || '0000000000000' }));
+    return {
+      user_agent: client._userAgent(), x_user_agent: client._xUserAgent(), stb_ver: client._stbVer(),
+      stb_type: client._stbType(), hw_version: client._hwVersion(), image_version: client._imageVersion(),
+      adid: client.getAdid(), prehash: client.getPrehash(),
+      hw_version_2: client.getHwVersion2(), metrics_random: client.getMetricsRandom(),
+    };
   }
 
   // Returns the authenticated axios instance for use by the HLS proxy.
