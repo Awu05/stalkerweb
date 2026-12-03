@@ -25,6 +25,7 @@ const LEGACY_ACTIVE_KEY   = 'stalkerweb_active_profile'
 const LEGACY_GENRES_MIGRATED_KEY = 'stalkerweb_genres_migrated'
 
 // The custom-device fingerprint a profile can carry (backend stalker/identity.js FINGERPRINT_FIELDS).
+// custom_device: the profile uses "a device that isn't listed" — a blank field is sent blank, not as the MAG250's.
 export const FINGERPRINT_FIELDS = ['user_agent', 'x_user_agent', 'stb_ver', 'stb_type',
   'hw_version', 'image_version', 'adid', 'prehash', 'hw_version_2', 'metrics_random']
 
@@ -46,6 +47,7 @@ export const DEFAULT_FORM = {
   stb_model: 'MAG250', firmware: '0.2.18-r14-pub-250', custom_firmware: '',
   // Real-box fingerprint overrides (an Aceecon π+, say) — blank sends the MAG250
   // defaults. Copy the values from a capture of the box's own requests.
+  custom_device: false,
   user_agent: '', x_user_agent: '', stb_ver: '', stb_type: '',
   hw_version: '', image_version: '', adid: '', prehash: '', hw_version_2: '', metrics_random: '',
   connection_timeout: 10,

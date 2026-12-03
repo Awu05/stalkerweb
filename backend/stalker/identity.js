@@ -38,8 +38,11 @@ function createIdentity(overrides = {}) {
     hw_version_2: '',     // secondary hw hash sent on get_profile
     metrics_random: '',   // "random" field inside the get_profile metrics JSON
     // Per-device overrides for boxes that are not an STBemu MAG250 (e.g. an
-    // Aceecon π+). Blank = the MAG250 default StalkerClient sends. Paste the
-    // values captured from the real box for an exact match.
+    // Aceecon π+). Paste the values captured from the real box for an exact match.
+    // custom_device off: a blank sends the MAG250 default StalkerClient has.
+    // custom_device on (the profile uses "a device that isn't listed"): every
+    // field is sent as set, a blank one sent blank.
+    custom_device: false,
     user_agent: '',       // User-Agent header
     x_user_agent: '',     // X-User-Agent header ("Model: ...; Link: ...")
     stb_ver: '',          // `ver` param of get_profile (firmware version string)

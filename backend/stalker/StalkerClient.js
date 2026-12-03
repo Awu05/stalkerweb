@@ -33,13 +33,21 @@ function deriveHex(algo, ...parts) {
 const DEFAULT_X_USER_AGENT = 'Model: MAG250; Link: WiFi';
 
 class StalkerClient {
-  // Device fingerprint: the profile's override when set, else the MAG250 default.
-  _userAgent()   { return (this.identity && this.identity.user_agent)   || STB_USER_AGENT; }
-  _xUserAgent()  { return (this.identity && this.identity.x_user_agent) || DEFAULT_X_USER_AGENT; }
-  _stbType()     { return (this.identity && this.identity.stb_type)     || 'MAG250'; }
-  _stbVer()      { return (this.identity && this.identity.stb_ver)      || STB_VERSION_STRING; }
-  _hwVersion()   { return (this.identity && this.identity.hw_version)   || '1.7-BD-00'; }
-  _imageVersion() { return (this.identity && this.identity.image_version) || '216'; }
+  // Device fingerprint: the profile's value when set, else the MAG250 default —
+  // except for a custom device (identity.custom_device), which sends each field as
+  // set, a blank one blank.
+  _fp(key, fallback) {
+    const id = this.identity;
+    const value = id && typeof id[key] === 'string' ? id[key] : '';
+    if (id?.custom_device) return value;
+    return value || fallback;
+  }
+  _userAgent()   { return this._fp('user_agent', STB_USER_AGENT); }
+  _xUserAgent()  { return this._fp('x_user_agent', DEFAULT_X_USER_AGENT); }
+  _stbType()     { return this._fp('stb_type', 'MAG250'); }
+  _stbVer()      { return this._fp('stb_ver', STB_VERSION_STRING); }
+  _hwVersion()   { return this._fp('hw_version', '1.7-BD-00'); }
+  _imageVersion() { return this._fp('image_version', '216'); }
 
   constructor() {
     this.identity = null;   // sc_identity_t
@@ -241,19 +249,19 @@ class StalkerClient {
   // metrics_random} for byte-exact mimicry of a specific box.
   getAdid() {
     const id = this.identity;
-    return id.adid || deriveHex('md5', id.mac, id.serial_number);          // 32 hex
+    return this._fp('adid', deriveHex('md5', id.mac, id.serial_number));          // 32 hex
   }
   getPrehash() {
     const id = this.identity;
-    return id.prehash || deriveHex('sha1', id.mac, id.serial_number);      // 40 hex
+    return this._fp('prehash', deriveHex('sha1', id.mac, id.serial_number));      // 40 hex
   }
   getHwVersion2() {
     const id = this.identity;
-    return id.hw_version_2 || deriveHex('sha1', id.serial_number, id.mac); // 40 hex
+    return this._fp('hw_version_2', deriveHex('sha1', id.serial_number, id.mac)); // 40 hex
   }
   getMetricsRandom() {
     const id = this.identity;
-    return id.metrics_random || deriveHex('sha1', id.mac, 'metrics');      // 40 hex
+    return this._fp('metrics_random', deriveHex('sha1', id.mac, 'metrics'));      // 40 hex
   }
 
   // The ten fingerprint values this client sends when a profile overrides none

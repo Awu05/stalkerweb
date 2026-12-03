@@ -102,7 +102,7 @@ describe('VodRefresher', () => {
     expect(r.status()).toMatchObject({ running: true, done: 0, total: 3 })
     release()
     await pass
-    expect(r.status()).toEqual({ running: false, done: 3, total: 3, lastRefreshAt: clock, nextAt: clock + 24 * HOUR, saved: { movies: 12340, series: 6921, channels: 0 }, refreshing: { channels: false, categories: 0 }, lastError: null, failed: [], mode: 'refresh' })
+    expect(r.status()).toEqual({ running: false, cancelling: false, done: 3, total: 3, lastRefreshAt: clock, nextAt: clock + 24 * HOUR, saved: { movies: 12340, series: 6921, channels: 0 }, refreshing: { channels: false, categories: 0 }, lastError: null, failed: [], mode: 'refresh' })
   })
 
   // Review: asleep (the usual state) the card must still show what's saved.
@@ -350,5 +350,57 @@ describe('VodRefresher review fixes', () => {
     appState.asleep = true
     await refresher().retryFailed()
     expect(appState.wakes).toBe(0)
+  })
+})
+
+describe('VodRefresher cancel', () => {
+  it('stops after the list being read, keeps the ones read, and does not count as a refresh', async () => {
+    let release
+    holds = new Promise((r) => { release = r })
+    const r = refresher()
+    const pass = r.refreshNow()
+    await new Promise((res) => setTimeout(res, 0))
+    expect(refreshed).toEqual(['vod:1'])           // the first list is being read
+    expect(r.cancel()).toBe(true)
+    expect(r.status()).toMatchObject({ running: true, cancelling: true })
+    release()
+    await pass
+    expect(refreshed).toEqual(['vod:1'])           // no later list was started
+    expect(r.status()).toMatchObject({ running: false, cancelling: false, lastRefreshAt: null })
+  })
+
+  it('does nothing when no pass is running, and a stopped pass is not restarted at once', async () => {
+    const r = refresher()
+    expect(r.cancel()).toBe(false)
+    let release
+    holds = new Promise((res) => { release = res })
+    const pass = r.refreshNow()
+    await new Promise((res) => setTimeout(res, 0))
+    r.cancel()
+    release()
+    await pass
+    refreshed = []
+    holds = null
+    clock += 10 * 60 * 1000
+    await r.tick()
+    expect(refreshed).toEqual([])                  // left alone for an hour
+    clock += HOUR
+    await r.tick()
+    expect(refreshed.length).toBeGreaterThan(0)
+  })
+
+  it('a refresh started after a cancel is not cancelled', async () => {
+    let release
+    holds = new Promise((res) => { release = res })
+    const r = refresher()
+    const first = r.refreshNow()
+    await new Promise((res) => setTimeout(res, 0))
+    r.cancel()
+    release()
+    await first
+    holds = null
+    refreshed = []
+    await r.refreshNow()
+    expect(refreshed).toEqual(['vod:1', 'vod:2', 'series:10'])
   })
 })

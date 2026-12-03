@@ -34,8 +34,8 @@ describe('portal dump', () => {
 
     expect(safe.profile).toEqual({ store_auth_data_on_stb: false, status: 0, watchdog_timeout: 120, timeslot: 90 });
     expect(safe.calls.get_modules).toEqual({ error: 'Portal request failed.' });
-    expect(safe.calls.account_main).toEqual({ ok: true, items: 1 });
-    expect(JSON.stringify(safe)).not.toMatch(/fixture-|Private text|Fresh genre/);
+    expect(safe.calls.account_main).toEqual({ ok: true });
+    expect(JSON.stringify(safe)).not.toMatch(/fixture-|Private text/);
     expect(full).toMatchObject({ redacted: false, profile: rawProfile, calls: { account_main: account } });
     expect(full.summary).toEqual({ channels: 3, genres: 1, channelsInUnlistedGenres: [{ genreId: '8', channels: 2 }] });
     expect(safe.summary.channelsInUnlistedGenres).toEqual([{ channels: 2 }]);
@@ -45,8 +45,38 @@ describe('portal dump', () => {
     const withoutGenres = await sessionWith(async () => ({ js: null }));
     const withoutChannels = await portalDump({ sessionManager: await sessionWith() });
     const withoutGenreData = await portalDump({ sessionManager: withoutGenres, channelManager });
-    expect(withoutChannels.summary).toEqual({ channels: null, genres: 1, channelsInUnlistedGenres: null });
-    expect(withoutGenreData.summary).toEqual({ channels: 3, genres: null, channelsInUnlistedGenres: null });
+    expect(withoutChannels.summary).toEqual({ channels: null, genres: 1, channelsInUnlistedGenres: null, channelsPerGenre: null });
+    expect(withoutGenreData.summary).toEqual({ channels: 3, genres: null, channelsInUnlistedGenres: null, channelsPerGenre: null });
+  });
+});
+
+describe('shareable dump detail', () => {
+  const secretsEverywhere = {
+    status: 0, stb_type: 'Pi+', tariff_plan_id: '5', allowed_stb_types: ['mag250'], hd: '1',
+    login: 'fixture-login', password: 'fixture-hash', parent_password: '1234', mac: 'AA:BB', ip: '1.2.3.4',
+    fname: 'Fixture Person', phone: '555', storages: { s: { nfs_home_path: 's3://KEY:SECRET@host' } },
+  };
+  async function dumpOf(calls) {
+    const session = new SessionManager({ _stalkerCall: vi.fn(async (p) => ({ js: calls[p.action] ?? {} })), stbGetProfile: async () => ({ js: secretsEverywhere }) });
+    await session._getProfile();
+    session.authenticated = true;
+    return portalDump({ sessionManager: session, channelManager }, {});
+  }
+
+  it('keeps plan, device and catalogue facts but none of the account identity', async () => {
+    const safe = await dumpOf({
+      get_modules: { all_modules: ['tv', 'vclub'], disabled_modules: ['records'], launcher_profile_url: 'http://host/secret' },
+      get_main_info: { tariff_plan: 'Custom', end_date: '12.21.2026', fname: 'Fixture Person', mac: 'AA:BB', phone: '555' },
+      get_genres: [{ id: '*', title: 'All' }, { id: '9', title: 'Fresh genre', number: '60', censored: 0, extra: 'fixture-secret' }],
+      get_categories: [{ id: '1', title: 'Movies', censored: 0, alias: 'fixture-alias' }],
+    });
+    expect(safe.profile).toMatchObject({ stb_type: 'Pi+', tariff_plan_id: '5', allowed_stb_types: ['mag250'], hd: '1' });
+    expect(safe.calls.get_modules).toEqual({ ok: true, all_modules: ['tv', 'vclub'], disabled_modules: ['records'] });
+    expect(safe.calls.account_main).toEqual({ ok: true, tariff_plan: 'Custom', end_date: '12.21.2026' });
+    expect(safe.calls.itv_genres.categories[1]).toEqual({ id: '9', title: 'Fresh genre', number: '60', censored: 0 });
+    expect(safe.calls.vod_categories.categories).toEqual([{ id: '1', title: 'Movies', censored: 0 }]);
+    expect(safe.summary.channelsPerGenre).toEqual([{ id: '9', title: 'Fresh genre', channels: 1 }]);
+    expect(JSON.stringify(safe)).not.toMatch(/fixture-|Fixture Person|AA:BB|1\.2\.3\.4|555|1234|s3:|secret|extra|alias/);
   });
 });
 

@@ -110,6 +110,7 @@ class ServerRepository(private val prefs: AppPrefs, private val apis: ApiProvide
                 sendDeviceId      = profile.sendDeviceId,
                 sendDeviceId2     = profile.sendDeviceId2,
                 connectionTimeout = profile.connectionTimeout,
+                customDevice      = profile.customDevice == true,
                 userAgent         = profile.userAgent.orEmpty(),
                 xUserAgent        = profile.xUserAgent.orEmpty(),
                 stbVer            = profile.stbVer.orEmpty(),
