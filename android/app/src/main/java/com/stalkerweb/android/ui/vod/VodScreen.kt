@@ -167,6 +167,7 @@ fun VodScreen(viewModel: VodViewModel, home: HomeViewModel, watch: WatchReposito
         if (state.tab == "home") {
             HomeScreen(
                 state = homeState,
+                hasMyList = watchState.list.isNotEmpty(),
                 onOpen = { item ->
                     if (HomeRows.opensAsHistory(item)) {
                         openHistory(HistoryEntry(id = item.id, params = item.params!!, screenshotUrl = item.screenshotUrl.orEmpty(), title = item.name))

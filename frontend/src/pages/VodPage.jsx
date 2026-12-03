@@ -612,9 +612,9 @@ export default function VodPage() {
     if (next !== 'home') setVodType(next)
   }
 
-  // A title in Recently watched: a show opens its seasons and episodes (at the
-  // episode Continue would play — nothing plays until picked); a movie resumes,
-  // or plays again once finished.
+  // A title opened by its player link (Continue Watching): a show opens its
+  // seasons and episodes (at the episode Continue would play — nothing plays
+  // until picked); a movie resumes, or plays again once finished.
   function openHistoryEntry(entry) {
     const isEpisode = /(?:^|&)(?:seasonId|episodeId)=/.test(entry.params)
     if (isEpisode) setSeriesSheet(itemFromParams(entry.params))
@@ -917,6 +917,7 @@ export default function VodPage() {
               onOpenItem={handleItemClick}
               onOpenHistory={openHistoryEntry}
               onDownload={downloadMovie}
+              hasMyList={myList.length > 0}
               renderMyList={() => mylistSection}
             />
           </>

@@ -10,12 +10,13 @@ const ctx = (entries, o = {}) => ({ entries, watch: W(), tmdbLists: null, newEpi
 describe('row order', () => {
   it('defaults to every row on, in order', () => {
     expect(rowOrderOf(undefined)).toEqual(ROWS.map((r) => ({ id: r.id, on: true })))
-    expect(ROWS.map((r) => r.title)).toEqual(['Continue Watching', 'My List', 'New Episodes', 'Recommended for You', 'Trending Movies', 'Trending Series', 'Recommended Anime', 'Trending Anime', 'Top Rated', 'Recently Added', 'Recently Watched'])
+    expect(ROWS.map((r) => r.title)).toEqual(['Continue Watching', 'My List', 'New Episodes', 'Recommended for You', 'Trending Movies', 'Trending Series', 'Recommended Anime', 'Trending Anime', 'Top Rated', 'Recently Added'])
   })
   it('keeps a saved order, drops unknown and repeated ids, appends new rows on', () => {
-    const o = rowOrderOf([{ id: 'topRated', on: false }, { id: 'nope', on: true }, { id: 'continue', on: true }, { id: 'topRated', on: true }])
+    const o = rowOrderOf([{ id: 'topRated', on: false }, { id: 'recentlyWatched', on: true }, { id: 'continue', on: true }, { id: 'topRated', on: true }])
     expect(o.slice(0, 2)).toEqual([{ id: 'topRated', on: false }, { id: 'continue', on: true }])
     expect(o.length).toBe(ROWS.length)
+    expect(o.some(row => row.id === 'recentlyWatched')).toBe(false)
     expect(o.slice(2).every((r) => r.on)).toBe(true)
   })
 })
@@ -25,7 +26,6 @@ describe('rows', () => {
     const c = ctx([], { watch: W({ progress: [{ key: '9', title: 'Heat', params: 'videoId=9', position: 600, duration: 6000 }], list: [{ id: '8', item: { id: '8', name: 'Up' } }], history: [{ id: '9', key: '9', title: 'Heat', params: 'videoId=9', finished: false, position: 600, duration: 6000 }] }) })
     expect(buildRow('continue', c)[0]).toMatchObject({ name: 'Heat', params: 'videoId=9', progress: 0.1, line: '90 min left' })
     expect(buildRow('mylist', c)[0]).toMatchObject({ id: '8', name: 'Up', key: 'list:8' })
-    expect(buildRow('recentlyWatched', c).length).toBe(1)
     for (const id of ['recommended', 'topRated', 'recentlyAdded', 'newEpisodes']) expect(buildRow(id, c)).toEqual([])
   })
 
@@ -56,6 +56,30 @@ describe('rows', () => {
   it('top rated is 7 and up, finished ones out, newer first on ties', () => {
     const c = ctx([E('a', { rating: 7, year: '2001' }), E('b', { rating: 7, year: '2010' }), E('c', { rating: 9 }), E('d', { rating: 6.9 }), E('e', { rating: 8 })], { watch: W({ watched: ['e'] }) })
     expect(buildRow('topRated', c).map((i) => i.id)).toEqual(['c', 'b', 'a'])
+  })
+
+  it('keeps one ranked result per title, year, and kind without dropping remakes', () => {
+    const film = E('film', { name: 'The Example', year: '2021', rating: 8 })
+    const duplicate = E('copy', { name: 'The  Example (2021)', year: '', rating: 9 })
+    const remake = E('remake', { name: 'The Example', year: '2001', rating: 8 })
+    const show = E('show', { name: 'The Example', year: '2021', kind: 'series', rating: 8 })
+    const entries = [film, duplicate, remake, show]
+    expect(buildRow('topRated', ctx(entries)).map(item => item.id)).toEqual(['copy', 'show', 'remake'])
+    expect(buildRow('topRated', ctx(entries, { watch: W({ watched: ['film'] }) })).map(item => item.id)).toEqual(['show', 'remake'])
+  })
+
+  it('fills Recommended Anime from titles outside the general recommendations', () => {
+    const shows = Array.from({ length: 42 }, (_, i) => E(String(i), {
+      kind: 'series', categoryTitle: 'Anime', rating: 9, name: 'Series ' + i,
+    }))
+    const duplicate = { ...shows[0], id: 'copy', key: 'copy' }
+    const entries = [shows[0], duplicate, ...shows.slice(1)]
+    const context = ctx(entries)
+    const general = buildRow('recommended', context)
+    expect(general.map(item => item.id)).toEqual(shows.slice(0, 40).map(item => item.id))
+    expect(buildRow('recommendedAnime', context).map(item => item.id)).toEqual(['40', '41'])
+    const animeOnly = ctx(entries, { homeRows: [{ id: 'recommended', on: false }] })
+    expect(buildRow('recommendedAnime', animeOnly)).toEqual(general)
   })
 
   it('recently added, newest first', () => {

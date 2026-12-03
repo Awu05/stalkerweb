@@ -20,10 +20,11 @@ describe('vodHome', () => {
     expect(toggleRow(order, 'c').find((r) => r.id === 'c').on).toBe(true)
   })
   it('completes a saved order with every row', () => {
-    const o = completeOrder([{ id: 'topRated', on: false }, { id: 'nope', on: true }])
+    const o = completeOrder([{ id: 'topRated', on: false }, { id: 'recentlyWatched', on: true }])
     expect(o[0]).toEqual({ id: 'topRated', on: false })
     expect(o.length).toBe(Object.keys(ROW_TITLES).length)
-    expect(Object.keys(ROW_TITLES).length).toBe(11)
+    expect(Object.keys(ROW_TITLES).length).toBe(10)
+    expect(o.some(row => row.id === 'recentlyWatched')).toBe(false)
   })
   it('opens a watched entry by its link, anything else as a title', () => {
     expect(openArgs({ params: 'videoId=1' })).toEqual({ kind: 'history', entry: { params: 'videoId=1' } })

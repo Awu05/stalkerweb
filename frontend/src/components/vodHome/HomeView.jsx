@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { ArrowLeft, Bookmark, Film, Loader2 } from 'lucide-react'
+import { ArrowLeft, Film, Loader2 } from 'lucide-react'
 import { getVodHome, searchVodHome } from '@/stalkerApi'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Button } from '@/components/ui/button'
@@ -27,13 +27,12 @@ function HomeLoading() {
 
 /**
  * VOD Home: the viewer's rows, loaded one by one, and a Home search. A title
- * opens by its player link when it carries one (Continue Watching, Recently
- * Watched), as a normal VOD title otherwise. My List's "See all" opens the
- * page's My List view, passed in whole (renderMyList) so this file needn't
- * know the page's components — and VodPage, which renders this, isn't imported
- * back.
+ * opens by its player link when it carries one (Continue Watching), as a
+ * normal VOD title otherwise. My List's "See all" opens the page's My List
+ * view, passed in whole (renderMyList) so this file needn't know the page's
+ * components — and VodPage, which renders this, isn't imported back.
  */
-export default function HomeView({ search = '', onOpenItem, onOpenHistory, onDownload, renderMyList }) {
+export default function HomeView({ search = '', onOpenItem, onOpenHistory, onDownload, hasMyList, renderMyList }) {
   const [rows, setRows] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -45,7 +44,7 @@ export default function HomeView({ search = '', onOpenItem, onOpenHistory, onDow
     setLoading(true)
     setError('')
     getVodHome()
-      .then((r) => { setRows(r.rows || []); setLoading(false) })
+      .then((r) => { setRows((r.rows || []).filter((row) => row.id !== 'recentlyWatched')); setLoading(false) })
       .catch(() => { setError("Couldn't load Home."); setLoading(false) })
   }, [])
 
@@ -73,11 +72,6 @@ export default function HomeView({ search = '', onOpenItem, onOpenHistory, onDow
 
   return (
     <div className="flex-1 overflow-y-auto p-4">
-      {q.length < 2 && view === 'rows' && (
-        <Button type="button" variant="outline" size="sm" className="mb-4" onClick={() => setView('mylist')}>
-          <Bookmark size={14} /> My List
-        </Button>
-      )}
       {q.length >= 2 ? (
         <div aria-label={`Search results for ${q}`}>
           {searching && (
@@ -138,6 +132,7 @@ export default function HomeView({ search = '', onOpenItem, onOpenHistory, onDow
               onOpenHistory={onOpenHistory}
               onDownload={onDownload}
               onSeeAll={row.id === 'mylist' ? () => setView('mylist') : undefined}
+              showWhenEmpty={row.id === 'mylist' && hasMyList}
             />
           ))}
         </div>

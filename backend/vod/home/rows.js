@@ -13,7 +13,7 @@
 const { titleIdOf, watchKind, listKind, watchedTitles, recommend, isAnime } = require('./recommend');
 const { titleKeyOf } = require('./catalog');
 const { isAdult } = require('../../lib/exportFilter');
-const { matchToCatalog } = require('./titleMatch');
+const { matchToCatalog, titleIdentity, uniqueTitles } = require('./titleMatch');
 
 const MAX_ITEMS = 40;   // what one row may send; the apps scroll a strip
 
@@ -31,7 +31,6 @@ const ROWS = [
   { id: 'trendingAnime', title: 'Trending Anime' },
   { id: 'topRated', title: 'Top Rated' },
   { id: 'recentlyAdded', title: 'Recently Added' },
-  { id: 'recentlyWatched', title: 'Recently Watched' },
 ];
 
 const ROW_IDS = new Set(ROWS.map((r) => r.id));
@@ -195,44 +194,6 @@ function listItem(l, ctx) {
   return toItem(entry, { key: `list:${id}` });
 }
 
-/** One Recently Watched item; a finished title keeps no progress bar. */
-function historyItem(h, ctx) {
-  const id = String(h.id ?? titleIdOf(h.key));
-  const kind = watchKind(h.key);
-  const episode = kind === 'series';
-  const known = ctx.byTitle.get(titleKeyOf(kind, id));
-  if (!entryVisible(known, h.title, ctx)) return null;
-  const entry = known ?? {
-    key: `history:${id}`,
-    id,
-    type: 'vod',
-    kind: episode ? 'series' : 'movie',
-    isSeries: episode,
-    name: h.title ?? '',
-    year: '',
-    genres: [],
-    director: '',
-    actors: '',
-    rating: 0,
-    added: '',
-    isHD: false,
-    episodes: [],
-    durationMin: h.duration ? Math.round(Number(h.duration) / 60) : 0,
-    cmd: '',
-    description: '',
-    screenshotUrl: h.screenshotUrl || null,
-    categoryId: '',
-  };
-  const finished = !!h.finished;
-  return toItem(entry, {
-    key: `history:${id}`,
-    params: h.params || null,
-    progress: finished || !h.duration ? null : (Number(h.position) || 0) / Number(h.duration),
-    finished,
-    line: episode ? (episodeLine(h.params) ?? (h.episodeTitle || null)) : null,
-  });
-}
-
 // The TMDB anime lists matched to the catalogue, as one set of entry keys: a
 // title only some viewers' lists call "anime" still belongs in the row.
 function animeKeysOf(tmdb, entries) {
@@ -269,9 +230,8 @@ function buildRow(id, ctx = {}) {
         seen.add(titleId);
         const item = continueItem(p, watchCtx);
         if (item) items.push(item);
-        if (items.length === MAX_ITEMS) break;
       }
-      return items;
+      return uniqueTitles(items, MAX_ITEMS);
     }
 
     case 'mylist': {
@@ -280,9 +240,8 @@ function buildRow(id, ctx = {}) {
         if (l.completedAt) continue;   // Completed is a separate list in the app
         const item = listItem(l, watchCtx);
         if (item) items.push(item);
-        if (items.length === MAX_ITEMS) break;
       }
-      return items;
+      return uniqueTitles(items, MAX_ITEMS);
     }
 
     case 'newEpisodes': {
@@ -293,9 +252,8 @@ function buildRow(id, ctx = {}) {
         // so this row applies the viewer's filters itself.
         if (!visibleKeys.has(found.entry.key)) continue;
         items.push(toItem(found.entry, { line: found.line ?? null }));
-        if (items.length === MAX_ITEMS) break;
       }
-      return items;
+      return uniqueTitles(items, MAX_ITEMS);
     }
 
     case 'recommended':
@@ -304,20 +262,25 @@ function buildRow(id, ctx = {}) {
 
     case 'recommendedAnime': {
       const animeKeys = animeKeysOf(tmdb, entries);
+      const generalEnabled = rowOrderOf(ctx.homeRows).some((row) => row.id === 'recommended' && row.on);
+      const excluded = generalEnabled
+        ? recommend(entries, watch, byTitle, { limit: MAX_ITEMS }).map(titleIdentity)
+        : [];
       return recommend(entries, watch, byTitle, {
         limit: MAX_ITEMS,
         only: (e) => isAnime(e, animeKeys),
+        excluded,
       }).map((e) => toItem(e));
     }
 
     case 'trendingMovies':
       return tmdb
-        ? matchToCatalog(tmdb.trendingMovies ?? [], entries, 'movie').slice(0, MAX_ITEMS).map((e) => toItem(e))
+        ? uniqueTitles(matchToCatalog(tmdb.trendingMovies ?? [], entries, 'movie'), MAX_ITEMS).map((e) => toItem(e))
         : [];
 
     case 'trendingSeries':
       return tmdb
-        ? matchToCatalog(tmdb.trendingSeries ?? [], entries, 'series').slice(0, MAX_ITEMS).map((e) => toItem(e))
+        ? uniqueTitles(matchToCatalog(tmdb.trendingSeries ?? [], entries, 'series'), MAX_ITEMS).map((e) => toItem(e))
         : [];
 
     case 'trendingAnime': {
@@ -328,37 +291,27 @@ function buildRow(id, ctx = {}) {
       // Series lead, a show then a film, so a strip is not all one kind while
       // both lists have matches.
       for (let i = 0; i < Math.max(series.length, movies.length); i++) {
-        if (series[i]) items.push(toItem(series[i]));
-        if (movies[i]) items.push(toItem(movies[i]));
+        if (series[i]) items.push(series[i]);
+        if (movies[i]) items.push(movies[i]);
       }
-      return items.slice(0, MAX_ITEMS);
+      return uniqueTitles(items, MAX_ITEMS).map((e) => toItem(e));
     }
 
     case 'topRated': {
       const finished = watchedTitles(watch, byTitle);
-      return entries
-        .filter((e) => Number(e.rating) >= 7 && !finished.has(titleKeyOf(e.kind, e.id)))
+      const excluded = [...finished].map((key) => byTitle.get(key)).filter(Boolean).map(titleIdentity);
+      const ranked = entries
+        .filter((e) => Number(e.rating) >= 7)
         .sort((a, b) => (Number(b.rating) - Number(a.rating))
-          || (Number(b.year) - Number(a.year)))
-        .slice(0, MAX_ITEMS)
-        .map((e) => toItem(e));
+          || (Number(b.year) - Number(a.year)));
+      return uniqueTitles(ranked, MAX_ITEMS, excluded).map((e) => toItem(e));
     }
 
-    case 'recentlyAdded':
-      return entries
+    case 'recentlyAdded': {
+      const ranked = entries
         .filter((e) => e.added)
-        .sort((a, b) => (a.added < b.added ? 1 : a.added > b.added ? -1 : 0))
-        .slice(0, MAX_ITEMS)
-        .map((e) => toItem(e));
-
-    case 'recentlyWatched': {
-      const items = [];
-      for (const h of watch.history ?? []) {
-        const item = historyItem(h, watchCtx);
-        if (item) items.push(item);
-        if (items.length === MAX_ITEMS) break;
-      }
-      return items;
+        .sort((a, b) => (a.added < b.added ? 1 : a.added > b.added ? -1 : 0));
+      return uniqueTitles(ranked, MAX_ITEMS).map((e) => toItem(e));
     }
 
     default:

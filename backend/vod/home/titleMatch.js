@@ -9,7 +9,7 @@
 // so the catalogue is indexed by normalized name once per call instead of
 // normalizing every title for every TMDB item.
 
-const { fold } = require('./catalog');
+const { stripAccents } = require('../../lib/text');
 
 const LEADING_TAG = /^\s*(?:\|[A-Za-z]{2,3}\||\[[A-Za-z]{2,3}\]|[A-Z]{2,3}\s*[-:|])\s*/;
 const BRACKETED_TAG = /\[[^\]]*\]/g;
@@ -19,6 +19,8 @@ const TRAILING_YEAR = /\(\s*\d{4}\s*\)\s*$/;
 const TRAILING_TAG = /(?:\s|-)+(?:4K|UHD|FHD|HD|SD|HEVC|H265|MULTI|MULTISUB|SUB|DUB|VOSTFR)\s*$/i;
 
 const YEAR_IN_NAME = /\(\s*(\d{4})\s*\)\s*$/;
+const fold = (name) => stripAccents(name).toLowerCase();
+const identities = new WeakMap();
 
 /**
  * A portal title reduced to what TMDB's title can also be reduced to: no
@@ -57,6 +59,31 @@ function yearOf(entry) {
   if (!found) return null;
   const fromName = Number(found[1]);
   return fromName >= 1900 && fromName <= 2100 ? fromName : null;
+}
+
+function titleIdentity(entry) {
+  const cached = identities.get(entry);
+  if (cached !== undefined) return cached;
+  const year = yearOf(entry);
+  const name = fold(entry.name).replace(TRAILING_YEAR, (suffix) =>
+    Number(YEAR_IN_NAME.exec(suffix)?.[1]) === year ? '' : suffix,
+  ).trim().replace(/\s+/g, ' ');
+  const key = name && entry.kind ? JSON.stringify([entry.kind, name, year]) : entry.key;
+  identities.set(entry, key);
+  return key;
+}
+
+function uniqueTitles(entries, limit, excluded = []) {
+  const seen = new Set(excluded);
+  const result = [];
+  for (const entry of entries) {
+    if (result.length >= limit) break;
+    const key = titleIdentity(entry);
+    if (key && seen.has(key)) continue;
+    if (key) seen.add(key);
+    result.push(entry);
+  }
+  return result;
 }
 
 /**
@@ -105,4 +132,4 @@ function matchToCatalog(tmdbItems, entries, kind) {
   return matched;
 }
 
-module.exports = { normalizeTitle, yearOf, matchToCatalog };
+module.exports = { fold, normalizeTitle, yearOf, titleIdentity, uniqueTitles, matchToCatalog };

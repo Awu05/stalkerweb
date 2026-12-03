@@ -19,7 +19,6 @@ export const ROW_TITLES = {
   trendingAnime: 'Trending Anime',
   topRated: 'Top Rated',
   recentlyAdded: 'Recently Added',
-  recentlyWatched: 'Recently Watched',
 }
 
 const ROW_IDS = Object.keys(ROW_TITLES)
@@ -75,8 +74,8 @@ export function toggleRow(order, id) {
 }
 
 /**
- * How Home opens an item: a watched entry follows its player link (as a
- * Recently watched entry does today); anything else opens as a title.
+ * How Home opens an item: a resume entry follows its player link, and
+ * anything else opens as a title.
  */
 export function openArgs(item) {
   return item?.params

@@ -5,22 +5,13 @@
 const { visibleVodCategories, isAllCategory } = require('../../lib/vodCategoryFilter');
 const { isAdult } = require('../../lib/exportFilter');
 const { screenshotUrlFor } = require('../../stalker/VodManager');
+const { fold, titleIdentity, uniqueTitles } = require('./titleMatch');
 
 const cache = new WeakMap();
 const emptyCatalog = { entries: [], byKey: new Map(), byTitle: new Map(), views: new Map() };
 const titleKeyOf = (kind, id) => kind + ':' + id;
 
 const ALL_IDS = new Set(['movies:all', 'series:all']);   // the "All" StalkerWeb adds to a tab (routes/vod.js)
-
-// Lower case, accents off: "Amélie" and "AMELIE" must find each other, and a
-// portal's mixed spellings should not split a search. Task 3 folds titles the
-// same way before matching them to TMDB.
-function fold(s) {
-  return String(s ?? '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase();
-}
 
 const isAll = (c) => isAllCategory({ id: c.categoryId, title: c.title }) || ALL_IDS.has(c.categoryId);
 
@@ -117,17 +108,19 @@ function visibleTo(entries, { hiddenCategories = new Set(), hiddenLanguages = ne
  */
 function searchCatalog(entries, q, limit = 100) {
   const needle = fold(q);
-  const starts = [];
-  const contains = [];
+  const starts = new Map();
+  const contains = new Map();
   for (const e of entries) {
     if (e.searchName.startsWith(needle)) {
-      starts.push(e);
-      if (starts.length === limit) break;
-    } else if (contains.length < limit && e.searchName.includes(needle)) {
-      contains.push(e);
+      const key = titleIdentity(e);
+      if (!starts.has(key)) starts.set(key, e);
+      if (starts.size === limit) break;
+    } else if (contains.size < limit && e.searchName.includes(needle)) {
+      const key = titleIdentity(e);
+      if (!contains.has(key)) contains.set(key, e);
     }
   }
-  return starts.concat(contains).slice(0, limit);
+  return uniqueTitles([...starts.values(), ...contains.values()], limit);
 }
 
 function visibleCatalog(store, filters) {
@@ -141,4 +134,4 @@ function visibleCatalog(store, filters) {
   return { ...index.views.get(key), byTitle: index.byTitle };
 }
 
-module.exports = { catalogIndex, visibleCatalog, visibleTo, searchCatalog, fold, titleKeyOf };
+module.exports = { catalogIndex, visibleCatalog, visibleTo, searchCatalog, titleKeyOf };

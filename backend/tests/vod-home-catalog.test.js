@@ -64,6 +64,17 @@ describe('visibleTo', () => {
 })
 
 describe('searchCatalog', () => {
+  it('ranks prefix matches before other matches and counts unique titles toward the limit', () => {
+    store.save('vod', '5', [
+      t('1', 'The Example'),
+      t('2', 'Example Again'),
+      t('3', 'Example Again (2020)'),
+      t('4', 'Example Today'),
+    ], 1, 'MOVIES')
+    const { entries } = catalogIndex(store)
+    expect(searchCatalog(entries, 'example', 2).map(e => e.id)).toEqual(['2', '4'])
+  })
+
   it('finds without accents or case, names starting with the query first', () => {
     store.save('vod', '5', [t('1', 'Le fabuleux destin d\'Amélie'), t('2', 'Amélie'), t('3', 'Heat')], 1, 'MOVIES')
     expect(searchCatalog(catalogIndex(store).entries, 'AMELIE').map((e) => e.id)).toEqual(['2', '1'])

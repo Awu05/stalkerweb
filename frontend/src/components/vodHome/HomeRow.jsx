@@ -6,8 +6,8 @@ import HomeTile from './HomeTile'
 
 // One Home row: a heading and a sideways strip of its titles. The row loads
 // its own items, so a slow or failed row never holds up the others; an empty
-// or failed row simply isn't shown.
-export default function HomeRow({ id, title, onOpenItem, onOpenHistory, onDownload, onSeeAll }) {
+// row isn't shown unless it still has something to offer (My List's See all).
+export default function HomeRow({ id, title, onOpenItem, onOpenHistory, onDownload, onSeeAll, showWhenEmpty }) {
   const [items, setItems] = useState(null)
   const [failed, setFailed] = useState(false)
   const stripRef = useRef(null)
@@ -64,20 +64,20 @@ export default function HomeRow({ id, title, onOpenItem, onOpenHistory, onDownlo
     )
   }
 
-  if (items.length === 0) return null
+  if (!items.length && !showWhenEmpty) return null
 
   return (
     <section aria-label={title}>
       <div className="flex items-baseline gap-3 mb-2">
         <h2 className="text-sm font-semibold text-[var(--color-text)]">{title}</h2>
-        {id === 'mylist' && onSeeAll && (
+        {onSeeAll && (
           <button type="button" onClick={onSeeAll} className="text-xs text-[var(--color-muted)] hover:text-[var(--color-text)]">
             See all
           </button>
         )}
       </div>
 
-      <div className="relative group">
+      {items.length > 0 && <div className="relative group">
         <div
           ref={stripRef}
           className="flex gap-3 overflow-x-auto scroll-smooth snap-x pt-1 pb-2 -mx-1 px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
@@ -109,7 +109,7 @@ export default function HomeRow({ id, title, onOpenItem, onOpenHistory, onDownlo
             <ChevronRight size={18} />
           </button>
         )}
-      </div>
+      </div>}
     </section>
   )
 }

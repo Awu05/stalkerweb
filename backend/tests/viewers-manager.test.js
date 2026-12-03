@@ -347,7 +347,7 @@ describe('home rows', () => {
     viewers.setFilters(v.id, { homeRows: [{ id: 'topRated', on: false }] })
     const saved = viewers.get(v.id).homeRows
     expect(saved[0]).toEqual({ id: 'topRated', on: false })
-    expect(saved.length).toBe(11)
+    expect(saved.length).toBe(10)
     expect(statusOf(() => viewers.setFilters(v.id, { homeRows: 'x' }))).toBe(400)
     expect(statusOf(() => viewers.setFilters(v.id, { homeRows: [{ id: 'continue', on: 'yes' }] }))).toBe(400)
   })

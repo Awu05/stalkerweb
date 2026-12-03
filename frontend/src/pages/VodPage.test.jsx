@@ -16,13 +16,14 @@ afterEach(() => {
   localStorage.clear()
 })
 
-it('opens completed-only My List from Home without loading library categories', async () => {
+it('opens completed-only My List from its row without loading library categories', async () => {
   const fetch = vi.fn(async (url) => {
     if (url === '/api/vod/watch') return Response.json({
       progress: [], history: [], watched: [],
       list: [{ id: '1', item: { id: '1', name: 'Completed movie', genres: [] }, completedAt: 1 }],
     })
-    if (url === '/api/vod/home') return Response.json({ rows: [] })
+    if (url === '/api/vod/home') return Response.json({ rows: [{ id: 'mylist', title: 'My List' }, { id: 'recentlyWatched', title: 'Recently Watched' }] })
+    if (url === '/api/vod/home/rows/mylist') return Response.json({ items: [] })
     if (url.startsWith('/api/vod/categories')) return Response.json({ categories: [] })
     throw new Error('Unexpected request ' + url)
   })
@@ -38,8 +39,9 @@ it('opens completed-only My List from Home without loading library categories', 
     )
   })
   const button = (text) => [...host.querySelectorAll('button')].find(el => el.textContent.trim() === text)
-  expect(fetch.mock.calls.map(([url]) => url).sort()).toEqual(['/api/vod/home', '/api/vod/watch'])
-  await act(async () => { button('My List').click() })
+  expect(fetch.mock.calls.map(([url]) => url).sort()).toEqual(['/api/vod/home', '/api/vod/home/rows/mylist', '/api/vod/watch'])
+  expect(button('My List')).toBeUndefined()
+  await act(async () => { button('See all').click() })
   expect(host.textContent).toContain('Completed movie')
   await act(async () => { button('Movies').click() })
   expect(fetch.mock.calls.some(([url]) => url.startsWith('/api/vod/categories'))).toBe(true)

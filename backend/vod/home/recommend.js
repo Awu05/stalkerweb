@@ -10,6 +10,7 @@
 // and the same answer on every device.
 
 const { titleKeyOf } = require('./catalog');
+const { titleIdentity, uniqueTitles } = require('./titleMatch');
 
 const titleIdOf = (key) => String(key).split(':')[0];
 const watchKind = (key) => String(key ?? '').includes(':') ? 'series' : 'movie';
@@ -103,8 +104,15 @@ const share = (map, key, max) => (!key || !max ? 0 : (map.get(key) ?? 0) / max);
  * with no taste match at all comes after every title that has one, so the row
  * is not padded with random titles ahead of the matches.
  */
-function recommend(entries, watch, byTitle, { limit = 40, only = () => true, nowYear = new Date().getFullYear() } = {}) {
+function recommend(entries, watch, byTitle, {
+  limit = 40, only = () => true, excluded = [], nowYear = new Date().getFullYear(),
+} = {}) {
   const seen = seenTitles(watch, byTitle);
+  const identities = new Set(excluded);
+  for (const key of seen) {
+    const entry = byTitle.get(key);
+    if (entry) identities.add(titleIdentity(entry));
+  }
   const taste = tasteOf(watch, byTitle);
   const candidates = entries
     .map((entry, index) => ({ entry, index }))
@@ -114,7 +122,7 @@ function recommend(entries, watch, byTitle, { limit = 40, only = () => true, now
     candidates.sort((a, b) => (b.entry.rating - a.entry.rating)
       || (Number(b.entry.year) - Number(a.entry.year))
       || (a.index - b.index));
-    return candidates.slice(0, limit).map(({ entry }) => entry);
+    return uniqueTitles(candidates.map(({ entry }) => entry), limit, identities);
   }
 
   const maxGenre = maxValue(taste.genres);
@@ -145,7 +153,7 @@ function recommend(entries, watch, byTitle, { limit = 40, only = () => true, now
       || (b.entry.rating - a.entry.rating)
       || (a.index - b.index);
   });
-  return scored.slice(0, limit).map(({ entry }) => entry);
+  return uniqueTitles(scored.map(({ entry }) => entry), limit, identities);
 }
 
 /**
