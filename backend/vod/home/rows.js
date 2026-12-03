@@ -223,24 +223,27 @@ function rankRow(id, ctx = {}, limit = ROW_PAGE_SIZE) {
   const tmdb = ctx.tmdbLists ?? null;
   const anilist = ctx.anilistLists ?? null;
   const watchCtx = { byTitle, visibleByKey, showAdult: ctx.showAdult };
-  // Anime comes from AniList; TMDB only fills in what AniList doesn't give.
-  // A title in both lists is one entry, never two.
   const aniMatches = (feed) => (anilist
     ? mixedMatches(entries, anilist[`anilist${feed}Movies`], anilist[`anilist${feed}Series`])
     : []);
   const tmdbAnime = () => (tmdb ? mixedMatches(entries, tmdb.animeMovies, tmdb.animeSeries) : []);
-  const distinct = (...lists) => uniqueTitles(lists.flat(), Infinity);
-  const rankedRecommendations = (size) => {
-    // AniList's popular anime join TMDB's popular titles as what to recommend from.
-    const matches = distinct(
-      tmdb ? mixedMatches(entries, tmdb.popularMovies, tmdb.popularSeries) : [],
-      aniMatches('Popular'),
-    );
-    if (matches.length) {
-      const ranked = recommend(matches, watch, byTitle, { limit: size });
-      if (ranked.length) return ranked;
+  const aniRecommendations = () => uniqueTitles([...aniMatches('Popular'), ...aniMatches('Trending')], Infinity);
+  const rankFeeds = (pools, size, excluded = []) => {
+    const picked = [];
+    for (const pool of pools) {
+      if (picked.length >= size) break;
+      if (!pool.length) continue;
+      picked.push(...recommend(pool, watch, byTitle, {
+        limit: size - picked.length,
+        excluded: [...excluded, ...picked.map(titleIdentity)],
+      }));
     }
-    return recommend(entries, watch, byTitle, { limit: size });
+    return picked;
+  };
+  const rankedRecommendations = (size, anime) => {
+    const popular = tmdb ? mixedMatches(entries, tmdb.popularMovies, tmdb.popularSeries) : [];
+    const ranked = rankFeeds([anime, popular], size);
+    return ranked.length ? ranked : recommend(entries, watch, byTitle, { limit: size });
   };
 
   switch (id) {
@@ -283,30 +286,20 @@ function rankRow(id, ctx = {}, limit = ROW_PAGE_SIZE) {
     }
 
     case 'recommended':
-      return rankedRecommendations(limit);
+      return rankedRecommendations(limit, aniRecommendations());
 
     case 'recommendedAnime': {
-      // From AniList's anime first; when there are not enough, TMDB's, each
-      // title once. The catalogue's own anime only when neither has any.
-      const fed = [distinct(aniMatches('Popular'), aniMatches('Trending')), tmdbAnime()];
-      const pools = fed.some((pool) => pool.length) ? fed : [entries.filter(isAnime)];
+      const anime = aniRecommendations();
+      const pools = [anime, tmdbAnime()];
       const generalEnabled = rowOrderOf(ctx.homeRows).some((row) => row.id === 'recommended' && row.on);
-      const excluded = generalEnabled
-        ? rankedRecommendations(ROW_PAGE_SIZE).map(titleIdentity)
-        : [];
-      // Recommended for You's own picks are left out; only when that leaves
-      // nothing do they come back.
+      const excluded = generalEnabled ? rankedRecommendations(ROW_PAGE_SIZE, anime).map(titleIdentity) : [];
+      let localAnime;
       for (const exclusions of excluded.length ? [excluded, []] : [[]]) {
-        const picked = [];
-        for (const pool of pools) {
-          if (picked.length >= limit) break;
-          if (!pool.length) continue;
-          picked.push(...recommend(pool, watch, byTitle, {
-            limit: limit - picked.length,
-            excluded: [...exclusions, ...picked.map(titleIdentity)],
-          }));
-        }
-        if (picked.length) return picked;
+        const ranked = rankFeeds(pools, limit, exclusions);
+        if (ranked.length) return ranked;
+        localAnime ??= entries.filter(isAnime);
+        const fallback = recommend(localAnime, watch, byTitle, { limit, excluded: exclusions });
+        if (fallback.length) return fallback;
       }
       return [];
     }

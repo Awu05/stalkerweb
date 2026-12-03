@@ -158,7 +158,29 @@ describe('rows', () => {
     expect(ids.slice().sort()).toEqual(['a', 'b', 't'])
     expect(new Set(ids).size).toBe(ids.length)
     expect(ids.indexOf('t')).toBe(2)                       // TMDB's extra comes after AniList's
-    expect(buildRow('recommended', c).map((i) => i.id)).toContain('a')   // a title only AniList lists can be recommended
+    expect(buildRow('recommended', c).map((i) => i.id)).toContain('a')
+  })
+
+  it('fills the general recommendations from AniList before higher-rated TMDB matches', () => {
+    const ani = E('ani', { name: 'AniList Pick', rating: 7 })
+    const trending = E('trend', { name: 'Trending Pick', rating: 6 })
+    const tmdb = E('tmdb', { name: 'TMDB Pick', rating: 9 })
+    const c = ctx([ani, trending, tmdb], {
+      anilistLists: { anilistPopularMovies: [{ title: ani.name }], anilistTrendingMovies: [{ title: trending.name }] },
+      tmdbLists: { popularMovies: [{ title: tmdb.name }, { title: ani.name }] },
+    })
+    expect(buildRow('recommended', c, { limit: 2 }).map((item) => item.id)).toEqual(['ani', 'trend'])
+    expect(buildRow('recommended', c).map((item) => item.id)).toEqual(['ani', 'trend', 'tmdb'])
+  })
+
+  it('recommends local anime when every feed match is already watched', () => {
+    const seen = E('seen', { name: 'Seen Anime', genres: ['Anime'] })
+    const unseen = E('unseen', { name: 'Unseen Anime', genres: ['Anime'] })
+    const c = ctx([seen, unseen], {
+      watch: W({ watched: [seen.id] }),
+      anilistLists: { anilistPopularMovies: [{ title: seen.name }] },
+    })
+    expect(buildRow('recommendedAnime', c).map((item) => item.id)).toEqual(['unseen'])
   })
 
   it('uses catalog recommendations when TMDB matches are exhausted', () => {
