@@ -15,7 +15,7 @@ const GuideManager   = require('../stalker/GuideManager');
 const VodManager     = require('../stalker/VodManager');
 const { VodListStore } = require('../vod/VodListStore');
 const path = require('path');
-const { createIdentity } = require('../stalker/identity');
+const { createIdentity, FINGERPRINT_FIELDS } = require('../stalker/identity');
 const { DEVICE_PROFILE } = require('../stalker/deviceProfile');
 const CacheManager = require('../cache/CacheManager');
 const log = require('../logger');
@@ -52,7 +52,7 @@ function normalizePortal(url) {
 // profiles' — never logged, never sent back).
 const CONNECTION_FIELDS = ['portal', 'mac', 'timezone', 'lang', 'login', 'password',
   'serial_number', 'device_id', 'device_id2', 'send_device_id', 'send_device_id2',
-  'signature', 'portal_signature', 'connection_timeout'];
+  'signature', 'portal_signature', 'connection_timeout', ...FINGERPRINT_FIELDS];
 
 function lastGoodFrom(body) {
   const kept = {};
@@ -139,6 +139,8 @@ module.exports = function authModule(appState, config, { connectOnce } = {}) {
       send_device_id2: send_device_id2 !== false,
       signature: signature || '',
       portal_signature: resolvedPortalSig,
+      // Per-profile device fingerprint (blank = the MAG250 defaults).
+      ...Object.fromEntries(FINGERPRINT_FIELDS.map((k) => [k, String(body[k] || '').trim()])),
     });
 
     const client = new StalkerClient();

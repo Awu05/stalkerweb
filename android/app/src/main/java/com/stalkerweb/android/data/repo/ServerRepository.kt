@@ -110,6 +110,16 @@ class ServerRepository(private val prefs: AppPrefs, private val apis: ApiProvide
                 sendDeviceId      = profile.sendDeviceId,
                 sendDeviceId2     = profile.sendDeviceId2,
                 connectionTimeout = profile.connectionTimeout,
+                userAgent         = profile.userAgent.orEmpty(),
+                xUserAgent        = profile.xUserAgent.orEmpty(),
+                stbVer            = profile.stbVer.orEmpty(),
+                stbType           = profile.stbType.orEmpty(),
+                hwVersion         = profile.hwVersion.orEmpty(),
+                imageVersion      = profile.imageVersion.orEmpty(),
+                adid              = profile.adid.orEmpty(),
+                prehash           = profile.prehash.orEmpty(),
+                hwVersion2        = profile.hwVersion2.orEmpty(),
+                metricsRandom     = profile.metricsRandom.orEmpty(),
             )
         )
         if (resp.success) setActiveProfile(profile.id)

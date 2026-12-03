@@ -30,7 +30,17 @@ function deriveHex(algo, ...parts) {
   return crypto.createHash(algo).update(parts.join('|')).digest('hex');
 }
 
+const DEFAULT_X_USER_AGENT = 'Model: MAG250; Link: WiFi';
+
 class StalkerClient {
+  // Device fingerprint: the profile's override when set, else the MAG250 default.
+  _userAgent()   { return (this.identity && this.identity.user_agent)   || STB_USER_AGENT; }
+  _xUserAgent()  { return (this.identity && this.identity.x_user_agent) || DEFAULT_X_USER_AGENT; }
+  _stbType()     { return (this.identity && this.identity.stb_type)     || 'MAG250'; }
+  _stbVer()      { return (this.identity && this.identity.stb_ver)      || STB_VERSION_STRING; }
+  _hwVersion()   { return (this.identity && this.identity.hw_version)   || '1.7-BD-00'; }
+  _imageVersion() { return (this.identity && this.identity.image_version) || '216'; }
+
   constructor() {
     this.identity = null;   // sc_identity_t
     this.endpoint = '';     // m_endpoint  → e.g. http://host/stalker_portal/server/load.php
@@ -116,7 +126,7 @@ class StalkerClient {
 
     try {
       const resp = await this.http.get(server, { 
-        headers: { 'User-Agent': STB_USER_AGENT, 'X-User-Agent': 'Model: MAG250; Link: WiFi' },
+        headers: { 'User-Agent': this._userAgent(), 'X-User-Agent': this._xUserAgent() },
         timeout: this.timeout,
         validateStatus: () => true 
       });
@@ -143,7 +153,7 @@ class StalkerClient {
     log.info(TAG, `Loading portal page to establish session: ${portalPageUrl}`);
     try {
       await this.http.get(portalPageUrl, {
-        headers: { 'User-Agent': STB_USER_AGENT, 'X-User-Agent': 'Model: MAG250; Link: WiFi' },
+        headers: { 'User-Agent': this._userAgent(), 'X-User-Agent': this._xUserAgent() },
         timeout: this.timeout,
         validateStatus: () => true
       });
@@ -306,9 +316,9 @@ class StalkerClient {
     const id = this.identity;
 
     const headers = {
-      'User-Agent':      STB_USER_AGENT,
+      'User-Agent':      this._userAgent(),
       'Referrer':        this.referer,            // STBemu sends both spellings
-      'X-User-Agent':    'Model: MAG250; Link: WiFi',
+      'X-User-Agent':    this._xUserAgent(),
       'Referer':         this.referer,
       'Accept':          '*/*',
       'Cache-Control':   'no-cache',
@@ -461,7 +471,7 @@ class StalkerClient {
     const metrics = JSON.stringify({
       mac:    id.mac,
       sn,
-      model:  'MAG250',
+      model:  this._stbType(),
       type:   'STB',
       uid,
       random: this.getMetricsRandom(),
@@ -471,14 +481,14 @@ class StalkerClient {
       type:             'stb',
       action:           'get_profile',
       hd:               '1',
-      ver:              STB_VERSION_STRING,
+      ver:              this._stbVer(),
       num_banks:        '2',          // STBemu sends 2
       sn,
-      stb_type:         'MAG250',
+      stb_type:         this._stbType(),
       client_type:      'STB',
-      image_version:    '216',
+      image_version:    this._imageVersion(),
       video_out:        'hdmi',
-      hw_version:       '1.7-BD-00',
+      hw_version:       this._hwVersion(),
       not_valid_token:  id.valid_token ? '0' : '1',
       auth_second_step: authSecondStep ? '1' : '0',
       metrics,

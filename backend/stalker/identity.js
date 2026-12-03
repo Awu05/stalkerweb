@@ -37,6 +37,15 @@ function createIdentity(overrides = {}) {
     prehash: '',          // sent on handshake + get_profile (anti-clone hash)
     hw_version_2: '',     // secondary hw hash sent on get_profile
     metrics_random: '',   // "random" field inside the get_profile metrics JSON
+    // Per-device overrides for boxes that are not an STBemu MAG250 (e.g. an
+    // Aceecon π+). Blank = the MAG250 default StalkerClient sends. Paste the
+    // values captured from the real box for an exact match.
+    user_agent: '',       // User-Agent header
+    x_user_agent: '',     // X-User-Agent header ("Model: ...; Link: ...")
+    stb_ver: '',          // `ver` param of get_profile (firmware version string)
+    stb_type: '',         // stb_type param + metrics "model"
+    hw_version: '',       // hw_version param
+    image_version: '',    // image_version param
     ...overrides,
   };
 }
@@ -55,4 +64,9 @@ const STB_VERSION_STRING =
   'STB API version: 146; ' +
   'Player Engine version: 0x588';
 
-module.exports = { createIdentity, STB_VERSION_STRING };
+// The fields above a profile can set (all optional). Shared by the connect
+// route so a profile's values reach the identity and survive a wake reconnect.
+const FINGERPRINT_FIELDS = ['user_agent', 'x_user_agent', 'stb_ver', 'stb_type',
+  'hw_version', 'image_version', 'adid', 'prehash', 'hw_version_2', 'metrics_random'];
+
+module.exports = { createIdentity, STB_VERSION_STRING, FINGERPRINT_FIELDS };

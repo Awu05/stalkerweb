@@ -82,6 +82,18 @@ class CopyConnectionsTest {
         assertFalse(bare.containsKey("stb_model"))
     }
 
+    @Test fun `the device fingerprint of a connection comes across too`() {
+        val moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
+        val profiles = moshi.adapter(Profile::class.java)
+        val asMap = moshi.adapter(Map::class.java)
+        val p = profiles.fromJson("""{"id":"p1","portal":"http://a.tv/c/","mac":"00:1A:79:00:00:01","x_user_agent":"Model: pi+; Link: Ethernet","stb_ver":"1.00.51","hw_version_2":"abc"}""")!!
+        val sent = asMap.fromJson(profiles.toJson(forCopy(p)))!!
+        assertEquals("Model: pi+; Link: Ethernet", sent["x_user_agent"])
+        assertEquals("1.00.51", sent["stb_ver"])
+        assertEquals("abc", sent["hw_version_2"])
+        assertFalse(sent.containsKey("user_agent"))
+    }
+
     @Test fun `one already here is said in the singular`() {
         assertEquals("Nothing to copy: it's already here.", copyResultMessage(CopyOutcome(0, 1)))
     }

@@ -400,6 +400,31 @@ function ProfileSheet({ initial, onSave, onClose }) {
                     onChange={set('custom_firmware')} className="font-mono text-xs" />
                 </Field>
               )}
+
+              {/* Real-box fingerprint — blank sends the MAG250 defaults */}
+              <div className="pt-1 border-t border-[var(--color-border)] space-y-3">
+                <p className="text-xs text-[var(--color-muted)]">
+                  Device fingerprint for a box that isn't a MAG250 (e.g. Aceecon π+). Leave blank for the MAG250 defaults;
+                  otherwise copy each value from a capture of the box's own portal requests.
+                </p>
+                {[
+                  ['user_agent', 'User-Agent', 'Mozilla/5.0 (…)'],
+                  ['x_user_agent', 'X-User-Agent', 'Model: π+; Link: Ethernet'],
+                  ['stb_ver', 'Version string (ver)', 'ImageDescription: …; PORTAL version: …'],
+                  ['stb_type', 'STB type / model', 'π+'],
+                  ['hw_version', 'HW version', '1.00.00'],
+                  ['image_version', 'Image version', ''],
+                  ['hw_version_2', 'HW version 2', ''],
+                  ['prehash', 'Prehash', ''],
+                  ['adid', 'Ad ID', ''],
+                  ['metrics_random', 'Metrics random', ''],
+                ].map(([key, label, ph]) => (
+                  <Field key={key} label={label} id={`prof-fp-${key}`}>
+                    <Input id={`prof-fp-${key}`} placeholder={ph} value={form[key] || ''}
+                      onChange={set(key)} className="font-mono text-xs" />
+                  </Field>
+                ))}
+              </div>
             </div>
           )}
 
