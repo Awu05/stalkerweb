@@ -11,11 +11,10 @@ export const VIEWER_GONE = 'sw:viewer-gone'
 // while asleep, App checks the status again so the badge follows the wake.
 export const REQUEST_DONE = 'sw:request-done'
 
-async function _fetch(path, opts = {}) {
+async function _fetch(path, opts = {}, viewer = getViewerId()) {
   const controller = new AbortController()
   const id = setTimeout(() => controller.abort(), TIMEOUT_MS)
   try {
-    const viewer = getViewerId()
     const headers = viewer ? { ...opts.headers, 'X-Viewer': viewer } : opts.headers
     const r = await fetch(BASE + path, { ...opts, headers, signal: controller.signal })
     if (!r.ok) {
@@ -37,8 +36,8 @@ async function _fetch(path, opts = {}) {
 // app — the one rule for that: it goes with X-Background: 1 and never wakes the
 // server's portal session (asleep after the idle timeout, backend
 // middleware/session.js). Every interval and polling loop passes it.
-async function _get(path, { background = false } = {}) {
-  return _fetch(path, background ? { headers: { 'X-Background': '1' } } : {})
+async function _get(path, { background = false, viewer } = {}) {
+  return _fetch(path, background ? { headers: { 'X-Background': '1' } } : {}, viewer)
 }
 
 async function _post(path, body) {
@@ -49,12 +48,12 @@ async function _post(path, body) {
   })
 }
 
-async function _put(path, body) {
+async function _put(path, body, viewer) {
   return _fetch(path, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
-  })
+  }, viewer)
 }
 
 async function _delete(path) {
@@ -98,8 +97,8 @@ export const createViewer  = (body) => _post('/viewers', body)
 export const updateViewer  = (id, body) => _put(`/viewers/${encodeURIComponent(id)}`, body)
 export const deleteViewer  = (id) => _delete(`/viewers/${encodeURIComponent(id)}`)
 export const makeViewerAdmin = (id) => _put(`/viewers/${encodeURIComponent(id)}/admin`, {})
-export const getMyViewer   = () => _get('/viewers/me')
-export const saveMyFilters = (body) => _put('/viewers/me/filters', body)
+export const getMyViewer   = (viewer) => _get('/viewers/me', { viewer })
+export const saveMyFilters = (body, viewer) => _put('/viewers/me/filters', body, viewer)
 
 // ── Profiles ──────────────────────────────────────────────────────────────
 // Server-side portal connection profiles — same list on every browser/device
@@ -227,10 +226,10 @@ export const retryVodCache     = () => _post('/vod/cache/retry', {})
 
 // VOD Home: the viewer's rows, one row's items, a Home search, and whether
 // TMDB is set up (backend routes/vodHome.js).
-export const getVodHome     = ()      => _get('/vod/home')
-export const getVodHomeRow  = (id)    => _get(`/vod/home/rows/${encodeURIComponent(id)}`)
-export const searchVodHome  = (q)     => _get(`/vod/home/search?q=${encodeURIComponent(q)}`)
-export const getTmdbStatus  = ()      => _get('/vod/home/tmdb')
+export const getVodHome     = ()      => _get('/vod/home', { background: true })
+export const getVodHomeRow  = (id)    => _get(`/vod/home/rows/${encodeURIComponent(id)}`, { background: true })
+export const searchVodHome  = (q)     => _get(`/vod/home/search?q=${encodeURIComponent(q)}`, { background: true })
+export const getTmdbStatus  = ()      => _get('/vod/home/tmdb', { background: true })
 
 export const getVodCategories = (type = 'vod') =>
   _get(`/vod/categories?type=${type}`)

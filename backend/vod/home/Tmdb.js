@@ -1,15 +1,9 @@
 'use strict';
 
-// TMDB's trending and anime lists for VOD Home (vod/home/rows.js), fetched
-// once a day and kept on disk, so Home answers instantly — and while the
-// portal is asleep — without asking TMDB on every request. Only these four
-// lists and a key check are ever requested; nothing about viewers is sent.
-//
-// TMDB takes either a v3 key (in the query) or a v4 read access token (a
-// bearer header); Settings accepts both, and the key's last characters are
-// kept with the cache so a changed key never reuses the old one's lists.
+// TMDB lists and status, cached by credential. Requests carry no viewer data.
 
 const fs = require('fs');
+const { createHash } = require('crypto');
 const path = require('path');
 const { writeJsonAtomic } = require('../../lib/jsonFile');
 const log = require('../../logger');
@@ -17,6 +11,7 @@ const log = require('../../logger');
 const TAG = 'tmdb';
 const TIMEOUT_MS = 10000;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const CHECK_MS = 10 * 60 * 1000;
 const RETRY_MS = 60 * 60 * 1000;   // a failed refresh waits this long
 
 const TMDB_BASE = 'https://api.themoviedb.org/3';
@@ -51,8 +46,7 @@ class Tmdb {
     this._fetch = fetch;
     this._now = now;
     this._log = logger;
-    this._pending = null;      // the refresh under way, which others await
-    this._failedAt = null;     // when the last refresh failed
+    this._state = null;
   }
 
   _keyValue() {
@@ -80,8 +74,9 @@ class Tmdb {
       const sep = listPath.includes('?') ? '&' : '?';
       const r = await this._get(`${listPath}${sep}page=${page}`, key);
       if (!r.ok) throw new Error(`TMDB answered ${r.status} for ${listPath}.`);
-      const body = await r.json().catch(() => null);
-      items.push(...mapped(body?.results));
+      const body = await r.json();
+      if (!Array.isArray(body?.results)) throw new Error('TMDB returned an invalid list.');
+      items.push(...mapped(body.results));
     }
     return items;
   }
@@ -95,54 +90,69 @@ class Tmdb {
     }
   }
 
-  async _refresh() {
-    const key = this._keyValue();
-    const now = this._now();
-    const keyHint = key.slice(-4);
-    const cached = this._cached();
-    if (cached && now - cached.at < DAY_MS && cached.keyHint === keyHint) return cached.lists;
-    // A refresh that just failed is not tried again for an hour; the previous
-    // lists, if any, still answer the request.
-    if (this._failedAt !== null && now - this._failedAt < RETRY_MS) return cached?.lists ?? null;
+  _forKey(key) {
+    const fingerprint = createHash('sha256').update(key).digest('hex');
+    if (this._state?.fingerprint !== fingerprint) {
+      const disk = this._cached();
+      this._state = { fingerprint, cached: disk?.fingerprint === fingerprint ? disk : null };
+    }
+    return this._state;
+  }
+
+  async _refresh(key, state, now) {
     try {
       const lists = Object.fromEntries(await Promise.all(
-        LISTS.map(async (l) => [l.key, await this._list(l, key)]),
+        LISTS.map(async (list) => [list.key, await this._list(list, key)]),
       ));
+      if (this._keyValue() !== key || this._state !== state) return null;
+      state.cached = { at: now, fingerprint: state.fingerprint, lists };
+      state.failedAt = null;
       try {
         fs.mkdirSync(path.dirname(this.file), { recursive: true });
-        writeJsonAtomic(this.file, { at: now, keyHint, lists });
+        writeJsonAtomic(this.file, state.cached);
       } catch (e) {
-        // The lists are still good for this run; only the next start refetches.
-        this._log.warn(TAG, `couldn't save the lists: ${e.message}`);
+        this._log.warn(TAG, "could not save the lists: " + e.message);
       }
-      this._failedAt = null;
       return lists;
     } catch (e) {
-      this._failedAt = now;
-      this._log.warn(TAG, `couldn't refresh the lists: ${e.message}`);
-      return cached?.lists ?? null;
+      state.failedAt = this._now();
+      this._log.warn(TAG, "could not refresh the lists: " + e.message);
+      return this._keyValue() === key ? state.cached?.lists ?? null : null;
     }
   }
 
-  /** The four lists, refreshed at most once a day; null without a key. */
   async lists() {
-    if (!this.configured()) return null;
-    if (!this._pending) {
-      this._pending = this._refresh().finally(() => { this._pending = null; });
-    }
-    return this._pending;
+    const key = this._keyValue();
+    if (!key) return null;
+    const state = this._forKey(key);
+    const now = this._now();
+    if (state.cached && now - state.cached.at < DAY_MS) return state.cached.lists;
+    if (state.failedAt != null && now - state.failedAt < RETRY_MS) return state.cached?.lists ?? null;
+    state.pending ??= this._refresh(key, state, now).finally(() => { state.pending = null; });
+    return state.pending;
   }
 
-  /** Whether TMDB accepts the saved key: { ok: true } or { ok: false, error }. */
   async check() {
     const key = this._keyValue();
     if (!key) return { ok: false, error: 'No TMDB key set.' };
+    const state = this._forKey(key);
+    const now = this._now();
+    if (state.checked && now - state.checked.at < CHECK_MS) return state.checked.answer;
+    state.checking ??= this._check(key).then((answer) => {
+      state.checked = { at: this._now(), answer };
+      return answer;
+    }).finally(() => { state.checking = null; });
+    const answer = await state.checking;
+    return this._keyValue() === key ? answer : this.check();
+  }
+
+  async _check(key) {
     try {
       const r = await this._get('/configuration', key);
       if (r.ok) return { ok: true };
-      return { ok: false, error: `TMDB refused the key (HTTP ${r.status}).` };
-    } catch (e) {
-      return { ok: false, error: e.message };
+      return { ok: false, error: "TMDB refused the key (HTTP " + r.status + ")." };
+    } catch {
+      return { ok: false, error: 'Could not reach TMDB.' };
     }
   }
 }

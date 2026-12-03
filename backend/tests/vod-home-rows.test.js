@@ -5,7 +5,7 @@ const { ROWS, rowOrderOf, rowsAvailable, buildRow } = require('../vod/home/rows.
 
 const E = (id, o = {}) => ({ key: `vod:${id}`, id, type: 'vod', kind: 'movie', isSeries: false, name: id, year: '2020', genres: [], director: '', actors: '', rating: 0, added: '', categoryKey: 'vod:1', categoryTitle: 'MOVIES', episodes: [], screenshotUrl: null, ...o })
 const W = (o = {}) => ({ progress: [], history: [], watched: [], watchedEpisodes: [], list: [], ...o })
-const ctx = (entries, o = {}) => ({ entries, byId: new Map(entries.map((e) => [e.id, e])), visibleIds: new Set(entries.map((e) => e.id)), watch: W(), tmdbLists: null, newEpisodes: [], ...o })
+const ctx = (entries, o = {}) => ({ entries, watch: W(), tmdbLists: null, newEpisodes: [], ...o })
 
 describe('row order', () => {
   it('defaults to every row on, in order', () => {
@@ -38,10 +38,19 @@ describe('rows', () => {
     const shown = E('1', { rating: 8, name: 'Heat', year: '1995' })
     const hidden = E('2', { rating: 9, name: 'Dark', year: '2017', kind: 'series', categoryTitle: 'HIDDEN' })
     const all = [shown, hidden]
-    const c = { ...ctx([shown]), byId: new Map(all.map((e) => [e.id, e])),
+    const c = { ...ctx([shown]), byTitle: new Map(all.map((e) => [e.kind + ':' + e.id, e])),
       tmdbLists: { trendingMovies: [{ title: 'Heat', year: 1995 }], trendingSeries: [{ title: 'Dark', year: 2017 }], animeMovies: [], animeSeries: [] },
-      watch: W({ list: [{ id: '2', item: { id: '2', name: 'Dark' } }] }) }
+      watch: W({ list: [{ id: '2', item: { id: '2', name: 'Dark', isSeries: true } }] }) }
     for (const id of ROWS.map((r) => r.id)) expect(buildRow(id, c).some((i) => i.id === '2')).toBe(false)
+  })
+
+  it('looks up and filters a saved title by kind when provider ids overlap', () => {
+    const movie = E('7', { name: 'Movie' })
+    const show = E('7', { key: 'series:7', kind: 'series', isSeries: true, name: 'Show' })
+    const watch = W({ list: [{ id: movie.id, item: movie }] })
+    expect(buildRow('mylist', ctx([movie, show], { watch })).map(item => item.name)).toEqual(['Movie'])
+    const byTitle = new Map([['movie:7', movie], ['series:7', show]])
+    expect(buildRow('mylist', ctx([show], { byTitle, watch }))).toEqual([])
   })
 
   it('top rated is 7 and up, finished ones out, newer first on ties', () => {

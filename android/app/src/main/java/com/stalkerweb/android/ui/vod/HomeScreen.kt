@@ -91,8 +91,13 @@ fun HomeScreen(
                 state.search,
                 { q -> view = "rows"; onSearch(q) },
                 "Search.",
-                Modifier.fillMaxWidth(),
+                Modifier.weight(1f),
             )
+            if (state.search.trim().length < 2 && view == "rows") {
+                TextButton(onClick = { view = "mylist" }, modifier = Modifier.tvFocus(RoundedCornerShape(8.dp))) {
+                    Text("My List")
+                }
+            }
         }
         val q = state.search.trim()
         val error = state.error
@@ -101,6 +106,10 @@ fun HomeScreen(
             val tileWidth = sizes.rowDp.dp
             when {
                 // Searching: results replace the rows (and My List), as on the web.
+                q.length >= 2 && state.searchError != null -> Column(Modifier.padding(16.dp)) {
+                    Text(state.searchError, color = SwColors.Live)
+                    TextButton(onClick = { onSearch(state.search) }) { Text("Retry") }
+                }
                 q.length >= 2 -> SearchResults(state.results, sizes.columns, onOpen)
                 view == "mylist" -> Column(Modifier.fillMaxSize()) {
                     Row(
@@ -126,13 +135,14 @@ fun HomeScreen(
                     Text(error, color = SwColors.Muted)
                     TextButton(onClick = onLoad) { Text("Retry") }
                 }
-                else -> HomeRowsList(state, tileWidth, firstLoaded?.id, firstFocus, onOpen) { view = "mylist" }
+                state.rows.isEmpty() -> EmptyState(Icons.Default.Movie, "No Home rows are enabled.")
+                else -> HomeRowsList(state, tileWidth, firstLoaded?.id, firstFocus, onOpen, onLoad) { view = "mylist" }
             }
         }
     }
 }
 
-/** The rows, in the viewer's order; a row still loading shows grey boxes, a failed or empty one nothing. */
+/** The rows, in the viewer's order; a row still loading shows grey boxes, failed rows offer a retry. */
 @Composable
 private fun HomeRowsList(
     state: HomeState,
@@ -140,6 +150,7 @@ private fun HomeRowsList(
     firstRowId: String?,
     firstFocus: FocusRequester,
     onOpen: (HomeItem) -> Unit,
+    onRetry: () -> Unit,
     onSeeAllMyList: () -> Unit,
 ) {
     LazyColumn(
@@ -157,7 +168,13 @@ private fun HomeRowsList(
                         onSeeAll = if (row.id == "mylist") onSeeAllMyList else null,
                     )
                 }
-                RowLoad.Failed -> Unit
+                RowLoad.Failed -> Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Could not load " + row.title, color = SwColors.Live, modifier = Modifier.weight(1f))
+                    TextButton(onClick = onRetry) { Text("Retry") }
+                }
             }
         }
     }

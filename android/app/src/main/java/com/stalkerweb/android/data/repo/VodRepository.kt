@@ -16,7 +16,7 @@ import com.stalkerweb.android.data.api.VodSeason
 class VodRepository(private val apis: ApiProvider, private val links: MediaLinks) {
 
     suspend fun getVodCategories(type: String): List<VodCategory> =
-        runCatching { apis.get().getVodCategories(type).categories }.getOrDefault(emptyList())
+        apis.get().getVodCategories(type).categories
 
     suspend fun getVodItems(type: String, category: String, page: Int, search: String, sort: String = "name"): VodItemsResponse {
         val resp = apis.get().getVodItems(type, category, page, search, sort)
@@ -29,21 +29,15 @@ class VodRepository(private val apis: ApiProvider, private val links: MediaLinks
         return resp.copy(items = resp.items.map { it.copy(screenshotUrl = links.absoluteImage(it.screenshotUrl)) })
     }
 
-    /** Home's rows, in the viewer's own order (empty when they couldn't be read). */
-    suspend fun home(): List<HomeRowRef> =
-        runCatching { apis.get().getVodHome(background(true)).rows }.getOrDefault(emptyList())
+    suspend fun home(): List<HomeRowRef> = apis.get().getVodHome(background(true)).rows
 
-    /** One Home row's titles (at most 40), posters made absolute like the grid's. */
     suspend fun homeRow(id: String): List<HomeItem> =
-        runCatching {
-            apis.get().getVodHomeRow(id, background(true)).items.map { it.copy(screenshotUrl = links.absoluteImage(it.screenshotUrl)) }
-        }.getOrDefault(emptyList())
+        apis.get().getVodHomeRow(id, background(true)).items.map(::homePoster)
 
-    /** Home's search: names in the viewer's visible catalogue. */
     suspend fun searchHome(q: String): List<HomeItem> =
-        runCatching {
-            apis.get().searchVodHome(q, background(true)).items.map { it.copy(screenshotUrl = links.absoluteImage(it.screenshotUrl)) }
-        }.getOrDefault(emptyList())
+        apis.get().searchVodHome(q, background(true)).items.map(::homePoster)
+
+    private fun homePoster(item: HomeItem): HomeItem = item.copy(screenshotUrl = links.absoluteImage(item.screenshotUrl))
 
     /** What can be skipped in a movie or episode; null when the server couldn't say. */
     suspend fun skipParts(p: PlayerParams): SkipResponse? = runCatching {

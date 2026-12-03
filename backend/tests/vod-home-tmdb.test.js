@@ -64,6 +64,22 @@ describe('Tmdb', () => {
     expect((await make().lists()).trendingMovies[0].title).toBe('Heat')
   })
 
+  it('refreshes lists and status when a replacement key shares the first key suffix', async () => {
+    let key = 'bad-1234'
+    const tmdb = new Tmdb({ file: path.join(dir, 'tmdb.json'), key: () => key, fetch: fakeFetch, now: () => clock })
+    fail = true
+    expect(await tmdb.lists()).toBeNull()
+    expect((await tmdb.check()).ok).toBe(false)
+    key = 'good-1234'
+    fail = false
+    expect((await tmdb.lists()).trendingMovies[0].title).toBe('Heat')
+    expect(await tmdb.check()).toEqual({ ok: true })
+    key = 'third-1234'
+    fail = true
+    expect(await tmdb.lists()).toBeNull()
+    expect((await tmdb.check()).ok).toBe(false)
+  })
+
   it('check says whether TMDB accepts the key', async () => {
     expect(await make().check()).toEqual({ ok: true })
     fail = true

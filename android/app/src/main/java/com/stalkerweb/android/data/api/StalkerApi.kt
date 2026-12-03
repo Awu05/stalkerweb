@@ -146,7 +146,7 @@ interface StalkerApi {
     suspend fun getTmdbStatus(): TmdbStatus
 
     @PUT("api/viewers/me/filters")
-    suspend fun saveHomeRows(@Body body: HomeRowsRequest): ViewerDetails
+    suspend fun saveHomeRows(@Header("X-Viewer") viewerId: String, @Body body: HomeRowsRequest): ViewerDetails
 
     @GET("api/vod/categories")
     suspend fun getVodCategories(@Query("type") type: String): VodCategoriesResponse

@@ -4,10 +4,11 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 
 vi.mock('../stalkerApi', () => ({
-  getMyViewer: vi.fn(async () => ({ id: 'v', homeRows: [{ id: 'continue', on: true }, { id: 'mylist', on: true }] })),
+  getMyViewer: vi.fn(async (id) => ({ id, homeRows: [{ id: 'continue', on: true }, { id: 'mylist', on: true }] })),
   saveMyFilters: vi.fn(async () => ({})),
 }))
-vi.mock('@/lib/appContext', () => ({ useApp: () => ({ viewer: { id: 'v' } }) }))
+const active = vi.hoisted(() => ({ id: 'v' }))
+vi.mock('@/lib/appContext', () => ({ useApp: () => ({ viewer: { id: active.id } }) }))
 
 import HomeRowsSettings from './HomeRowsSettings'
 import { saveMyFilters } from '../stalkerApi'
@@ -22,7 +23,7 @@ async function mount() {
   await act(async () => { root.render(<HomeRowsSettings />) })
   return host
 }
-afterEach(() => { act(() => root.unmount()); host.remove(); vi.clearAllMocks() })
+afterEach(() => { act(() => root.unmount()); host.remove(); vi.clearAllMocks(); active.id = 'v' })
 
 const btn = (label) => host.querySelector(`[aria-label="${label}"]`)
 
@@ -36,6 +37,20 @@ describe('HomeRowsSettings', () => {
     expect(order[0]).toEqual({ id: 'mylist', on: true })
     expect(order[1]).toEqual({ id: 'continue', on: true })
     expect(order).toHaveLength(11)
+  })
+
+  it('keeps queued edits attached to the viewer who made them', async () => {
+    await mount()
+    let finish
+    saveMyFilters.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    await act(async () => { btn('Show Continue Watching').click() })
+    await act(async () => { btn('Show My List').click() })
+    expect(saveMyFilters).toHaveBeenCalledTimes(1)
+    active.id = 'other'
+    await act(async () => { root.render(<HomeRowsSettings />) })
+    await act(async () => { finish({}) })
+    expect(saveMyFilters.mock.calls.map(([, viewerId]) => viewerId)).toEqual(['v', 'v'])
+    expect(btn('Show My List').getAttribute('aria-checked')).toBe('true')
   })
 
   it('the switch turns a row off and saves', async () => {

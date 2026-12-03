@@ -1,19 +1,14 @@
 'use strict';
 
-// The whole saved catalogue as one index, for VOD Home (routes/vodHome).
-//
-// Every row and Home search starts from this: all titles of every saved
-// category, each once, with the poster URL already resolved so Home answers
-// from disk while the portal is asleep. It is built on first use and kept
-// until a list is saved again — a save replaces meta.counts, which is the
-// cache's identity token, so a refresh from the portal shows up at once
-// without re-reading tens of thousands of titles on every request.
+// The saved catalogue and its filtered views, cached until metadata changes.
 
 const { visibleVodCategories, isAllCategory } = require('../../lib/vodCategoryFilter');
 const { isAdult } = require('../../lib/exportFilter');
 const { screenshotUrlFor } = require('../../stalker/VodManager');
 
-const cache = new WeakMap();   // store → { counts, entries }
+const cache = new WeakMap();
+const emptyCatalog = { entries: [], byKey: new Map(), byTitle: new Map(), views: new Map() };
+const titleKeyOf = (kind, id) => kind + ':' + id;
 
 const ALL_IDS = new Set(['movies:all', 'series:all']);   // the "All" StalkerWeb adds to a tab (routes/vod.js)
 
@@ -37,6 +32,7 @@ function entryOf(item, type, category, basePath) {
     type,
     kind,
     name: item.name ?? '',
+    searchName: fold(item.name),
     year: item.year ?? '',
     genres: Array.isArray(item.genres) ? item.genres : [],
     director: item.director ?? '',
@@ -64,11 +60,11 @@ function entryOf(item, type, category, basePath) {
  * hides it (titles that exist only in "All" carry "All" and are dropped with
  * it when the viewer hides anything — lib/vodCategoryFilter.js).
  */
-function catalogOf(store) {
-  if (!store) return [];
+function catalogIndex(store) {
+  if (!store) return emptyCatalog;
   const meta = store._meta();
   const cached = cache.get(store);
-  if (cached && cached.counts === meta.counts) return cached.entries;
+  if (cached?.meta === meta) return cached;
 
   const categories = store.savedCategories();
   const basePath = store.basePath();
@@ -86,19 +82,30 @@ function catalogOf(store) {
   for (const c of categories) if (!isAll(c)) add(c);
   for (const c of categories) if (isAll(c)) add(c);
 
-  cache.set(store, { counts: meta.counts, entries });
-  return entries;
+  const byKey = new Map(entries.map((entry) => [entry.key, entry]));
+  const byTitle = new Map();
+  for (const entry of entries) {
+    const key = titleKeyOf(entry.kind, entry.id);
+    if (!byTitle.has(key)) byTitle.set(key, entry);
+  }
+  const index = { meta, entries, byKey, byTitle, views: new Map() };
+  cache.set(store, index);
+  return index;
 }
 
-// No saved title means an older list, or the portal's "All": there is no
-// category name to hide, so the title stays (the category-list rule).
-const categoryShown = (e, hiddenCategories, hiddenLanguages) => e.categoryTitle === null
-  || visibleVodCategories([{ id: e.categoryId, title: e.categoryTitle }], { hiddenCategories, hiddenLanguages }).length === 1;
+function categoryShown(entry, filters) {
+  if (!filters.hiddenCategories.size && !filters.hiddenLanguages.size) return true;
+  if (!entry.categoryTitle || isAll({ categoryId: entry.categoryId, title: entry.categoryTitle })) return false;
+  return visibleVodCategories([{ id: entry.categoryId, title: entry.categoryTitle }], filters).length > 0;
+}
 
 /** The entries one viewer may see (Settings → hidden categories/languages, Show Adult). */
 function visibleTo(entries, { hiddenCategories = new Set(), hiddenLanguages = new Set(), showAdult = false } = {}) {
+  const filters = { hiddenCategories, hiddenLanguages };
+  const shown = new Map();
   return entries.filter((e) => {
-    if (!categoryShown(e, hiddenCategories, hiddenLanguages)) return false;
+    if (!shown.has(e.categoryKey)) shown.set(e.categoryKey, categoryShown(e, filters));
+    if (!shown.get(e.categoryKey)) return false;
     return showAdult || (!isAdult(e.categoryTitle) && !isAdult(e.name));
   });
 }
@@ -113,11 +120,25 @@ function searchCatalog(entries, q, limit = 100) {
   const starts = [];
   const contains = [];
   for (const e of entries) {
-    const name = fold(e.name);
-    if (!name.includes(needle)) continue;
-    (name.startsWith(needle) ? starts : contains).push(e);
+    if (e.searchName.startsWith(needle)) {
+      starts.push(e);
+      if (starts.length === limit) break;
+    } else if (contains.length < limit && e.searchName.includes(needle)) {
+      contains.push(e);
+    }
   }
   return starts.concat(contains).slice(0, limit);
 }
 
-module.exports = { catalogOf, visibleTo, searchCatalog, fold };
+function visibleCatalog(store, filters) {
+  const index = catalogIndex(store);
+  const key = JSON.stringify([filters.showAdult, [...filters.hiddenCategories].sort(), [...filters.hiddenLanguages].sort()]);
+  if (!index.views.has(key)) {
+    if (index.views.size >= 8) index.views.delete(index.views.keys().next().value);
+    const entries = visibleTo(index.entries, filters);
+    index.views.set(key, { entries, visibleKeys: new Set(entries.map((entry) => entry.key)) });
+  }
+  return { ...index.views.get(key), byTitle: index.byTitle };
+}
+
+module.exports = { catalogIndex, visibleCatalog, visibleTo, searchCatalog, fold, titleKeyOf };

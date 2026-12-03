@@ -10,7 +10,9 @@
 // a title the catalogue knows but the viewer hid is dropped. TMDB rows only
 // exist while there is a TMDB key.
 
-const { titleIdOf, tasteOf, recommend, isAnime } = require('./recommend');
+const { titleIdOf, watchKind, listKind, watchedTitles, recommend, isAnime } = require('./recommend');
+const { titleKeyOf } = require('./catalog');
+const { isAdult } = require('../../lib/exportFilter');
 const { matchToCatalog } = require('./titleMatch');
 
 const MAX_ITEMS = 40;   // what one row may send; the apps scroll a strip
@@ -66,9 +68,9 @@ function rowsAvailable(ctx = {}) {
   return ids;
 }
 
-// A title the catalogue does not know is kept (there is nothing to hide);
-// one it knows is shown only when the viewer's filters let it through.
-const watchTitleVisible = (id, byId, visibleIds) => !byId.has(String(id)) || visibleIds.has(String(id));
+function entryVisible(entry, name, { visibleKeys, showAdult }) {
+  return entry ? visibleKeys.has(entry.key) : showAdult || !isAdult(name);
+}
 
 /**
  * The Home item's fields, copied from a catalogue entry (or a watch entry when
@@ -125,11 +127,13 @@ function minutesLeft(position, duration) {
 }
 
 /** One Continue Watching item: the catalogue's title when known, else the progress entry. */
-function continueItem(p, { byId = new Map(), visibleIds = new Set() } = {}) {
+function continueItem(p, ctx) {
   const titleId = titleIdOf(p.key);
-  if (!watchTitleVisible(titleId, byId, visibleIds)) return null;
-  const episode = String(p.key).includes(':');
-  const entry = byId.get(titleId) ?? {
+  const kind = watchKind(p.key);
+  const episode = kind === 'series';
+  const known = ctx.byTitle.get(titleKeyOf(kind, titleId));
+  if (!entryVisible(known, p.title, ctx)) return null;
+  const entry = known ?? {
     key: `progress:${p.key}`,
     id: titleId,
     type: 'vod',
@@ -161,16 +165,18 @@ function continueItem(p, { byId = new Map(), visibleIds = new Set() } = {}) {
 }
 
 /** One My List item, from the list entry (the catalogue's copy when it has one). */
-function listItem(l, { byId = new Map(), visibleIds = new Set() } = {}) {
+function listItem(l, ctx) {
   const saved = l.item ?? {};
   const id = String(l.id ?? saved.id ?? '');
-  if (!id || !watchTitleVisible(id, byId, visibleIds)) return null;
-  const entry = byId.get(id) ?? {
+  const kind = listKind(saved);
+  const known = ctx.byTitle.get(titleKeyOf(kind, id));
+  if (!id || !entryVisible(known, saved.name, ctx)) return null;
+  const entry = known ?? {
     key: `list:${id}`,
     id,
     type: 'vod',
-    kind: saved.isSeries || saved.episodes?.length ? 'series' : 'movie',
-    isSeries: !!(saved.isSeries || saved.episodes?.length),
+    kind,
+    isSeries: kind === 'series',
     name: saved.name ?? '',
     year: saved.year ?? '',
     genres: saved.genres,
@@ -190,11 +196,13 @@ function listItem(l, { byId = new Map(), visibleIds = new Set() } = {}) {
 }
 
 /** One Recently Watched item; a finished title keeps no progress bar. */
-function historyItem(h, { byId = new Map(), visibleIds = new Set() } = {}) {
+function historyItem(h, ctx) {
   const id = String(h.id ?? titleIdOf(h.key));
-  if (!watchTitleVisible(id, byId, visibleIds)) return null;
-  const episode = String(h.key ?? '').includes(':');
-  const entry = byId.get(id) ?? {
+  const kind = watchKind(h.key);
+  const episode = kind === 'series';
+  const known = ctx.byTitle.get(titleKeyOf(kind, id));
+  if (!entryVisible(known, h.title, ctx)) return null;
+  const entry = known ?? {
     key: `history:${id}`,
     id,
     type: 'vod',
@@ -242,11 +250,11 @@ function animeKeysOf(tmdb, entries) {
  */
 function buildRow(id, ctx = {}) {
   const entries = Array.isArray(ctx.entries) ? ctx.entries : [];
-  const byId = ctx.byId instanceof Map ? ctx.byId : new Map(entries.map((e) => [e.id, e]));
-  const visibleIds = ctx.visibleIds instanceof Set ? ctx.visibleIds : new Set(entries.map((e) => e.id));
+  const byTitle = ctx.byTitle ?? new Map(entries.map((e) => [titleKeyOf(e.kind, e.id), e]));
+  const visibleKeys = ctx.visibleKeys ?? new Set(entries.map((e) => e.key));
   const watch = ctx.watch ?? {};
   const tmdb = ctx.tmdbLists ?? null;
-  const watchCtx = { byId, visibleIds };
+  const watchCtx = { byTitle, visibleKeys, showAdult: ctx.showAdult };
 
   switch (id) {
     case 'continue': {
@@ -254,7 +262,7 @@ function buildRow(id, ctx = {}) {
       const seen = new Set();
       for (const p of watch.progress ?? []) {
         if (!p?.key) continue;
-        const titleId = titleIdOf(p.key);
+        const titleId = titleKeyOf(watchKind(p.key), titleIdOf(p.key));
         // The newest resume point of a show wins; older episodes of it follow
         // in watch order, not in the row.
         if (seen.has(titleId)) continue;
@@ -283,7 +291,7 @@ function buildRow(id, ctx = {}) {
         if (!found?.entry) continue;
         // New Episodes is built from the whole catalogue (every viewer's shows),
         // so this row applies the viewer's filters itself.
-        if (!watchTitleVisible(found.entry.id, byId, visibleIds)) continue;
+        if (!visibleKeys.has(found.entry.key)) continue;
         items.push(toItem(found.entry, { line: found.line ?? null }));
         if (items.length === MAX_ITEMS) break;
       }
@@ -291,12 +299,12 @@ function buildRow(id, ctx = {}) {
     }
 
     case 'recommended':
-      return recommend(entries, watch, tasteOf(watch, byId), { limit: MAX_ITEMS })
+      return recommend(entries, watch, byTitle, { limit: MAX_ITEMS })
         .map((e) => toItem(e));
 
     case 'recommendedAnime': {
       const animeKeys = animeKeysOf(tmdb, entries);
-      return recommend(entries, watch, tasteOf(watch, byId), {
+      return recommend(entries, watch, byTitle, {
         limit: MAX_ITEMS,
         only: (e) => isAnime(e, animeKeys),
       }).map((e) => toItem(e));
@@ -327,9 +335,9 @@ function buildRow(id, ctx = {}) {
     }
 
     case 'topRated': {
-      const finished = new Set((watch.watched ?? []).map(String));
+      const finished = watchedTitles(watch, byTitle);
       return entries
-        .filter((e) => Number(e.rating) >= 7 && !finished.has(String(e.id)))
+        .filter((e) => Number(e.rating) >= 7 && !finished.has(titleKeyOf(e.kind, e.id)))
         .sort((a, b) => (Number(b.rating) - Number(a.rating))
           || (Number(b.year) - Number(a.year)))
         .slice(0, MAX_ITEMS)
@@ -360,5 +368,5 @@ function buildRow(id, ctx = {}) {
 
 module.exports = {
   ROWS, rowOrderOf, rowsAvailable, buildRow,
-  toItem, continueItem, listItem, historyItem,
+  toItem,
 };

@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.stalkerweb.android.data.api.HomeItem
 import com.stalkerweb.android.data.api.HomeRowRef
 import com.stalkerweb.android.data.repo.VodRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,6 +28,7 @@ data class HomeState(
     val search: String = "",
     /** Search results once they're in; null when not searching. */
     val results: List<HomeItem>? = null,
+    val searchError: String? = null,
 )
 
 /**
@@ -43,21 +45,40 @@ class HomeViewModel(private val vod: VodRepository) : ViewModel() {
 
     fun load() {
         rowsJob?.cancel()
-        _state.value = _state.value.copy(loading = true, error = null)
+        _state.value = _state.value.copy(loading = true, error = null, rows = emptyList(), items = emptyMap())
         rowsJob = viewModelScope.launch {
-            val rows = vod.home()
-            if (rows.isEmpty()) {
-                _state.value = _state.value.copy(loading = false, error = "Couldn't load Home.", rows = emptyList(), items = emptyMap())
+            val rows = try {
+                vod.home()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _state.value = _state.value.copy(loading = false, error = "Could not load Home.")
                 return@launch
             }
             _state.value = _state.value.copy(loading = false, rows = rows, items = rows.associate { it.id to RowLoad.Loading })
             for (row in rows) {
                 launch {
-                    val items = vod.homeRow(row.id)
-                    _state.value = _state.value.copy(items = _state.value.items + (row.id to RowLoad.Loaded(items)))
+                    val result = try {
+                        RowLoad.Loaded(vod.homeRow(row.id))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        RowLoad.Failed
+                    }
+                    _state.value = _state.value.copy(items = _state.value.items + (row.id to result))
                 }
             }
         }
+    }
+
+    fun onOpen() {
+        load()
+        setSearch(_state.value.search)
+    }
+
+    fun cancelLoads() {
+        rowsJob?.cancel()
+        searchJob?.cancel()
     }
 
     /** The Home search: two characters on, after a 300 ms pause. */
@@ -66,12 +87,18 @@ class HomeViewModel(private val vod: VodRepository) : ViewModel() {
         searchJob?.cancel()
         val term = q.trim()
         // The old results (or the rows) wait behind the spinner while the new search is on its way.
-        _state.value = _state.value.copy(results = null)
+        _state.value = _state.value.copy(results = null, searchError = null)
         if (term.length < 2) return
         searchJob = viewModelScope.launch {
             delay(300)
-            val items = vod.searchHome(term)
-            _state.value = _state.value.copy(results = items)
+            try {
+                val results = vod.searchHome(term)
+                _state.value = _state.value.copy(results = results)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _state.value = _state.value.copy(searchError = "Could not search Home.")
+            }
         }
     }
 }

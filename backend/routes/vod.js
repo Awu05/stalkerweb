@@ -16,6 +16,7 @@ const express = require('express');
 const { compareText } = require('../lib/text');
 const router  = express.Router();
 const sessionMiddleware = require('../middleware/session');
+const { watchPortalOf } = require('../lib/portalSession');
 const { visibleVodCategories, isAllCategory } = require('../lib/vodCategoryFilter');
 const { vodLayout } = require('../lib/seriesCategories');
 const { refuseIfGone } = require('./viewers');
@@ -431,7 +432,7 @@ module.exports = function vodRoutes(appState, config, { watchStore = null, skipS
   //   DELETE /api/vod/watch/list/:id     — a title off My List
   //   PUT    /api/vod/watch/list/:id/completed — { completed } To watch ⇄ Completed
   //   PUT    /api/vod/watch/episodes/:key — { watched } an episode ticked by hand
-  const portalOf = () => appState.client?.getBasePath?.() || '';
+  const portalOf = () => watchPortalOf(appState);
   const watchAnswer = (fn) => (req, res) => {
     if (!watchStore) return res.json({ progress: [], history: [], watched: [], watchedEpisodes: [] });
     try {

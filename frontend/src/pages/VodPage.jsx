@@ -22,7 +22,6 @@ import { queueDownload } from '@/lib/downloads'
 import { showToast } from '@/lib/toast'
 
 // ── My List ───────────────────────────────────────────────────────────────
-const MY_LIST = { id: 'mylist', title: 'My List' }
 // The "All" the server adds to Movies or Series when the portal's own can't be
 // shown — some categories hidden, or no series section (backend routes/vod.js).
 const COMBINED_ALL_IDS = new Set(['movies:all', 'series:all'])
@@ -202,8 +201,7 @@ function VodTabs({ tab, onChange, className }) {
   )
 }
 
-/** My List (unless hidden), then the categories. onPick gets 'mylist' or a category. */
-function CategoryList({ categories, loading, error, selectedId, myListCount, onPick, showMyList = true }) {
+function CategoryList({ categories, loading, error, selectedId, onPick }) {
   return (
     <>
       {loading && (
@@ -214,22 +212,6 @@ function CategoryList({ categories, loading, error, selectedId, myListCount, onP
       {error && <p className="px-3 py-4 text-xs text-[var(--color-live)] text-center">{error}</p>}
       {!loading && categories.length === 0 && !error && (
         <p className="px-3 py-4 text-xs text-[var(--color-muted)] text-center">No categories found.</p>
-      )}
-      {showMyList && (
-        <button
-          type="button"
-          onClick={() => onPick('mylist')}
-          aria-current={selectedId === MY_LIST.id ? 'true' : undefined}
-          className={cn(
-            'w-full flex items-center gap-2 text-left px-3 py-2 text-xs transition-colors border-b border-[var(--color-border)]',
-            selectedId === MY_LIST.id
-              ? 'bg-[var(--color-primary)]/15 text-[var(--color-primary-light)] font-medium'
-              : 'text-[var(--color-text)] hover:bg-[var(--color-surface-2)]'
-          )}
-        >
-          <Bookmark size={12} /> My List
-          <span className="ml-auto text-[10px] text-[var(--color-muted)]">{myListCount || ''}</span>
-        </button>
       )}
       {categories.map(cat => (
         <button
@@ -590,6 +572,7 @@ export default function VodPage() {
   const [hasMore, setHasMore]         = useState(false)
 
   const [search, setSearch]           = useState('')
+  const [homeSearch, setHomeSearch]   = useState('')
   const [catsOpen, setCatsOpen]       = useState(false)   // phones: the category sheet
   const closeCats = useCallback(() => setCatsOpen(false), [])
   const [seriesSheet, setSeriesSheet] = useState(null) // item to show seasons for
@@ -600,6 +583,7 @@ export default function VodPage() {
   // response can't overwrite the grid after the user already moved on to a
   // different category or search term.
   const itemsTokenRef = useRef(0)
+  const invalidateItems = useCallback(() => { itemsTokenRef.current++ }, [])
   // Ref (not just the itemsLoading state) so loadMore's guard is checked
   // synchronously — two clicks fired before a re-render lands could otherwise
   // both read the same stale `itemsLoading` value and double-fetch the page.
@@ -621,6 +605,8 @@ export default function VodPage() {
   // A tab change is remembered, and the library tab drives vodType.
   function changeTab(next) {
     if (next === tab) return
+    clearTimeout(searchTimer.current)
+    setCatsOpen(false)
     setTab(next)
     rememberVodTab(next)
     if (next !== 'home') setVodType(next)
@@ -640,13 +626,10 @@ export default function VodPage() {
   const [sort, setSort] = useState(() => { try { return localStorage.getItem('sw:vodSort') === 'added' ? 'added' : 'name' } catch { return 'name' } })
   const sortRef = useRef(sort)
 
-  // Load items when category / search changes
-  // Not for My List or an added "All": those aren't portal categories (one
-  // is read from the viewer's list, the other whole — see `filtering`), so
-  // the search box, the sort buttons and leaving filter mode never page them.
+  // The combined All uses the full listing rather than portal paging.
   const loadItems = useCallback(async (catId, q, page, token) => {
     if (!catId) return
-    if (catId === MY_LIST.id || isCombinedAllId(catId)) {
+    if (isCombinedAllId(catId)) {
       itemsLoadingRef.current = false; setItemsLoading(false); setItemsError('')
       return
     }
@@ -694,21 +677,9 @@ export default function VodPage() {
   // shown) is always read whole (backend routes/vod.js) — and can be filtered,
   // unlike the portal's own "All", which is the whole catalog.
   const isCombinedAll = isCombinedAllId(selectedCategory?.id)
-  const isMyList = selectedCategory?.id === MY_LIST.id
   const isAllCategory = !!selectedCategory && !isCombinedAll && (String(selectedCategory.id) === '*' || selectedCategory.title?.trim().toLowerCase() === 'all')
   // Whole-listing mode: a filter is on, or an added "All".
-  const filtering = ((filtersActive(filters) && !!selectedCategory && !isAllCategory) || isCombinedAll) && !isMyList
-  // My List for this tab (movies or shows): To watch and Completed, each
-  // searched, filtered and sorted like any category ('Newest' = added last).
-  const tabList = useMemo(() => myList.filter((e) => !!e.item.isSeries === (vodType === 'series')), [myList, vodType])
-  const listSection = (done) => {
-    const entries = tabList.filter((e) => !!e.completedAt === done)
-    const kept = new Set(applyVodFilters(entries.map((e) => e.item), filters, { watched, search }).map((i) => String(i.id)))
-    const shown = entries.filter((e) => kept.has(String(e.item.id)))
-    if (sort === 'added') return shown
-    const order = sortVodItems(shown.map((e) => e.item), 'name').map((i) => String(i.id))
-    return order.map((id) => shown.find((e) => String(e.item.id) === id))
-  }
+  const filtering = tab !== 'home' && ((filtersActive(filters) && !!selectedCategory && !isAllCategory) || isCombinedAll)
   const listing = useCategoryListing(vodType, selectedCategory?.id, filtering)
   // eslint-disable-next-line react-hooks/exhaustive-deps -- read again per category, and when filtering starts
   const watched = useMemo(() => getWatchedVodIds(), [filtering, selectedCategory?.id])
@@ -716,20 +687,20 @@ export default function VodPage() {
     () => (filtering ? sortVodItems(applyVodFilters(listing.items, filters, { watched, search }), sort) : []),
     [filtering, listing.items, filters, watched, search, sort],
   )
-  const options = useMemo(() => filterOptions(isMyList ? tabList.map((e) => e.item) : filtering ? listing.items : items), [isMyList, tabList, filtering, listing.items, items])
+  const options = useMemo(() => filterOptions(filtering ? listing.items : items), [filtering, listing.items, items])
   useEffect(() => { setVisibleCount(SHOW_STEP) }, [filters, selectedCategory?.id, sort, search])
   const shownItems = filtering ? filtered.slice(0, visibleCount) : items
   // Back from filtering: the page-by-page list catches up with any search
   // typed meanwhile.
   const wasFiltering = useRef(false)
   useEffect(() => {
-    if (wasFiltering.current && !filtering && selectedCategory) {
+    if (tab !== 'home' && wasFiltering.current && !filtering && selectedCategory) {
       const token = ++itemsTokenRef.current
       setItems([])
       loadItems(selectedCategory.id, search, 1, token)
     }
     wasFiltering.current = filtering
-  }, [filtering]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [filtering, tab]) // eslint-disable-line react-hooks/exhaustive-deps
   const moreToShow = filtering ? filtered.length > visibleCount : hasMore
 
   // A new category keeps the search typed (searchRef: this callback stays
@@ -747,7 +718,9 @@ export default function VodPage() {
 
   // Load categories on type change, or when the viewer's filters change
   useEffect(() => {
-    itemsTokenRef.current++ // invalidate any in-flight item fetch from the previous type
+    if (tab === 'home') return
+    let active = true
+    invalidateItems()
     setCatsLoading(true)
     setCatsError('')
     setCategories([])
@@ -755,6 +728,7 @@ export default function VodPage() {
     setItems([])
     getVodCategories(vodType)
       .then(r => {
+        if (!active) return
         let cats = r.categories || []
         if (!showAdult) cats = cats.filter(c => !isAdult(c.title))
         setCategories(cats)
@@ -771,8 +745,9 @@ export default function VodPage() {
           selectCategory(allCat)
         }
       })
-      .catch(e => { setCatsError(e.message); setCatsLoading(false) })
-  }, [vodType, showAdult, selectCategory, vodFilterKey])
+      .catch(e => { if (active) { setCatsError(e.message); setCatsLoading(false) } })
+    return () => { active = false; invalidateItems(); clearTimeout(searchTimer.current) }
+  }, [tab, vodType, showAdult, selectCategory, vodFilterKey, invalidateItems])
 
   function handleSearchChange(q) {
     setSearch(q)
@@ -789,15 +764,8 @@ export default function VodPage() {
     }, 400)
   }
 
-  // Home's search: HomeView debounces and runs it — the page only keeps the
-  // text (and cancels any pending listing search when leaving the library).
-  function handleHomeSearchChange(q) {
-    clearTimeout(searchTimer.current)
-    setSearch(q)
-    searchRef.current = q
-  }
-
   function loadMore() {
+    if (tab === 'home') return
     if (filtering) { setVisibleCount((c) => c + SHOW_STEP); return }
     if (!selectedCategory || !hasMore || itemsLoadingRef.current) return
     loadItems(selectedCategory.id, search, currentPage + 1, itemsTokenRef.current)
@@ -812,14 +780,14 @@ export default function VodPage() {
   useEffect(() => {
     const root = gridScrollRef.current
     const sentinel = sentinelRef.current
-    if (!root || !sentinel || !moreToShow || (!filtering && (itemsLoading || itemsError))) return
+    if (tab === 'home' || !root || !sentinel || !moreToShow || (!filtering && (itemsLoading || itemsError))) return
     const observer = new IntersectionObserver(
       (entries) => { if (entries.some(e => e.isIntersecting)) loadMoreRef.current() },
       { root, rootMargin: '0px 0px 1200px 0px' },
     )
     observer.observe(sentinel)
     return () => observer.disconnect()
-  }, [moreToShow, filtering, itemsLoading, itemsError, shownItems.length])
+  }, [tab, moreToShow, filtering, itemsLoading, itemsError, shownItems.length])
 
   function handleItemClick(item) {
     const hasSeries = item.isSeries || item.episodes?.length > 0
@@ -893,14 +861,10 @@ export default function VodPage() {
       loading={catsLoading}
       error={catsError}
       selectedId={selectedCategory?.id}
-      myListCount={tabList.filter((e) => !e.completedAt).length}
-      onPick={(cat) => { setCatsOpen(false); selectCategory(cat === 'mylist' ? MY_LIST : cat) }}
-      showMyList={false}
+      onPick={(cat) => { setCatsOpen(false); selectCategory(cat) }}
     />
   )
 
-  // Home's My List ("See all" on its row): both kinds together, unlike the
-  // per-tab My List view of the library (kept for the MY_LIST category path).
   const mylistSection = (
     <MyListView
       toWatch={myList.filter((e) => !e.completedAt)}
@@ -939,16 +903,17 @@ export default function VodPage() {
                 <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--color-muted)] pointer-events-none" />
                 <input
                   placeholder="Search Home…"
-                  value={search}
-                  onChange={e => handleHomeSearchChange(e.target.value)}
-                  onKeyDown={e => { if (e.key === 'Escape' && search) handleHomeSearchChange('') }}
+                  value={homeSearch}
+                  onChange={e => setHomeSearch(e.target.value)}
+                  onKeyDown={e => { if (e.key === 'Escape' && homeSearch) setHomeSearch('') }}
                   className="w-full rounded-[var(--radius-sm)] bg-[var(--color-surface-2)] border border-[var(--color-border)] pl-8 pr-7 py-1.5 text-xs text-[var(--color-text)] placeholder:text-[var(--color-muted)] outline-none focus:border-[var(--color-primary-light)]"
                 />
-                <ClearSearch value={search} onClear={() => handleHomeSearchChange('')} />
+                <ClearSearch value={homeSearch} onClear={() => setHomeSearch('')} />
               </div>
             </div>
             <HomeView
-              search={search}
+              key={vodFilterKey + showAdult}
+              search={homeSearch}
               onOpenItem={handleItemClick}
               onOpenHistory={openHistoryEntry}
               onDownload={downloadMovie}
@@ -967,7 +932,6 @@ export default function VodPage() {
                 aria-expanded={catsOpen}
                 className="flex-1 min-w-0 flex items-center gap-1.5 rounded-[var(--radius-sm)] bg-[var(--color-surface-2)] border border-[var(--color-border)] px-3 py-1.5 text-xs text-[var(--color-text)]"
               >
-                {isMyList && <Bookmark size={12} className="shrink-0" />}
                 <span className="truncate flex-1 text-left">{selectedCategory?.title || 'Choose a category'}</span>
                 <ChevronDown size={14} className="shrink-0 text-[var(--color-muted)]" />
               </button>
@@ -992,9 +956,7 @@ export default function VodPage() {
           </div>
           {selectedCategory && (
             <span className="hidden sm:inline text-xs text-[var(--color-muted)]">
-              {isMyList
-                ? `${tabList.length.toLocaleString()} titles`
-                : filtering
+              {filtering
                 ? `${filtered.length.toLocaleString()} of ${listing.loaded.toLocaleString()} titles`
                 : totalItems > 0 ? `${totalItems.toLocaleString()} titles` : ''}
             </span>
@@ -1031,16 +993,6 @@ export default function VodPage() {
 
         {/* Items grid */}
         <div ref={gridScrollRef} className="flex-1 overflow-y-auto p-4">
-          {isMyList && (
-            <MyListView
-              toWatch={listSection(false)}
-              completed={listSection(true)}
-              empty={tabList.length === 0}
-              kind={vodType === 'series' ? 'shows' : 'movies'}
-              onOpen={handleItemClick}
-              onDownload={downloadMovie}
-            />
-          )}
           {!selectedCategory && (
             <>
               <div className="flex flex-col items-center justify-center gap-3 py-16 text-[var(--color-muted)]">
@@ -1054,7 +1006,7 @@ export default function VodPage() {
             <p className="text-sm text-[var(--color-live)] text-center py-8">{itemsError}</p>
           )}
 
-          {!isMyList && shownItems.length > 0 && (
+          {shownItems.length > 0 && (
             <>
               <div className={TILE_GRID}>
                 {shownItems.map(item => (
@@ -1098,14 +1050,14 @@ export default function VodPage() {
             </div>
           )}
 
-          {!filtering && !isMyList && selectedCategory && !itemsLoading && items.length === 0 && !itemsError && (
+          {!filtering && selectedCategory && !itemsLoading && items.length === 0 && !itemsError && (
             <div className="flex flex-col items-center justify-center h-48 gap-2 text-[var(--color-muted)]">
               <Film size={32} className="opacity-20" />
               <p className="text-sm">{search ? `No results for "${search}"` : 'No titles in this category.'}</p>
             </div>
           )}
 
-          {!filtering && !isMyList && selectedCategory && itemsLoading && items.length === 0 && (
+          {!filtering && selectedCategory && itemsLoading && items.length === 0 && (
             <div className="flex items-center justify-center h-48">
               <Loader2 size={28} className="animate-spin text-[var(--color-primary-light)]" />
             </div>

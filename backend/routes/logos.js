@@ -53,7 +53,8 @@ module.exports = function logosModule(logoManager, appState) {
   });
 
   // Proxy and cache a logo image
-  router.get('/render', guard, async (req, res) => {
+  // Image loads while asleep can use the disk cache without reconnecting.
+  router.get('/render', (req, res, next) => appState.asleep ? next() : guard(req, res, next), async (req, res) => {
     const { url } = req.query;
     if (!url) return res.status(400).send('url required');
 
@@ -73,8 +74,12 @@ module.exports = function logosModule(logoManager, appState) {
         if (streamHeaders['Cookie'])     headers['Cookie']     = streamHeaders['Cookie'];
       }
 
-      const filePath = await logoManager.getLogoPath(url, headers);
-      if (!filePath) return res.status(404).send('Not found');
+      const cacheOnly = appState.asleep === true;
+      const filePath = await logoManager.getLogoPath(url, headers, { cacheOnly });
+      if (!filePath) {
+        if (cacheOnly) res.setHeader('Cache-Control', 'no-store');
+        return res.status(404).send('Not found');
+      }
 
       res.setHeader('Cache-Control', 'public, max-age=604800, immutable'); // 7 days
       res.sendFile(filePath);

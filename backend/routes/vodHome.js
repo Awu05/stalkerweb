@@ -9,11 +9,11 @@
 const express = require('express');
 const log = require('../logger');
 const { refuseIfGone } = require('./viewers');
-const { catalogOf, visibleTo, searchCatalog } = require('../vod/home/catalog');
+const { visibleCatalog, searchCatalog } = require('../vod/home/catalog');
+const { vodStoreOf, watchPortalOf } = require('../lib/portalSession');
 const { ROWS, rowOrderOf, rowsAvailable, buildRow, toItem } = require('../vod/home/rows');
 
 const TAG = 'vodHome';
-const TMDB_CHECK_MS = 10 * 60 * 1000;   // how long a TMDB status answer is kept
 const TMDB_ROWS = new Set(['trendingMovies', 'trendingSeries', 'trendingAnime', 'recommendedAnime']);
 const TMDB_READY = { ready: true };      // rowsAvailable only asks whether TMDB is usable
 const emptyWatch = () => ({ progress: [], history: [], watched: [], watchedEpisodes: [], list: [] });
@@ -22,33 +22,12 @@ module.exports = function vodHomeRoutes(appState, { watchStore, tmdb = null, new
   const router = express.Router();
   const titles = new Map(ROWS.map((row) => [row.id, row.title]));
 
-  // The Tmdb client keeps its key private; its last four characters are enough
-  // to notice a key changed in Settings and not answer with the old key's status.
-  const keyHint = () => String(tmdb?._keyValue?.() ?? '').slice(-4);
-
-  // The picture every row starts from: the saved catalogue and the filters this
-  // request carries, the viewer's watch data on this portal, the New Episodes
-  // check, and TMDB's lists when the requested row uses them. Never the portal.
-  function contextFor(req, { tmdbLists = null } = {}) {
-    const store = appState.vodManager?.store ?? appState.vodRefresher?.lastStore ?? null;
-    const portal = appState.client?.getBasePath?.() || store?.basePath() || '';
-    const all = catalogOf(store);
-    const entries = visibleTo(all, {
+  function catalogue(store) {
+    return visibleCatalog(store, {
       hiddenCategories: appState.getHiddenVodCategories?.() ?? new Set(),
       hiddenLanguages: appState.getHiddenLanguages?.() ?? new Set(),
       showAdult: appState.getShowAdult?.() === true,
     });
-    const watch = watchStore ? watchStore.get(req.viewer.id, portal) : emptyWatch();
-    return {
-      entries,
-      // Everything the catalogue knows, hidden or not: a watch-data item whose
-      // title is known but hidden is dropped by the rows (their visibleIds).
-      byId: new Map(all.map((entry) => [entry.id, entry])),
-      visibleIds: new Set(entries.map((entry) => entry.id)),
-      watch,
-      tmdbLists,
-      newEpisodes: newEpisodes && store ? newEpisodes.newFor(watch, store) : [],
-    };
   }
 
   // One answer for anything that went wrong while building: the apps show it
@@ -83,8 +62,11 @@ module.exports = function vodHomeRoutes(appState, { watchStore, tmdb = null, new
       const id = req.params.id;
       if (!titles.has(id)) return res.status(404).json({ error: 'No such row.' });
       // Only the rows that use TMDB wait for its lists; the rest answer from disk.
-      const tmdbLists = TMDB_ROWS.has(id) && tmdb?.configured() ? await tmdb.lists() : null;
-      const ctx = contextFor(req, { tmdbLists });
+      const tmdbLists = TMDB_ROWS.has(id) ? await tmdb?.lists() : null;
+      const store = vodStoreOf(appState);
+      const watch = watchStore?.get(req.viewer.id, watchPortalOf(appState)) ?? emptyWatch();
+      const ctx = { ...catalogue(store), watch, tmdbLists, showAdult: appState.getShowAdult?.() === true };
+      if (id === 'newEpisodes' && store && newEpisodes) ctx.newEpisodes = newEpisodes.newFor(watch, store);
       res.json({ id, title: titles.get(id), items: buildRow(id, ctx) });
     } catch (e) {
       failed(res, e);
@@ -97,8 +79,8 @@ module.exports = function vodHomeRoutes(appState, { watchStore, tmdb = null, new
     try {
       const q = String(req.query.q ?? '').trim();
       if (q.length < 2) return res.json({ items: [] });
-      const ctx = contextFor(req);
-      res.json({ items: searchCatalog(ctx.entries, q, 100).map((entry) => toItem(entry)) });
+      const { entries } = catalogue(vodStoreOf(appState));
+      res.json({ items: searchCatalog(entries, q).map((entry) => toItem(entry)) });
     } catch (e) {
       failed(res, e);
     }
@@ -107,18 +89,11 @@ module.exports = function vodHomeRoutes(appState, { watchStore, tmdb = null, new
   // GET /api/vod/home/tmdb — { configured, ok, error? }, for Settings. TMDB is
   // asked at most every ten minutes (per key), so opening Settings repeatedly
   // doesn't spend the key's rate limit.
-  let checked = null;   // { hint, at, answer }
   router.get('/tmdb', async (_req, res) => {
     try {
       if (!tmdb?.configured()) return res.json({ configured: false, ok: false });
-      const hint = keyHint();
-      const now = Date.now();
-      if (checked && checked.hint === hint && now - checked.at < TMDB_CHECK_MS) {
-        return res.json({ configured: true, ...checked.answer });
-      }
       const answer = await tmdb.check();
-      checked = { hint, at: now, answer };
-      res.json({ configured: true, ...answer });
+      res.json(tmdb.configured() ? { configured: true, ...answer } : { configured: false, ok: false });
     } catch (e) {
       failed(res, e);
     }

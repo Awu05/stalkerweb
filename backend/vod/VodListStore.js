@@ -69,7 +69,8 @@ class VodListStore {
 
   /** A category's saved list, { items, savedAt }, or null. */
   get(type, categoryId) {
-    return this._read(fileOf(type, categoryId));
+    return this._read(fileOf(type, categoryId))
+      ?? (String(categoryId) === '*' && process.platform !== 'win32' ? this._read(type + '-*.json') : null);
   }
 
   /** Keeps a complete list; a failed write is logged and changes nothing. */
@@ -135,13 +136,26 @@ class VodListStore {
       if (name === fileOf('live', 'channels')) continue;
       const type = name.slice(0, name.indexOf('-'));
       if (type !== 'vod' && type !== 'series') continue;
-      out.push({
-        type,
-        categoryId: decodeURIComponent(name.slice(type.length + 1, -'.json'.length)),
-        title: typeof meta.titles[name] === 'string' ? meta.titles[name] : null,
-      });
+      const categoryId = decodeURIComponent(name.slice(type.length + 1, -'.json'.length));
+      const canonical = fileOf(type, categoryId);
+      if (canonical !== name && Object.hasOwn(meta.counts, canonical)) continue;
+      out.push({ type, categoryId, title: meta.titles[canonical] ?? meta.titles[name] ?? null });
     }
     return out;
+  }
+
+  rememberCategoryTitles(type, categories) {
+    const meta = this._meta();
+    const titles = { ...meta.titles };
+    let changed = false;
+    for (const category of categories) {
+      const name = fileOf(type, category.id);
+      if (titles[name] === category.title) continue;
+      titles[name] = category.title;
+      changed = true;
+    }
+    if (!changed) return;
+    try { this._writeMeta({ ...meta, titles }); } catch (e) { log.warn(TAG, e.message); }
   }
 
   /** The portal address posters and streams are resolved against (meta.json). */

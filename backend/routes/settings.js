@@ -81,6 +81,10 @@ module.exports = function settingsModule(config, appState = null, access = null)
   });
 
   router.post('/', (req, res) => {
+    if (req.body?.tmdb_api_key !== undefined
+      && (!req.viewerNamed || !appState?.viewers?.isAdmin(req.viewer?.id))) {
+      return res.status(403).json({ error: 'Only the admin can change the TMDB key.' });
+    }
     const existing = cache.load() || {};
     const { epg_enabled, vod_enabled, stbemu_profile_name, stbemu_stb_model, stbemu_custom_firmware, stbemu_firmware, download_dir, idle_timeout_minutes, live_buffer_seconds } = req.body;
     if (epg_enabled !== undefined)            existing.epg_enabled            = !!epg_enabled;

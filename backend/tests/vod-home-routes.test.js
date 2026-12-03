@@ -9,9 +9,11 @@ import { installViewerFilters } from '../lib/viewerFilters.js'
 import WatchStore from '../viewers/WatchStore.js'
 import { VodListStore } from '../vod/VodListStore.js'
 import vodHomeRoutes from '../routes/vodHome.js'
+import vodModule from '../routes/vod.js'
+import logosModule from '../routes/logos.js'
 
 describe('VOD Home routes', () => {
-  let server, base, dir, viewers, watchStore, store, appState, tmdbChecked
+  let server, base, dir, viewers, watchStore, store, appState, tmdbChecked, getLogoPath
 
   beforeAll(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sw-vod-home-routes-'))
@@ -52,6 +54,9 @@ describe('VOD Home routes', () => {
     app.use(express.json())
     app.use(context.middleware)
     app.use('/api/vod/home', vodHomeRoutes(appState, { watchStore, tmdb }))
+    app.use('/api/vod', vodModule(appState, { downloadDir: dir }, { watchStore }))
+    getLogoPath = vi.fn(async () => null)
+    app.use('/api/logos', logosModule({ getLogoPath }, appState))
     await new Promise((r) => { server = app.listen(0, r) })
     base = `http://127.0.0.1:${server.address().port}`
   })
@@ -93,15 +98,27 @@ describe('VOD Home routes', () => {
   it('home answers while asleep', async () => {
     const vodManager = appState.vodManager
     const client = appState.client
+    const viewer = viewers.getDefault().id
+    await call('PUT', '/api/vod/watch/list', { id: '1', name: 'Heat' }, viewer)
     appState.vodManager = null
     appState.client = null
     appState.asleep = true
-    appState.vodRefresher = { lastStore: store }
+    appState.sleepingVodStore = store
     try {
       const r = await call('GET', '/api/vod/home/rows/recentlyAdded', null, viewers.getDefault().id)
       expect(r.status).toBe(200)
       expect(r.body.items.length).toBe(4)
       for (const item of r.body.items) expect(item.screenshotUrl).toMatch(/^\/api\/logos\/render\?url=/)
+      const shelf = await call('GET', '/api/vod/home/rows/mylist', null, viewer)
+      expect(shelf.body.items.map(item => item.name)).toEqual(['Heat'])
+      const full = await call('GET', '/api/vod/watch', null, viewer)
+      expect(full.body.list.map(entry => entry.item.name)).toEqual(['Heat'])
+      await call('PUT', '/api/vod/watch/list/1/completed', { completed: true }, viewer)
+      expect(watchStore.get(viewer, store.basePath()).list[0].completedAt).toEqual(expect.any(Number))
+      const poster = await fetch(base + r.body.items[0].screenshotUrl)
+      expect(poster.status).toBe(404)
+      expect(poster.headers.get('cache-control')).toBe('no-store')
+      expect(getLogoPath).toHaveBeenCalledWith(expect.any(String), {}, { cacheOnly: true })
       expect(appState.ensureSession).not.toHaveBeenCalled()
     } finally {
       appState.vodManager = vodManager

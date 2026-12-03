@@ -127,9 +127,11 @@ class VodManager {
     const r = await this.client._stalkerCall({ type, action: 'get_categories' });
     const cats = r?.js;
     if (!Array.isArray(cats)) return [];
-    return cats
+    const categories = cats
       .filter(c => c.id && c.title)
       .map(c => ({ id: String(c.id), title: String(c.title), alias: c.alias || '' }));
+    if (!this._closed && categories.length) this.store?.rememberCategoryTitles?.(type, categories);
+    return categories;
   }
 
   // ── Item listings ──────────────────────────────────────────────────────────
@@ -730,11 +732,6 @@ class VodManager {
   // Build a browser-usable URL for a VOD screenshot/poster (see screenshotUrlFor).
   resolveScreenshot(uri) {
     return screenshotUrlFor(uri, this.client?.basePath);
-  }
-
-  // Resolve a portal-relative screenshot URI to an absolute portal URL.
-  _absoluteScreenshotUrl(uri) {
-    return absoluteScreenshotUrl(uri, this.client?.basePath);
   }
 
   // Resolve a playable URL from a create_link js response.

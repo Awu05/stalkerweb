@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { ArrowLeft, Film, Loader2 } from 'lucide-react'
-import { useApp } from '@/lib/appContext'
+import { ArrowLeft, Bookmark, Film, Loader2 } from 'lucide-react'
 import { getVodHome, searchVodHome } from '@/stalkerApi'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Button } from '@/components/ui/button'
@@ -35,7 +34,6 @@ function HomeLoading() {
  * back.
  */
 export default function HomeView({ search = '', onOpenItem, onOpenHistory, onDownload, renderMyList }) {
-  const { viewer } = useApp()
   const [rows, setRows] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -52,7 +50,7 @@ export default function HomeView({ search = '', onOpenItem, onOpenHistory, onDow
   }, [])
 
   // A viewer switch loads their rows; the page remounts after the player.
-  useEffect(() => { loadRows() }, [loadRows, viewer?.id])
+  useEffect(() => { loadRows() }, [loadRows])
 
   const q = search.trim()
   useEffect(() => {
@@ -75,6 +73,11 @@ export default function HomeView({ search = '', onOpenItem, onOpenHistory, onDow
 
   return (
     <div className="flex-1 overflow-y-auto p-4">
+      {q.length < 2 && view === 'rows' && (
+        <Button type="button" variant="outline" size="sm" className="mb-4" onClick={() => setView('mylist')}>
+          <Bookmark size={14} /> My List
+        </Button>
+      )}
       {q.length >= 2 ? (
         <div aria-label={`Search results for ${q}`}>
           {searching && (

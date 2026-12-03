@@ -7,33 +7,51 @@ import { serialSaves } from '@/lib/serialSaves'
 import { getMyViewer, saveMyFilters } from '../stalkerApi'
 import { ROW_TITLES, completeOrder, moveRow, toggleRow } from '@/lib/vodHome'
 
-const save = serialSaves(saveMyFilters)
+const save = serialSaves(({ viewer, order }) => saveMyFilters({ homeRows: order }, viewer))
 
-// Settings → My VOD home: the viewer's 11 rows in their order, each with a
-// drag handle, move buttons and an on/off switch. Every change is optimistic
-// and put back if the server refuses it (the load/save pattern of
-// lib/usePlayerSettings.js). The order itself lives on the server, so each
-// viewer's Home follows them to every device.
 export default function HomeRowsSettings() {
   const { viewer } = useApp()
-  const [order, setOrder] = useState(null) // [{ id, on }], the 11
-  const orderRef = useRef(null)
-  useEffect(() => { orderRef.current = order })
+  return viewer?.id ? <ViewerHomeRows key={viewer.id} viewerId={viewer.id} /> : null
+}
+
+function ViewerHomeRows({ viewerId }) {
+  const [order, setOrder] = useState(null)
+  const [error, setError] = useState('')
+  const [attempt, setAttempt] = useState(0)
+  const liveOrder = useRef(null)
+  const savedOrder = useRef(null)
+  const version = useRef(0)
+  const mounted = useRef(false)
+
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
 
   useEffect(() => {
     let cancelled = false
-    getMyViewer()
-      .then((me) => { if (!cancelled) setOrder(completeOrder(me.homeRows)) })
-      .catch(() => { if (!cancelled) setOrder(completeOrder(null)) })
+    getMyViewer(viewerId).then((me) => {
+      if (cancelled) return
+      const rows = completeOrder(me.homeRows)
+      savedOrder.current = rows
+      liveOrder.current = rows
+      setOrder(rows)
+    }).catch(() => { if (!cancelled) setError("Could not load your Home rows.") })
     return () => { cancelled = true }
-  }, [viewer?.id])
+  }, [attempt, viewerId])
 
-  function commit(next) {
-    const before = orderRef.current
+  function commit(change) {
+    const next = change(liveOrder.current)
+    const pendingVersion = ++version.current
+    liveOrder.current = next
     setOrder(next)
-    save({ homeRows: next }).catch((e) => {
-      setOrder(before)
-      showToast(`Couldn't save: ${e.message}`, 'error')
+    save({ viewer: viewerId, order: next }).then(() => {
+      savedOrder.current = next
+    }).catch((e) => {
+      if (!mounted.current || version.current !== pendingVersion) return
+      liveOrder.current = savedOrder.current
+      setOrder(savedOrder.current)
+      showToast("Could not save: " + e.message, "error")
     })
   }
 
@@ -48,15 +66,23 @@ export default function HomeRowsSettings() {
     const id = dragId.current
     dragId.current = null
     if (id == null || id === targetId) return
-    const from = order.findIndex((r) => r.id === id)
-    const to = order.findIndex((r) => r.id === targetId)
-    if (from < 0 || to < 0) return
-    const next = [...order]
-    const [moved] = next.splice(from, 1)
-    next.splice(to, 0, moved)
-    commit(next)
+    commit((rows) => {
+      const from = rows.findIndex((r) => r.id === id)
+      const to = rows.findIndex((r) => r.id === targetId)
+      if (from < 0 || to < 0) return rows
+      const next = [...rows]
+      const [moved] = next.splice(from, 1)
+      next.splice(to, 0, moved)
+      return next
+    })
   }
 
+  if (error) return (
+    <div className="flex items-center gap-2 text-sm">
+      <p>{error}</p>
+      <button type="button" className="underline" onClick={() => { setError(''); setAttempt(attempt + 1) }}>Retry</button>
+    </div>
+  )
   if (!order) return <Loader2 size={16} className="animate-spin text-[var(--color-muted)]" />
 
   const title = (row) => ROW_TITLES[row.id] || row.id
@@ -86,7 +112,7 @@ export default function HomeRowsSettings() {
             type="button"
             aria-label={`Move ${title(row)} up`}
             disabled={i === 0}
-            onClick={() => commit(moveRow(order, row.id, -1))}
+            onClick={() => commit(rows => moveRow(rows, row.id, -1))}
             className={moveBtn}
           >
             <ArrowUp size={14} />
@@ -95,14 +121,14 @@ export default function HomeRowsSettings() {
             type="button"
             aria-label={`Move ${title(row)} down`}
             disabled={i === order.length - 1}
-            onClick={() => commit(moveRow(order, row.id, 1))}
+            onClick={() => commit(rows => moveRow(rows, row.id, 1))}
             className={moveBtn}
           >
             <ArrowDown size={14} />
           </button>
           <Switch
             checked={row.on}
-            onCheckedChange={() => commit(toggleRow(order, row.id))}
+            onCheckedChange={() => commit(rows => toggleRow(rows, row.id))}
             aria-label={`Show ${title(row)}`}
           />
         </li>

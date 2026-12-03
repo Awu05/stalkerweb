@@ -93,6 +93,12 @@ const ProfilesManager = require('./profiles/ProfilesManager');
 const profilesManager = new ProfilesManager(config.dataDir);
 
 const exportSettingsCache = new (require('./cache/CacheManager'))(config.dataDir);
+const savedVodConnection = require('./lib/portalSession').wakeTarget(exportSettingsCache.load());
+if (savedVodConnection) {
+  const { VodListStore } = require('./vod/VodListStore');
+  const portal = VodListStore.normalizePortal(savedVodConnection.portal);
+  appState.sleepingVodStore = new VodListStore(path.join(config.dataDir, 'cache', 'vod'), portal, savedVodConnection.mac);
+}
 
 // Viewers: each person's favorites and channel filters (viewers/ViewersManager.js).
 // On the first start after the upgrade, the Default viewer takes over what was
@@ -282,18 +288,7 @@ const vodRoutes    = require('./routes/vod')(appState, config, { watchStore, ski
 const { Tmdb } = require('./vod/home/Tmdb');
 const tmdb = new Tmdb({
   file: path.join(config.dataDir, 'cache', 'tmdb.json'),
-  // Read from config.json at most once a second, as the subtitle keys above, so
-  // a key saved in Settings counts right away without a read per request.
-  key: (() => {
-    let kept = null;
-    let at = 0;
-    return () => {
-      if (kept !== null && Date.now() - at < 1000) return kept;
-      kept = exportSettingsCache.load()?.tmdb_api_key || '';
-      at = Date.now();
-      return kept;
-    };
-  })(),
+  key: () => exportSettingsCache.load()?.tmdb_api_key || '',
 });
 const newEpisodes = new (require('./vod/home/NewEpisodes').NewEpisodes)({ appState, watchStore });
 const vodHomeRoutes = require('./routes/vodHome')(appState, { watchStore, tmdb, newEpisodes });

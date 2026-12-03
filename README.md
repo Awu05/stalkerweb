@@ -132,12 +132,13 @@ Recommended for You, Trending Movies, Trending Series, Recommended Anime,
 Trending Anime, Top Rated, Recently Added and Recently Watched. Each row loads
 on its own, so a slow one (TMDB, New Episodes) never holds the others. The
 **Movies** and **Series** tabs keep the category browser, search, sort and
-filters.
+filters. Open **My List** from Home to manage saved and completed titles even
+when the My List row is turned off.
 
 Each viewer chooses which rows they see and their order in **Settings →
 Viewers → My VOD home**; the phone and TV apps have the same card.
 
-The Trending rows come from TMDB. Set a TMDB API key or read access token in
+The Trending rows come from TMDB. The admin can set a TMDB API key or read access token in
 **Settings → Playback → TMDB**; only TMDB's lists are fetched, and no portal
 data is sent to TMDB. Without a key the Trending rows are hidden. The Android
 app shows the status only - set the key on the website.

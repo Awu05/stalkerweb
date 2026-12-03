@@ -104,6 +104,28 @@ describe('NewEpisodes', () => {
     expect(fs.existsSync(path.join(store.dir, 'episodes.json')) ? saved().checkedAt ?? null : null).toBeNull()
   })
 
+  it('retries the same show after its first rate limit', async () => {
+    setUp()
+    failures = 1
+    await checker().check()
+    expect(seasonCalls).toEqual(['s1', 's1'])
+    expect(saved().shows['series:s1']).toMatchObject({ season: 1, episode: 3 })
+  })
+
+  it('finds the newest season from its name when the season number is blank', async () => {
+    setUp()
+    appState.vodManager.getSeasons = async () => [
+      { id: 'three', name: 'Season 3', seasonNumber: '' },
+      { id: 'four', name: 'Season 4', seasonNumber: '' },
+    ]
+    appState.vodManager.getEpisodes = async (_, season) => {
+      expect(season).toBe('four')
+      return [{ seriesNumber: '1' }]
+    }
+    await checker().check()
+    expect(saved().shows['series:s1']).toMatchObject({ season: 4, episode: 1 })
+  })
+
   it('asleep or not connected: no check', async () => {
     setUp()
     appState.asleep = true

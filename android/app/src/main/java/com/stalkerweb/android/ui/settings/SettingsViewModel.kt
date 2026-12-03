@@ -32,6 +32,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 val SETTINGS_TABS = listOf("viewers" to "Viewers", "connection" to "Connection", "links" to "Links", "playback" to "Playback", "logos" to "Logos", "activity" to "Activity", "app" to "App")
 
@@ -70,12 +72,15 @@ class SettingsViewModel(
     private val _homeRows = MutableStateFlow<List<HomeRowSetting>>(emptyList())
     val homeRows: StateFlow<List<HomeRowSetting>> = _homeRows.asStateFlow()
     private var savedHomeRows: List<HomeRowSetting> = emptyList()
-    private var homeRowsJob: Job? = null
+    private val homeRowsSaves = Mutex()
+    private var homeRowsViewer: String? = null
+    private var homeRowsVersion = 0
+    private var savingHomeRows = false
 
     init {
         load()
         // A viewer switch, or a save that refreshes the viewer: their rows.
-        viewModelScope.launch { viewers.current.collect { if (it != null) showHomeRows(it) } }
+        viewModelScope.launch { viewers.current.collect { showHomeRows(it) } }
     }
 
     fun setTab(tab: String) { prefs.settingsTab = tab; _state.value = _state.value.copy(tab = tab); load() }
@@ -199,27 +204,44 @@ class SettingsViewModel(
     fun toggleHomeRow(id: String) = changeHomeRows(HomeRows.toggleRow(_homeRows.value, id))
 
     private fun showHomeRows(details: ViewerDetails?) {
-        // No details (the server couldn't be asked): keep what's shown, don't
-        // replace it with defaults and risk saving those over the viewer's order.
-        if (details == null || homeRowsJob?.isActive == true) return
+        val id = viewers.savedViewerId()
+        if (details != null && details.id != id) return
+        if (id != homeRowsViewer) {
+            homeRowsViewer = id
+            homeRowsVersion++
+            savingHomeRows = false
+            savedHomeRows = emptyList()
+            _homeRows.value = emptyList()
+        }
+        if (details == null || savingHomeRows) return
         val order = HomeRows.completeOrder(details.homeRows)
         _homeRows.value = order
         savedHomeRows = order
     }
 
     private fun changeHomeRows(next: List<HomeRowSetting>) {
-        if (next == _homeRows.value) return
+        val id = homeRowsViewer ?: return
+        if (id != viewers.savedViewerId() || next == _homeRows.value) return
+        val version = ++homeRowsVersion
+        savingHomeRows = true
         _homeRows.value = next
-        homeRowsJob?.cancel()
-        homeRowsJob = viewModelScope.launch {
-            try {
-                settings.saveHomeRows(next)
-                savedHomeRows = next
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _homeRows.value = savedHomeRows
-                _messages.tryEmit("Couldn't save: ${e.toApiError().message ?: "try again"}")
+        viewModelScope.launch {
+            homeRowsSaves.withLock {
+                if (homeRowsViewer != id || viewers.savedViewerId() != id) return@withLock
+                try {
+                    val saved = settings.saveHomeRows(id, next)
+                    if (homeRowsViewer == id) savedHomeRows = HomeRows.completeOrder(saved.homeRows)
+                    viewers.noteHomeRows(saved)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (homeRowsViewer == id && homeRowsVersion == version) {
+                        _homeRows.value = savedHomeRows
+                        _messages.tryEmit("Could not save: ${e.toApiError().message ?: "try again"}")
+                    }
+                } finally {
+                    if (homeRowsViewer == id && homeRowsVersion == version) savingHomeRows = false
+                }
             }
         }
     }

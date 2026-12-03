@@ -9,17 +9,33 @@
 // scoring is a fixed, transparent formula: no model, no per-viewer training,
 // and the same answer on every device.
 
-// A watch key is a movie's id or "showId:seasonId:episodeId": the title is the
-// part before the first colon (the same rule as WatchStore).
-const titleIdOf = (key) => String(key).split(':')[0];
+const { titleKeyOf } = require('./catalog');
 
-/** Every title id the viewer has finished, started, played or saved. */
-function seenIds(watch = {}) {
-  const ids = new Set();
-  for (const id of watch.watched ?? []) ids.add(String(id));
-  for (const p of watch.progress ?? []) ids.add(titleIdOf(p.key));
-  for (const h of watch.history ?? []) ids.add(String(h.id));
-  for (const l of watch.list ?? []) ids.add(String(l.id));
+const titleIdOf = (key) => String(key).split(':')[0];
+const watchKind = (key) => String(key ?? '').includes(':') ? 'series' : 'movie';
+const listKind = (item) => item?.isSeries || item?.episodes?.length ? 'series' : 'movie';
+
+function watchedTitles(watch, byTitle) {
+  const watched = new Set();
+  const series = new Set((watch.watchedEpisodes ?? []).map(titleIdOf));
+  const finished = new Map((watch.history ?? []).filter((entry) => entry.finished).map((entry) => [String(entry.id), watchKind(entry.key)]));
+  for (const value of watch.watched ?? []) {
+    const id = String(value);
+    const movie = titleKeyOf('movie', id);
+    const show = titleKeyOf('series', id);
+    if (series.has(id) || finished.get(id) === 'series') watched.add(show);
+    if (finished.get(id) === 'movie') watched.add(movie);
+    if (series.has(id) || finished.has(id)) continue;
+    if (byTitle.has(movie) !== byTitle.has(show)) watched.add(byTitle.has(movie) ? movie : show);
+  }
+  return watched;
+}
+
+function seenTitles(watch, byTitle) {
+  const ids = watchedTitles(watch, byTitle);
+  for (const p of watch.progress ?? []) ids.add(titleKeyOf(watchKind(p.key), titleIdOf(p.key)));
+  for (const h of watch.history ?? []) ids.add(titleKeyOf(watchKind(h.key), h.id ?? titleIdOf(h.key)));
+  for (const l of watch.list ?? []) ids.add(titleKeyOf(listKind(l.item), l.id));
   return ids;
 }
 
@@ -39,7 +55,7 @@ const bump = (map, key, weight) => {
  * several places adds up. `size` is the number of distinct titles found, so
  * the caller can tell an empty taste from a real one.
  */
-function tasteOf(watch = {}, byId = new Map()) {
+function tasteOf(watch, byTitle) {
   const genres = new Map();
   const directors = new Map();
   const actors = new Map();
@@ -47,9 +63,9 @@ function tasteOf(watch = {}, byId = new Map()) {
   const found = new Set();
 
   const add = (id, weight) => {
-    const entry = byId.get(String(id));
+    const entry = byTitle.get(id);
     if (!entry) return;   // a title the saved lists no longer have
-    found.add(String(entry.id));
+    found.add(id);
     for (const g of entry.genres ?? []) bump(genres, genreKey(g), weight);
     bump(directors, String(entry.director ?? '').trim(), weight);
     // A portal lists actors as one comma-separated line; the first five are
@@ -59,10 +75,10 @@ function tasteOf(watch = {}, byId = new Map()) {
     bump(categories, entry.categoryKey, weight);
   };
 
-  for (const id of watch.watched ?? []) add(id, 2);
-  for (const l of watch.list ?? []) add(l.id, 2);
-  for (const h of watch.history ?? []) add(h.id, 1);
-  for (const p of watch.progress ?? []) add(titleIdOf(p.key), 1);
+  for (const key of watchedTitles(watch, byTitle)) add(key, 2);
+  for (const l of watch.list ?? []) add(titleKeyOf(listKind(l.item), l.id), 2);
+  for (const h of watch.history ?? []) add(titleKeyOf(watchKind(h.key), h.id ?? titleIdOf(h.key)), 1);
+  for (const p of watch.progress ?? []) add(titleKeyOf(watchKind(p.key), titleIdOf(p.key)), 1);
 
   return { size: found.size, genres, directors, actors, categories };
 }
@@ -87,11 +103,12 @@ const share = (map, key, max) => (!key || !max ? 0 : (map.get(key) ?? 0) / max);
  * with no taste match at all comes after every title that has one, so the row
  * is not padded with random titles ahead of the matches.
  */
-function recommend(entries, watch, taste, { limit = 40, only = () => true, nowYear = new Date().getFullYear() } = {}) {
-  const seen = seenIds(watch);
+function recommend(entries, watch, byTitle, { limit = 40, only = () => true, nowYear = new Date().getFullYear() } = {}) {
+  const seen = seenTitles(watch, byTitle);
+  const taste = tasteOf(watch, byTitle);
   const candidates = entries
     .map((entry, index) => ({ entry, index }))
-    .filter(({ entry }) => only(entry) && !seen.has(String(entry.id)));
+    .filter(({ entry }) => only(entry) && !seen.has(titleKeyOf(entry.kind, entry.id)));
 
   if (taste.size < 2) {
     candidates.sort((a, b) => (b.entry.rating - a.entry.rating)
@@ -142,4 +159,4 @@ function isAnime(entry, tmdbAnimeKeys = new Set()) {
     || (entry.genres ?? []).some((g) => /\banime\b/i.test(g));
 }
 
-module.exports = { titleIdOf, seenIds, tasteOf, recommend, isAnime };
+module.exports = { titleIdOf, watchKind, listKind, watchedTitles, recommend, isAnime };

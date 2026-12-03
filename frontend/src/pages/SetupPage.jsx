@@ -565,7 +565,7 @@ export default function SetupPage() {
   const navigate = useNavigate()
   const location = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
-  const { connected, portalLive, badge, setConnected, setEpgEnabled, setLastPingAt, setIdleInfo, viewer, connection, refreshConnection } = useApp()
+  const { connected, portalLive, badge, setConnected, setEpgEnabled, setLastPingAt, setIdleInfo, viewer, viewers, connection, refreshConnection } = useApp()
   // What the connection offers (lib/connection.js): Disconnect while connected or asleep — a failed wake too.
   const actions = connectionActions({ connected: badge.tone === 'ok', asleep: badge.tone === 'asleep' || badge.tone === 'error', wakeError: badge.tone === 'error' ? badge.text : null })
 
@@ -1415,9 +1415,9 @@ export default function SetupPage() {
           <SubtitleSettings />
         </Card>
 
-        <Card title="TMDB" description="The Trending rows on VOD Home come from TMDB. Only TMDB's own lists are fetched — nothing about what anyone watches is sent. Shared by every viewer.">
+        {viewers.some(v => v.id === viewer?.id && v.admin) && <Card title="TMDB" description="The Trending rows on VOD Home come from TMDB. Only TMDB's own lists are fetched — nothing about what anyone watches is sent. Shared by every viewer.">
           <TmdbSettings />
-        </Card>
+        </Card>}
 
         <Card title="Recordings" description="Live TV recorded on the server, from the live player or the guide - shared by every viewer.">
           <RecordingSettings />
