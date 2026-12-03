@@ -157,20 +157,23 @@ in its name. "Animation" alone isn't anime (Futurama, South Park).
   with the rate-limit pause and slowdown the saved lists' refresh uses. On a
   portal whose series carry their episode list in the title itself, that list is
   used and nothing is read.
-- Per show, kept on disk with the connection's saved lists: the episode count
-  and when it last grew. A show is new for 14 days after its count grows.
-  *(Builder's call)* The first check of a show only records its count: nothing
-  is "new" until a later check sees it grow.
+- Per show, kept on disk with the connection's saved lists: the newest episode
+  (`{ season, episode }`) and when it last advanced. A show is new for 14 days
+  after its newest episode advances. *(Builder's call)* The first check of a
+  show only records its newest episode: nothing is "new" until a later check
+  sees it advance.
 - The line under the tile: the newest episode (e.g. "S2 · E5 new").
 
 ### Settings
 
-- **VOD home rows** card, per viewer (Settings → Playback, beside the player
-  settings): one line per row with a drag handle (web), ↑ ↓ buttons (web, phone
-  and TV) and an on/off switch, like the owner's reference. Saved with the
-  viewer (`homeRows`: ordered `[{ id, on }]`).
-- **TMDB** card (Settings → Playback, admin only): the key, and whether TMDB
-  accepted it.
+- **My VOD home** card, per viewer (Settings → Viewers, beside "My playback"):
+  one line per row with a drag handle (web), ↑ ↓ buttons (web, phone and TV)
+  and an on/off switch, like the owner's reference. Saved with the viewer
+  (`homeRows`: ordered `[{ id, on }]`). On Android the card is in Settings →
+  Viewers → My VOD home.
+- **TMDB** card (Settings → Playback, beside Subtitles; admin only): the key,
+  and whether TMDB accepted it. Shared by every viewer, like the subtitle keys.
+  On Android the card shows the status only; the key is set on the website.
 
 ### Server API (shape; names are the builder's)
 
