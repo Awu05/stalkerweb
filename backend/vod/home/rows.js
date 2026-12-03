@@ -67,14 +67,14 @@ function rowsAvailable(ctx = {}) {
   return ids;
 }
 
-function entryVisible(entry, name, { visibleKeys, showAdult }) {
-  return entry ? visibleKeys.has(entry.key) : showAdult || !isAdult(name);
+function entryVisible(entry, name, { visibleByKey, showAdult }) {
+  return entry ? visibleByKey.has(entry.key) : showAdult || !isAdult(name);
 }
 
 /**
  * The Home item's fields, copied from a catalogue entry (or a watch entry when
  * the catalogue no longer has the title), plus what the row adds: a line, the
- * player link, a progress bar, or the finished mark.
+ * player link or a progress bar.
  */
 function toItem(entry, extra = {}) {
   return {
@@ -100,7 +100,6 @@ function toItem(entry, extra = {}) {
     line: null,
     params: null,
     progress: null,
-    finished: false,
     ...extra,
   };
 }
@@ -212,10 +211,10 @@ function animeKeysOf(tmdb, entries) {
 function buildRow(id, ctx = {}) {
   const entries = Array.isArray(ctx.entries) ? ctx.entries : [];
   const byTitle = ctx.byTitle ?? new Map(entries.map((e) => [titleKeyOf(e.kind, e.id), e]));
-  const visibleKeys = ctx.visibleKeys ?? new Set(entries.map((e) => e.key));
+  const visibleByKey = ctx.visibleByKey ?? new Map(entries.map((e) => [e.key, e]));
   const watch = ctx.watch ?? {};
   const tmdb = ctx.tmdbLists ?? null;
-  const watchCtx = { byTitle, visibleKeys, showAdult: ctx.showAdult };
+  const watchCtx = { byTitle, visibleByKey, showAdult: ctx.showAdult };
 
   switch (id) {
     case 'continue': {
@@ -250,8 +249,8 @@ function buildRow(id, ctx = {}) {
         if (!found?.entry) continue;
         // New Episodes is built from the whole catalogue (every viewer's shows),
         // so this row applies the viewer's filters itself.
-        if (!visibleKeys.has(found.entry.key)) continue;
-        items.push(toItem(found.entry, { line: found.line ?? null }));
+        const entry = visibleByKey.get(found.entry.key);
+        if (entry) items.push(toItem(entry, { line: found.line ?? null }));
       }
       return uniqueTitles(items, MAX_ITEMS);
     }

@@ -114,6 +114,7 @@ fun VodScreen(viewModel: VodViewModel, home: HomeViewModel, watch: WatchReposito
     val state by viewModel.state.collectAsStateWithLifecycle()
     val homeState by home.state.collectAsStateWithLifecycle()
     val watchState by watch.state.collectAsStateWithLifecycle()
+    val myListWrites by watch.myListWrites.collectAsStateWithLifecycle()
     val isTV = rememberIsTV()
     val wide = isTV || LocalConfiguration.current.screenWidthDp >= 600
     val firstCategory = remember { FocusRequester() }
@@ -129,6 +130,12 @@ fun VodScreen(viewModel: VodViewModel, home: HomeViewModel, watch: WatchReposito
         val onHome = state.tab == "home"
         if (onHome) home.onOpen()
         onDispose { if (onHome) home.cancelLoads() }
+    }
+    val openedAtRevision = remember(state.tab, viewerChange) { myListWrites.revision }
+    LaunchedEffect(state.tab, viewerChange, myListWrites) {
+        if (state.tab == "home" && myListWrites.pending == 0 && myListWrites.revision != openedAtRevision) {
+            home.refreshMyList()
+        }
     }
     val ctx = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(viewModel) { viewModel.messages.collect { android.widget.Toast.makeText(ctx, it, android.widget.Toast.LENGTH_SHORT).show() } }
@@ -168,6 +175,7 @@ fun VodScreen(viewModel: VodViewModel, home: HomeViewModel, watch: WatchReposito
             HomeScreen(
                 state = homeState,
                 hasMyList = watchState.list.isNotEmpty(),
+                savingMyList = myListWrites.pending > 0,
                 onOpen = { item ->
                     if (HomeRows.opensAsHistory(item)) {
                         openHistory(HistoryEntry(id = item.id, params = item.params!!, screenshotUrl = item.screenshotUrl.orEmpty(), title = item.name))

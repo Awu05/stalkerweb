@@ -1,10 +1,7 @@
-import { Check, Download, Film, Play } from 'lucide-react'
+import { Download, Film, Play } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { openArgs } from '@/lib/vodHome'
 
-// A title on a Home row or in search results: a 2:3 poster with what the row
-// knows about it (progress, how far, a Watched tick), opening like a Recently
-// watched entry when it carries a player link, as a grid tile otherwise.
 export default function HomeTile({ item, onOpenItem, onOpenHistory, onDownload }) {
   const args = openArgs(item)
   const open = () => (args.kind === 'history' ? onOpenHistory(args.entry) : onOpenItem(args.item))
@@ -17,7 +14,7 @@ export default function HomeTile({ item, onOpenItem, onOpenHistory, onDownload }
     <button
       type="button"
       onClick={open}
-      aria-label={`${item.finished ? 'Watched' : 'Open'}: ${item.name}${item.line ? `, ${item.line}` : ''}`}
+      aria-label={`Open: ${item.name}${item.line ? `, ${item.line}` : ''}`}
       className="group w-full min-w-0 text-left flex flex-col gap-1.5 rounded-[var(--radius-md)] overflow-hidden transition-all duration-200 hover:scale-[1.03] hover:shadow-[var(--shadow-lg)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-primary-light)]"
     >
       <div className="relative w-full aspect-[2/3] bg-[var(--color-surface-2)] rounded-[var(--radius-sm)] overflow-hidden">
@@ -33,11 +30,7 @@ export default function HomeTile({ item, onOpenItem, onOpenHistory, onDownload }
           <Play size={28} className="text-white opacity-0 group-hover:opacity-90 transition-opacity drop-shadow-lg" fill="currentColor" />
         </div>
 
-        {item.finished ? (
-          <span className="absolute top-1 left-1 flex items-center gap-1 rounded-full bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-            <Check size={10} /> Watched
-          </span>
-        ) : pct !== null && pct > 0 && (
+        {pct > 0 && (
           <div className="absolute bottom-0 inset-x-0 h-1 bg-black/50">
             <div className="h-full bg-[var(--color-primary-light)]" style={{ width: `${pct}%` }} />
           </div>
@@ -46,7 +39,7 @@ export default function HomeTile({ item, onOpenItem, onOpenHistory, onDownload }
         {item.isHD && (
           <span className={cn(
             'absolute right-1 text-[9px] font-bold px-1 py-0.5 rounded bg-[var(--color-primary)]/80 text-white leading-none',
-            pct !== null && pct > 0 && !item.finished ? 'bottom-2.5' : 'bottom-1'
+            pct > 0 ? 'bottom-2.5' : 'bottom-1'
           )}>
             HD
           </span>

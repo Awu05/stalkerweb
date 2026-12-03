@@ -14,7 +14,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+data class MyListWrites(val pending: Int = 0, val revision: Int = 0)
 
 /**
  * What the current viewer has watched — resume points, Recently watched, the
@@ -28,6 +31,8 @@ class WatchRepository(private val apis: ApiProvider, private val links: MediaLin
     private val order = RequestOrder()
     private val _state = MutableStateFlow(WatchState())
     val state: StateFlow<WatchState> = _state.asStateFlow()
+    private val _myListWrites = MutableStateFlow(MyListWrites())
+    val myListWrites: StateFlow<MyListWrites> = _myListWrites.asStateFlow()
 
     init {
         // At start and on every viewer switch: the new viewer's, never the last one's.
@@ -62,11 +67,11 @@ class WatchRepository(private val apis: ApiProvider, private val links: MediaLin
         val s = _state.value
         if (isInMyList(item.id)) {
             set(s.copy(list = s.list.filter { it.id != item.id }))
-            request(local = true) { removeFromWatchList(item.id) }
+            writeMyList { removeFromWatchList(item.id) }
         } else {
             set(s.copy(list = listOf(ListEntry(item.id, item, System.currentTimeMillis(), null)) + s.list))
             val stored = item.copy(screenshotUrl = links.relativeImage(item.screenshotUrl))
-            request(local = true) { addToWatchList(stored) }
+            writeMyList { addToWatchList(stored) }
         }
     }
 
@@ -82,7 +87,7 @@ class WatchRepository(private val apis: ApiProvider, private val links: MediaLin
         val now = System.currentTimeMillis()
         set(s.copy(list = listOf(ListEntry(item.id, item, now, now)) + s.list))
         val stored = item.copy(screenshotUrl = links.relativeImage(item.screenshotUrl))
-        request(local = true) {
+        writeMyList {
             addToWatchList(stored)
             setWatchListCompleted(item.id, CompletedRequest(true))
         }
@@ -91,7 +96,7 @@ class WatchRepository(private val apis: ApiProvider, private val links: MediaLin
     fun setCompleted(id: String, completed: Boolean) {
         val s = _state.value
         set(s.copy(list = s.list.map { if (it.id == id) it.copy(completedAt = if (completed) System.currentTimeMillis() else null) else it }))
-        request(local = true) { setWatchListCompleted(id, CompletedRequest(completed)) }
+        writeMyList { setWatchListCompleted(id, CompletedRequest(completed)) }
     }
 
     /** An episode ticked as watched, or not, by hand. Watched, it has no resume point left. */
@@ -112,14 +117,20 @@ class WatchRepository(private val apis: ApiProvider, private val links: MediaLin
 
     private fun set(next: WatchState) { _state.value = next }
 
-    // A request whose answer (the whole state) replaces what's here when still current;
-    // a failed change reloads, undoing what was shown.
-    private fun request(local: Boolean, call: suspend StalkerApi.() -> WatchState) {
+    private fun writeMyList(call: suspend StalkerApi.() -> WatchState) = request(local = true, myList = true, call = call)
+
+    // A failed edit reloads the server state.
+    private fun request(local: Boolean, myList: Boolean = false, call: suspend StalkerApi.() -> WatchState) {
         val n = order.next(local)
+        if (myList) _myListWrites.update { it.copy(pending = it.pending + 1) }
         scope.launch {
-            runCatching { apis.get().call() }
-                .onSuccess { if (order.accept(n)) _state.value = it.withImages() }
-                .onFailure { if (local) load() }
+            try {
+                runCatching { apis.get().call() }
+                    .onSuccess { if (order.accept(n)) _state.value = it.withImages() }
+                    .onFailure { if (local) load() }
+            } finally {
+                if (myList) _myListWrites.update { MyListWrites(it.pending - 1, it.revision + 1) }
+            }
         }
     }
 

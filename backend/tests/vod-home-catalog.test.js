@@ -5,7 +5,9 @@ import path from 'path'
 import { createRequire } from 'module'
 const require = createRequire(import.meta.url)
 const { VodListStore } = require('../vod/VodListStore.js')
-const { catalogIndex, visibleTo, searchCatalog } = require('../vod/home/catalog.js')
+const { catalogIndex, visibleCatalog, visibleTo, searchCatalog } = require('../vod/home/catalog.js')
+const { buildRow } = require('../vod/home/rows.js')
+const VodManager = require('../stalker/VodManager.js')
 
 let dir, store
 const t = (id, name, extra = {}) => ({ id, name, year: '2020', genres: [], rating: 0, episodes: [], isSeries: false, screenshotUri: `/p/${id}.png`, ...extra })
@@ -40,6 +42,21 @@ describe('catalogIndex', () => {
     store.save('vod', '5', [t('1', 'Heat'), t('2', 'Up')], 2)
     expect(catalogIndex(store).entries.length).toBe(2)
   })
+
+  it('excludes removed categories after the portal lists its current categories', async () => {
+    store.save('vod', '1', [t('old', 'Removed')], 1, 'OLD')
+    store.save('vod', '2', [t('current', 'Current')], 1, 'CURRENT')
+    store.save('series', '3', [t('show', 'Show')], 1, 'SHOWS')
+    expect(catalogIndex(store).entries.map(e => e.id)).toEqual(['old', 'current', 'show'])
+
+    const vod = new VodManager({ _stalkerCall: async () => ({ js: [{ id: '2', title: 'CURRENT' }] }) }, { store })
+    await vod.getCategories('vod')
+    store.rememberCategories('vod', [])
+    const reopened = new VodListStore(dir, 'http://tv.example.com/c/', 'AA')
+    for (const source of [store, reopened]) {
+      expect(catalogIndex(source).entries.map(e => e.id)).toEqual(['current', 'show'])
+    }
+  })
 })
 
 describe('visibleTo', () => {
@@ -49,7 +66,7 @@ describe('visibleTo', () => {
     store.save('vod', '8', [t('3', 'Visible title')], 1, 'ACTION')
     const filters = { hiddenLanguages: new Set(['FR']) }
     expect(visibleTo(catalogIndex(store).entries, filters).map(e => e.id)).toEqual(['3'])
-    store.rememberCategoryTitles('vod', [{ id: '7', title: 'DRAMA' }])
+    store.rememberCategories('vod', [{ id: '7', title: 'DRAMA' }, { id: '8', title: 'ACTION' }])
     expect(visibleTo(catalogIndex(store).entries, filters).map(e => e.id)).toEqual(['2', '3'])
   })
 
@@ -60,6 +77,16 @@ describe('visibleTo', () => {
     const c = catalogIndex(store).entries
     expect(visibleTo(c, { hiddenCategories: new Set(['FRENCH MOVIES']) }).map((e) => e.id)).toEqual(['1'])
     expect(visibleTo(c, { showAdult: true }).map((e) => e.id)).toEqual(['1', '2', '3'])
+  })
+
+  it('uses a visible real category when a title also belongs to a hidden one', () => {
+    store.save('vod', '5', [t('1', 'Heat'), t('2', 'Hidden')], 1, 'ACTION')
+    store.save('vod', '6', [t('1', 'Heat')], 1, 'CRIME')
+    store.save('vod', '*', [t('1', 'Heat'), t('2', 'Hidden')], 1, 'All')
+    const ctx = visibleCatalog(store, { hiddenCategories: new Set(['ACTION']), hiddenLanguages: new Set(), showAdult: false })
+    expect(searchCatalog(ctx.entries, 'He').map(e => e.categoryId)).toEqual(['6'])
+    const watch = { list: [{ id: '1', item: { name: 'Heat' } }, { id: '2', item: { name: 'Hidden' } }] }
+    expect(buildRow('mylist', { ...ctx, watch }).map(e => [e.id, e.categoryId])).toEqual([['1', '6']])
   })
 })
 

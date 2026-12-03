@@ -10,6 +10,7 @@ import HomeTile from './HomeTile'
 export default function HomeRow({ id, title, onOpenItem, onOpenHistory, onDownload, onSeeAll, showWhenEmpty }) {
   const [items, setItems] = useState(null)
   const [failed, setFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
   const stripRef = useRef(null)
   const [ends, setEnds] = useState({ left: false, right: false })
 
@@ -21,7 +22,7 @@ export default function HomeRow({ id, title, onOpenItem, onOpenHistory, onDownlo
       .then((r) => { if (alive) setItems(r.items || []) })
       .catch(() => { if (alive) setFailed(true) })
     return () => { alive = false }
-  }, [id])
+  }, [id, attempt])
 
   const updateEnds = useCallback(() => {
     const el = stripRef.current
@@ -49,22 +50,7 @@ export default function HomeRow({ id, title, onOpenItem, onOpenHistory, onDownlo
     if (el) el.scrollBy({ left: direction * el.clientWidth * 0.9, behavior: 'smooth' })
   }
 
-  if (failed) return null
-
-  if (!items) {
-    return (
-      <section aria-label={title}>
-        <Skeleton className="h-4 w-40 mb-3 rounded-full" />
-        <div className="flex gap-3 overflow-hidden">
-          {Array.from({ length: 6 }).map((_, i) => (
-            <Skeleton key={i} className="w-[150px] shrink-0 aspect-[2/3]" />
-          ))}
-        </div>
-      </section>
-    )
-  }
-
-  if (!items.length && !showWhenEmpty) return null
+  if (items?.length === 0 && !showWhenEmpty) return null
 
   return (
     <section aria-label={title}>
@@ -77,7 +63,20 @@ export default function HomeRow({ id, title, onOpenItem, onOpenHistory, onDownlo
         )}
       </div>
 
-      {items.length > 0 && <div className="relative group">
+      {failed ? (
+        <div className="flex items-center gap-3 text-sm text-[var(--color-muted)]">
+          <p role="status">Couldn&apos;t load {title}.</p>
+          <button type="button" className="underline" onClick={() => setAttempt((n) => n + 1)}>Retry</button>
+        </div>
+      ) : !items && (
+        <div className="flex gap-3 overflow-hidden">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <Skeleton key={i} className="w-[150px] shrink-0 aspect-[2/3]" />
+          ))}
+        </div>
+      )}
+
+      {items?.length > 0 && <div className="relative group">
         <div
           ref={stripRef}
           className="flex gap-3 overflow-x-auto scroll-smooth snap-x pt-1 pb-2 -mx-1 px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"

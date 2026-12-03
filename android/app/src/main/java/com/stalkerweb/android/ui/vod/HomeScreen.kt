@@ -66,6 +66,7 @@ import com.stalkerweb.android.ui.utils.rememberIsTV
 fun HomeScreen(
     state: HomeState,
     hasMyList: Boolean,
+    savingMyList: Boolean,
     onOpen: (HomeItem) -> Unit,
     onSearch: (String) -> Unit,
     onLoad: () -> Unit,
@@ -76,7 +77,9 @@ fun HomeScreen(
     var view by rememberSaveable { mutableStateOf("rows") }
 
     // The first tile of the first row that arrives: where a remote starts.
-    val firstLoaded = state.rows.firstOrNull { (state.items[it.id] as? RowLoad.Loaded)?.items?.isNotEmpty() == true }
+    val firstLoaded = state.rows.firstOrNull {
+        (it.id != "mylist" || !savingMyList) && (state.items[it.id] as? RowLoad.Loaded)?.items?.isNotEmpty() == true
+    }
     val firstFocus = remember { FocusRequester() }
     var focusDone by remember { mutableStateOf(false) }
     LaunchedEffect(firstLoaded?.id) {
@@ -132,7 +135,7 @@ fun HomeScreen(
                     TextButton(onClick = onLoad) { Text("Retry") }
                 }
                 state.rows.isEmpty() -> EmptyState(Icons.Default.Movie, "No Home rows are enabled.")
-                else -> HomeRowsList(state, hasMyList, tileWidth, firstLoaded?.id, firstFocus, onOpen, onLoad) { view = "mylist" }
+                else -> HomeRowsList(state, hasMyList, savingMyList, tileWidth, firstLoaded?.id, firstFocus, onOpen, onLoad) { view = "mylist" }
             }
         }
     }
@@ -143,6 +146,7 @@ fun HomeScreen(
 private fun HomeRowsList(
     state: HomeState,
     hasMyList: Boolean,
+    savingMyList: Boolean,
     tileWidth: Dp,
     firstRowId: String?,
     firstFocus: FocusRequester,
@@ -156,7 +160,8 @@ private fun HomeRowsList(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         items(state.rows, key = { it.id }) { row ->
-            when (val load = state.items[row.id] ?: RowLoad.Loading) {
+            val load = if (row.id == "mylist" && savingMyList) RowLoad.Loading else state.items[row.id] ?: RowLoad.Loading
+            when (load) {
                 RowLoad.Loading -> HomeRowLoading(row.title, tileWidth)
                 is RowLoad.Loaded -> if (load.items.isNotEmpty() || (row.id == "mylist" && hasMyList)) {
                     HomeRowContent(
@@ -214,7 +219,6 @@ private fun HomeRowContent(
                     modifier = Modifier.width(tileWidth)
                         .then(if (index == 0 && firstFocus != null) Modifier.focusRequester(firstFocus) else Modifier),
                     progress = item.progress?.toFloat(),
-                    watched = item.finished,
                 )
             }
         }
@@ -275,7 +279,6 @@ private fun SearchResults(results: List<HomeItem>?, columns: Int, onOpen: (HomeI
                     isHD = item.isHD,
                     onClick = { onOpen(item) },
                     progress = item.progress?.toFloat(),
-                    watched = item.finished,
                 )
             }
         }

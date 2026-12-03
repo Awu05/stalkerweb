@@ -48,7 +48,7 @@ describe('NewEpisodes', () => {
     setUp()
     const n = checker()
     await n.check()
-    expect(saved().shows['series:s1']).toEqual({ season: 1, episode: 3, changedAt: null })
+    expect(saved().shows['series:s1']).toEqual({ season: 1, episode: 3, episodeKey: 's1:s1-s1:e3', changedAt: null })
     expect(n.newFor(buckets[0], store)).toEqual([])
   })
 
@@ -85,6 +85,40 @@ describe('NewEpisodes', () => {
     newest.s1 = { season: 1, episode: 4 }
     await n.check()
     expect(n.newFor(W(), store)).toEqual([])
+  })
+
+  it('honors an episode marked watched without playing it', async () => {
+    setUp()
+    const n = checker()
+    await n.check()
+    clock += DAY + 1
+    newest.s1 = { season: 2, episode: 1 }
+    await n.check()
+    const list = [{ id: 's1', item: { isSeries: true } }]
+    expect(n.newFor(W({ list, watchedEpisodes: ['s1:s1-s1:e1'] }), store)).toHaveLength(1)
+    expect(n.newFor(W({ list, watchedEpisodes: ['s1:s1-s2:e1'] }), store)).toEqual([])
+  })
+
+  it('checks again once the saved catalogue has a followed show', async () => {
+    setUp([])
+    const n = checker()
+    await n.check()
+    expect(fs.existsSync(path.join(store.dir, 'episodes.json'))).toBe(false)
+    store.save('series', '9', [{ id: 's1', name: 'Show s1' }], 2, 'SHOWS')
+    clock += 10 * 60 * 1000
+    await n.check()
+    expect(seasonCalls).toEqual(['s1'])
+    expect(saved().checkedAt).toBe(clock)
+  })
+
+  it('adds episode keys to legacy records without changing when the episode was new', async () => {
+    setUp()
+    const changedAt = clock - 2 * DAY
+    fs.writeFileSync(path.join(store.dir, 'episodes.json'), JSON.stringify({
+      checkedAt: changedAt, shows: { 'series:s1': { season: 1, episode: 3, changedAt } },
+    }))
+    await checker().check()
+    expect(saved().shows['series:s1']).toEqual({ season: 1, episode: 3, episodeKey: 's1:s1-s1:e3', changedAt })
   })
 
   it('uses the title\'s own episode list when it has one', async () => {

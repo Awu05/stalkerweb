@@ -38,7 +38,6 @@ data class HomeItem(
     /** A player link (Continue Watching): the title opens by it. */
     val params: String? = null,
     val progress: Double? = null,
-    val finished: Boolean = false,
 ) {
     fun toVodItem() = VodItem(
         id = id, name = name, description = description, year = year, durationMin = durationMin, isHD = isHD,

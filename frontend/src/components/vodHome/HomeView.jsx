@@ -38,7 +38,8 @@ export default function HomeView({ search = '', onOpenItem, onOpenHistory, onDow
   const [error, setError] = useState('')
   const [view, setView] = useState('rows')
   const [results, setResults] = useState(null)
-  const [searching, setSearching] = useState(false)
+  const [searchFailed, setSearchFailed] = useState(false)
+  const [searchAttempt, setSearchAttempt] = useState(0)
 
   const loadRows = useCallback(() => {
     setLoading(true)
@@ -53,39 +54,40 @@ export default function HomeView({ search = '', onOpenItem, onOpenHistory, onDow
 
   const q = search.trim()
   useEffect(() => {
-    if (q.length < 2) {
-      setResults(null)
-      setSearching(false)
-      return
-    }
-    let alive = true
     setResults(null)
-    setSearching(true)
+    setSearchFailed(false)
+    if (q.length < 2) return
+    let alive = true
     setView('rows')
     const timer = setTimeout(() => {
       searchVodHome(q)
-        .then((r) => { if (alive) { setResults(r.items || []); setSearching(false) } })
-        .catch(() => { if (alive) { setResults([]); setSearching(false) } })
+        .then((r) => { if (alive) setResults(r.items || []) })
+        .catch(() => { if (alive) setSearchFailed(true) })
     }, 300)
     return () => { alive = false; clearTimeout(timer) }
-  }, [q])
+  }, [q, searchAttempt])
 
   return (
     <div className="flex-1 overflow-y-auto p-4">
       {q.length >= 2 ? (
         <div aria-label={`Search results for ${q}`}>
-          {searching && (
+          {searchFailed ? (
+            <div className="flex flex-col items-center gap-3 py-16 text-[var(--color-muted)]">
+              <p role="status" className="text-sm">Couldn&apos;t search Home.</p>
+              <Button variant="outline" size="sm" onClick={() => setSearchAttempt((n) => n + 1)}>Retry</Button>
+            </div>
+          ) : !results && (
             <div className="flex items-center justify-center py-16">
               <Loader2 size={24} className="animate-spin text-[var(--color-primary-light)]" />
             </div>
           )}
-          {!searching && results?.length === 0 && (
+          {results?.length === 0 && (
             <div className="flex flex-col items-center justify-center h-48 gap-2 text-[var(--color-muted)]">
               <Film size={32} className="opacity-20" />
               <p className="text-sm">No titles match.</p>
             </div>
           )}
-          {!searching && results?.length > 0 && (
+          {results?.length > 0 && (
             <div className={RESULT_GRID}>
               {results.map((item) => (
                 <HomeTile

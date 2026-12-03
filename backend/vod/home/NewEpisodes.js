@@ -38,7 +38,7 @@ function numberOf(value) {
 }
 
 // episodes.json as last written:
-// { checkedAt, shows: { '<entry.key>': { season, episode, changedAt } } }.
+// { checkedAt, shows: { '<entry.key>': { season, episode, episodeKey, changedAt } } }.
 // A missing or unreadable file is a connection never checked.
 function readEpisodes(file) {
   try {
@@ -100,6 +100,7 @@ class NewEpisodes {
     // error must not forget a change the viewers haven't seen yet.
     const shows = { ...previous.shows };
     const entries = this.showsToCheck(store);
+    if (!entries.length) return;
     let paused = false;
     let complete = true;
     const connected = () => this.appState.vodManager === vm && !this.appState.asleep;
@@ -139,6 +140,9 @@ class NewEpisodes {
         shows[entry.key] = { ...newest, changedAt: null };   // first sight only records
       } else if (newest.season > old.season || (newest.season === old.season && newest.episode > old.episode)) {
         shows[entry.key] = { ...newest, changedAt: this.now() };
+      } else if (newest.episodeKey && newest.episodeKey !== old.episodeKey
+        && newest.season === old.season && newest.episode === old.episode) {
+        shows[entry.key] = { ...old, episodeKey: newest.episodeKey };
       }
     }
 
@@ -201,8 +205,16 @@ class NewEpisodes {
     const last = numbered.reduce((a, b) => b.number >= a.number ? b : a);
     const episodes = await vm.getEpisodes(entry.id, last.id);
     if (!Array.isArray(episodes) || !episodes.length) return null;
-    const numbers = episodes.map((episode) => numberOf(episode.seriesNumber)).filter((number) => number !== null);
-    return { season: last.number, episode: numbers.length ? Math.max(...numbers) : episodes.length };
+    let latest = episodes.at(-1);
+    let episodeNumber = null;
+    for (const episode of episodes) {
+      const number = numberOf(episode.seriesNumber);
+      if (number === null || (episodeNumber !== null && number <= episodeNumber)) continue;
+      latest = episode;
+      episodeNumber = number;
+    }
+    const episodeKey = last.id && latest.episodeId ? `${entry.id}:${last.id}:${latest.episodeId}` : null;
+    return { season: last.number, episode: episodeNumber ?? episodes.length, episodeKey };
   }
 
   /**
@@ -214,12 +226,14 @@ class NewEpisodes {
     const { byKey } = catalogIndex(store);
     const history = watch?.history ?? [];
     const list = watch?.list ?? [];
+    const watched = new Set(watch?.watchedEpisodes ?? []);
     const out = [];
 
     for (const [key, show] of Object.entries(shows)) {
       if (show?.changedAt == null || now - show.changedAt > NEW_FOR_MS) continue;
       const entry = byKey.get(key);
       if (!entry) continue;
+      if (show.episodeKey && watched.has(show.episodeKey)) continue;
 
       const seen = history.find((h) => watchKind(h.key) === 'series' && titleIdOf(h.key) === entry.id);
       const followed = seen || list.some((l) => String(l.id) === entry.id && listKind(l.item) === 'series');
