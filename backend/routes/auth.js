@@ -318,9 +318,7 @@ module.exports = function authModule(appState, config, { connectOnce } = {}) {
     }
   });
 
-  // ── GET /api/auth/device-defaults?mac=&serial_number= ─────────────────────
-  // The fingerprint sent when a profile sets none of its own, for the profile
-  // form's "Fill with defaults" button (the hashes depend on the mac/serial).
+  // GET /api/auth/device-defaults?mac=&serial_number=
   router.get('/device-defaults', (req, res) => {
     res.json(StalkerClient.defaultFingerprint({
       mac: String(req.query.mac || ''), serial_number: String(req.query.serial_number || ''),
@@ -347,7 +345,7 @@ module.exports = function authModule(appState, config, { connectOnce } = {}) {
       mac: shown?.mac || null,
       profile: connected ? appState.sessionManager.getProfile() : null,
       token: connected ? appState.identity?.token : null,
-      device: describeDevice(connected ? appState.sessionManager.identity : shown),
+      device: describeDevice(connected ? appState.sessionManager.identity : asleep ? shown : null),
       watchdog: watchdog ? { lastPingAt: watchdog.lastPingAt, pingCount: watchdog.pingCount } : null,
       lastActivityAt: appState.lastActivityAt || null,
       idleTimeoutMs: appState.idleTimeoutMs || null,

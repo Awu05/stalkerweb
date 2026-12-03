@@ -220,11 +220,13 @@ function LinkRow({ label, url, hint, icon: Icon, filename }) {
 function ProfileSheet({ initial, onSave, onClose }) {
   // The blanks the server fills in anyway, shown as it does (lib/profileRequired.js).
   const [form, setForm]       = useState(() => prepareForm({ ...DEFAULT_FORM, ...initial }))
-  const [showAdv, setShowAdv] = useState(false)
-  // The custom-device fields stay folded away until asked for — or until the profile already has a value in one.
+  const [showFp, setShowFp] = useState(() => FINGERPRINT_FIELDS.some((field) => String(initial?.[field] ?? '').trim()))
+  const [showAdv, setShowAdv] = useState(showFp)
   const [fillingFp, setFillingFp] = useState(false)
   const [fpError, setFpError] = useState('')
-  const [showFp, setShowFp] = useState(() => FINGERPRINT_FIELDS.some((f) => !!String(initial?.[f] ?? '').trim()))
+  const [fpDefaults, setFpDefaults] = useState({})
+  const fpRequest = useRef(null)
+  const mac = normalizeMac(form.mac)
 
   const set     = k => e => setForm(f => ({ ...f, [k]: e.target.value }))
   const setBool = k => v => setForm(f => ({ ...f, [k]: v }))
@@ -243,8 +245,21 @@ function ProfileSheet({ initial, onSave, onClose }) {
     const v = e.target.value
     setForm(f => ({ ...f, [k]: v, [sendKey]: f[k] ? f[sendKey] : f[sendKey] || !!v.trim() }))
   }
-  // A field the IDs are made from, changed: the IDs again.
-  const setMade = k => e => { const v = e.target.value; setForm(f => (made ? withIds(idSource)({ ...f, [k]: v }) : { ...f, [k]: v })) }
+  function resetFingerprintDefaults() {
+    fpRequest.current = null
+    setFillingFp(false)
+    setFpError('')
+    setFpDefaults({})
+  }
+
+  const setMade = k => e => {
+    const value = e.target.value
+    if (k === 'mac' || k === 'serial_number') resetFingerprintDefaults()
+    setForm(f => {
+      const updated = { ...f, [k]: value }
+      return made ? withIds(idSource)(updated) : updated
+    })
+  }
   const setMac = setMade('mac')
   // The IDs typed in before one was chosen, put back on "Typed in" (an STBEmu import's own, say).
   const idsBefore = useRef(null)
@@ -264,13 +279,42 @@ function ProfileSheet({ initial, onSave, onClose }) {
   const missing = missingFields(form)
   const missingAdvanced = missing.some((m) => m.advanced)
 
+  const fingerprintValue = (key) => String(form[key] ?? '').trim() ? form[key] : fpDefaults[key] ?? form[key] ?? ''
+
+  function setFingerprintField(key, value) {
+    setForm(f => ({ ...f, [key]: value }))
+    setFpDefaults(defaults => Object.hasOwn(defaults, key) ? { ...defaults, [key]: '' } : defaults)
+  }
+
+  async function fillFingerprintDefaults() {
+    const request = {}
+    fpRequest.current = request
+    setFillingFp(true)
+    setFpError('')
+    try {
+      const defaults = await getDeviceDefaults({ mac, serial_number: form.serial_number })
+      if (fpRequest.current === request) setFpDefaults(defaults)
+    } catch (error) {
+      if (fpRequest.current === request) setFpError(error.message || 'Could not load the defaults.')
+    } finally {
+      if (fpRequest.current === request) {
+        fpRequest.current = null
+        setFillingFp(false)
+      }
+    }
+  }
+
+  function removeCustomDevice() {
+    resetFingerprintDefaults()
+    setForm(f => ({ ...f, ...Object.fromEntries(FINGERPRINT_FIELDS.map(key => [key, ''])) }))
+    setShowFp(false)
+  }
+
   function handleSubmit(e) {
     e.preventDefault()
-    if (missing.length) return
-    // The portal is sent the MAC as saved: the same form its device IDs were hashed from.
-    // The source saved with it: guessing it back from the IDs can pick the wrong one.
-    const p = { ...form, portal: normalizePortal(form.portal), mac: normalizeMac(form.mac) || form.mac, device_id_source: idSource }
-    onSave(p)
+    if (missing.length || fillingFp) return
+    const fingerprint = Object.fromEntries(FINGERPRINT_FIELDS.map(key => [key, fingerprintValue(key)]))
+    onSave({ ...form, ...fingerprint, portal: normalizePortal(form.portal), mac, device_id_source: idSource })
   }
 
   return (
@@ -405,11 +449,10 @@ function ProfileSheet({ initial, onSave, onClose }) {
                 </Field>
               )}
 
-              {/* Real-box fingerprint — blank sends the MAG250 defaults */}
               <div className="pt-1 border-t border-[var(--color-border)] space-y-3">
                 {!showFp ? (
                   <Button type="button" variant="outline" onClick={() => setShowFp(true)} className="h-9 px-3 text-xs gap-1.5">
-                    <Plus size={13} /> Use a device that isn't listed
+                    <Plus size={13} /> Use a device that isn&apos;t listed
                   </Button>
                 ) : (
                   <>
@@ -429,30 +472,17 @@ function ProfileSheet({ initial, onSave, onClose }) {
                       ['metrics_random', 'Metrics random', ''],
                     ].map(([key, label, ph]) => (
                       <Field key={key} label={label} id={`prof-fp-${key}`}>
-                        <Input id={`prof-fp-${key}`} placeholder={ph} value={form[key] || ''}
-                          onChange={set(key)} className="font-mono text-xs" />
+                        <Input id={`prof-fp-${key}`} placeholder={ph} value={fingerprintValue(key)}
+                          onChange={e => setFingerprintField(key, e.target.value)} className="font-mono text-xs" />
                       </Field>
                     ))}
-                    {/* Puts the MAG250 values the app sends by default into the empty fields, to read and edit. */}
-                    <Button type="button" variant="outline" disabled={fillingFp} className="h-9 px-3 text-xs gap-1.5"
-                      onClick={async () => {
-                        setFillingFp(true); setFpError('')
-                        try {
-                          const d = await getDeviceDefaults({ mac: form.mac, serial_number: form.serial_number })
-                          // Only the empty fields: what's already typed stays.
-                          setForm((f) => ({ ...f, ...Object.fromEntries(FINGERPRINT_FIELDS.filter((k) => !String(f[k] ?? '').trim()).map((k) => [k, d[k] || ''])) }))
-                        } catch (err) { setFpError(err.message || 'Could not load the defaults.') }
-                        finally { setFillingFp(false) }
-                      }}>
+                    {!mac && <p className="text-xs text-[var(--color-muted)]">Enter a valid MAC address to fill defaults.</p>}
+                    <Button type="button" variant="outline" disabled={!mac || fillingFp} className="h-9 px-3 text-xs gap-1.5"
+                      onClick={fillFingerprintDefaults}>
                       {fillingFp ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />} Fill with defaults
                     </Button>
                     {fpError && <p className="text-xs text-[var(--color-live)]" role="alert">{fpError}</p>}
-                    {/* Clears every value and folds the section away, back to the MAG250 defaults. */}
-                    <Button type="button" variant="outline" className="h-9 px-3 text-xs"
-                      onClick={() => {
-                        setForm((f) => ({ ...f, ...Object.fromEntries(FINGERPRINT_FIELDS.map((k) => [k, ''])) }))
-                        setShowFp(false)
-                      }}>
+                    <Button type="button" variant="outline" className="h-9 px-3 text-xs" onClick={removeCustomDevice}>
                       Remove custom device
                     </Button>
                   </>
@@ -472,7 +502,7 @@ function ProfileSheet({ initial, onSave, onClose }) {
               </p>
             )}
             <div className="flex gap-3">
-              <Button type="submit" className="flex-1" disabled={missing.length > 0}>Save Profile</Button>
+              <Button type="submit" className="flex-1" disabled={missing.length > 0 || fillingFp}>Save Profile</Button>
               <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
             </div>
           </div>
@@ -623,7 +653,7 @@ export default function SetupPage() {
   const navigate = useNavigate()
   const location = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
-  const { connected, portalLive, badge, setConnected, setEpgEnabled, setLastPingAt, setIdleInfo, viewer, viewers, connection, refreshConnection } = useApp()
+  const { connected, portalLive, badge, setConnected, setEpgEnabled, setLastPingAt, setIdleInfo, viewer, viewers, connection, deviceProfile, refreshConnection } = useApp()
   // What the connection offers (lib/connection.js): Disconnect while connected or asleep — a failed wake too.
   const actions = connectionActions({ connected: badge.tone === 'ok', asleep: badge.tone === 'asleep' || badge.tone === 'error', wakeError: badge.tone === 'error' ? badge.text : null })
 
@@ -663,7 +693,6 @@ export default function SetupPage() {
   const [logoNotice, setLogoNotice]   = useState(null)
   const [testName, setTestName]       = useState('')
   const [testResult, setTestResult]   = useState(null)
-  const [deviceProfile, setDeviceProfile] = useState(null)
   const [unmatchedChannels, setUnmatchedChannels] = useState([])
   const [logoSearchOpen, setLogoSearchOpen]       = useState(false)
   const [logoSearchQuery, setLogoSearchQuery]     = useState('')
@@ -739,7 +768,6 @@ export default function SetupPage() {
         }
       }
       if (logos) { setLogoOverrides(logos.overrides || {}); setLogoStats(logos.stats || null) }
-      if (status?.device) setDeviceProfile(status.device)
       setInitLoading(false)
     })()
   }, [])
@@ -820,7 +848,6 @@ export default function SetupPage() {
     try {
       await connect(profile)
       setConnected(true)
-      refreshConnection?.()   // another connection while already connected: the name changes too
       setConnectedPortal({ portal: profile.portal, mac: profile.mac })
 
       // Discard any channel list / favorites cached from a previously
@@ -832,8 +859,7 @@ export default function SetupPage() {
       // Mark this profile active. Channel filters belong to the viewer, not
       // the portal profile, so they stay as they are.
       await setActiveProfile(profile.id).catch(() => {})
-      // The Device Profile card shows this connection's device, not the last one's.
-      getStatus().then((st) => { if (st?.device) setDeviceProfile(st.device) }).catch(() => {})
+      refreshConnection?.()
 
       setNotice({ type: 'success', msg: `Connected to ${profile.name || profile.portal}` })
       setTimeout(() => navigate('/channels', { replace: true }), 900)
@@ -850,6 +876,7 @@ export default function SetupPage() {
       setConnected(false)
       setConnectedPortal(null)
       await setActiveProfile(null).catch(() => {})
+      refreshConnection?.()
       setLastPingAt(null)
       setIdleInfo(null)
       setNotice({ type: 'success', msg: 'Disconnected.' })

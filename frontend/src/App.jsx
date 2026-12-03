@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, lazy, Suspense } from 'react'
+import { useCallback, useEffect, useMemo, useState, lazy, Suspense } from 'react'
 import { BrowserRouter, Routes, Route, NavLink, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { Tv2, Settings, Loader2, Film, LayoutGrid, Download, CircleDot, PanelLeftClose, PanelLeftOpen, LogOut, Server } from 'lucide-react'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -262,6 +262,7 @@ function AppInner() {
   const [disabledLanguages, setDisabledLanguages] = useState(new Set())
   const [viewer, setViewer]   = useState(null)   // /api/viewers/me
   const [connection, setConnection] = useState(null)   // { name, host } of the portal connected to (lib/connection.js)
+  const [deviceProfile, setDeviceProfile] = useState(null)
   const [viewers, setViewers] = useState([])
   const [pickerOpen, setPickerOpen] = useState(false)
   const [pickerRequired, setPickerRequired] = useState(false)
@@ -291,6 +292,10 @@ function AppInner() {
         : { lastActivityAt, idleTimeoutMs }
     )
   }
+
+  const updateDeviceProfile = useCallback((device = null) => {
+    setDeviceProfile(previous => JSON.stringify(previous) === JSON.stringify(device) ? previous : device)
+  }, [])
 
   // The viewer's own filters drive every channel list (Channels, Guide, Player).
   function applyViewer(me) {
@@ -366,6 +371,7 @@ function AppInner() {
         setConnected(portalUsable(status))
         setBadge(connectionBadge(status))
         setConnection(connectionLabel(status, getCachedProfiles()))
+        updateDeviceProfile(status.device)
         if (status.version) setVersion(status.version)
         loadWatch()   // what this viewer watched (after the viewer is set above)
         setEpgEnabled(settings.epg_enabled !== false)
@@ -382,6 +388,7 @@ function AppInner() {
       try {
         const s = await getStatus({ background: true })   // the 30 s poll never wakes the server
         setConnected(portalUsable(s))
+        updateDeviceProfile(s.device)
         setBadge(prev => {
           const next = connectionBadge(s)
           return prev.text === next.text ? prev : next
@@ -398,12 +405,13 @@ function AppInner() {
         setConnected(false)
         setBadge(connectionBadge(null))
         setConnection(null)
+        updateDeviceProfile()
       }
     }
     let cancelled = false
     load().then(ok => { if (ok && !cancelled) id = setInterval(poll, 30_000) })
     return () => { cancelled = true; clearInterval(id) }
-  }, [])
+  }, [updateDeviceProfile])
 
   // Asleep (or a wake that failed): each request someone makes is followed by a
   // status check, so the badge shows the wake at once, not at the 30 s poll.
@@ -411,6 +419,7 @@ function AppInner() {
     getStatus,
     onStatus: (s) => {
       setConnected(portalUsable(s))
+      updateDeviceProfile(s.device)
       setBadge(prev => {
         const next = connectionBadge(s)
         return prev.text === next.text ? prev : next
@@ -448,24 +457,27 @@ function AppInner() {
     ? () => (background ? navigate(-1) : navigate('/channels', { replace: true }))
     : null
 
+  const refreshConnection = useCallback(() => {
+    return getStatus({ background: true }).then(s => {
+      setConnection(connectionLabel(s, getCachedProfiles()))
+      setBadge(connectionBadge(s))
+      updateDeviceProfile(s.device)
+    }).catch(() => {})
+  }, [updateDeviceProfile])
+
   const ctxValue = useMemo(
     () => ({ connected, setConnected, badge, portalLive: badge.tone === 'ok', epgEnabled, setEpgEnabled, showAdult, setShowAdult, disabledGenres, setDisabledGenres, disabledLanguages, setDisabledLanguages, setLastPingAt, setIdleInfo,
-      viewer, viewers, refreshViewers, switchViewer, applyViewer, openViewerPicker: () => setPickerOpen(true), connection, refreshConnection,
+      viewer, viewers, refreshViewers, switchViewer, applyViewer, openViewerPicker: () => setPickerOpen(true), connection, deviceProfile, refreshConnection,
       // Keeps the current viewer in step with a filter just saved (no reload).
       updateViewerFields: (fields) => setViewer((v) => (v ? { ...v, ...fields } : v)) }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the functions only call setters
-    [connected, badge, epgEnabled, showAdult, disabledGenres, disabledLanguages, viewer, viewers, connection]
+    [connected, badge, epgEnabled, showAdult, disabledGenres, disabledLanguages, viewer, viewers, connection, deviceProfile]
   )
 
-  // Connecting, switching connection or disconnecting (in Settings) shows in
-  // the sidebar at once, not at the next status poll.
-  function refreshConnection() {
-    return getStatus().then(s => { setConnection(connectionLabel(s, getCachedProfiles())); setBadge(connectionBadge(s)) }).catch(() => {})
-  }
   useEffect(() => {
     if (!connected) { setConnection(null); setBadge(connectionBadge(null)) }
     else refreshConnection()
-  }, [connected])
+  }, [connected, refreshConnection])
 
   if (needsLogin) return <LoginPage />
 
