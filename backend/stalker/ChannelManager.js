@@ -162,6 +162,7 @@ class ChannelManager {
 
   // A whole list and its genres put in place at once, with their lookups.
   _setList(channels, groups) {
+    this._lastLoadComplete = true;
     this._channels = channels;
     this._groups = groups;
     this._genreMap = new Map(groups.map((g) => [String(g.id), g.name]));
@@ -434,6 +435,7 @@ class ChannelManager {
   }
 
   getChannels() { return this._channels; }
+  getCompleteChannels() { return this._lastLoadComplete ? this._channels : null; }
   getGroups() { return this._groups; }
 
   // Accepts a current uniqueId or an id minted by an older build (the legacy

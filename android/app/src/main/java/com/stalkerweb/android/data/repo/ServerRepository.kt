@@ -120,6 +120,7 @@ class ServerRepository(private val prefs: AppPrefs, private val apis: ApiProvide
                 prehash           = profile.prehash.orEmpty(),
                 hwVersion2        = profile.hwVersion2.orEmpty(),
                 metricsRandom     = profile.metricsRandom.orEmpty(),
+                profileId         = profile.id,
             )
         )
         if (resp.success) setActiveProfile(profile.id)

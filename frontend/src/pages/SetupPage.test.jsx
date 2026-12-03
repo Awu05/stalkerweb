@@ -12,11 +12,12 @@ let host, root
 const profile = { id: 'p1', name: 'Test portal', portal: 'https://example.com/c/', mac: '00-1a-79-aa-bb-cc', stb_type: 'Custom STB' }
 const button = (text) => [...host.querySelectorAll('button')].find(el => el.textContent.trim() === text)
 
-async function mount(deviceDefaults) {
+async function mount(deviceDefaults, { profiles = [profile], portalDump } = {}) {
   const fetch = vi.fn(async (url, options) => {
-    if (url === '/api/profiles') return Response.json({ profiles: [profile], activeProfileId: null })
+    if (url === '/api/profiles') return Response.json({ profiles, activeProfileId: null })
     if (url === '/api/profiles/p1') return Response.json(JSON.parse(options.body))
     if (url.startsWith('/api/auth/device-defaults?')) return deviceDefaults()
+    if (url.startsWith('/api/auth/portal-dump?')) return portalDump()
     return Response.json({})
   })
   vi.stubGlobal('fetch', fetch)
@@ -28,9 +29,9 @@ async function mount(deviceDefaults) {
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
-  const render = (deviceProfile) => act(async () => {
+  const render = (deviceProfile, status) => act(async () => {
     root.render(
-      <AppContext.Provider value={{ badge: { tone: 'idle' }, deviceProfile }}>
+      <AppContext.Provider value={{ badge: { tone: 'idle' }, deviceProfile, ...status }}>
         <MemoryRouter initialEntries={['/settings?tab=connection']}><SetupPage /></MemoryRouter>
       </AppContext.Provider>,
     )
@@ -97,4 +98,21 @@ it('updates the device card from connection status published in app context', as
   await render({ stb_type: 'Second STB' })
   expect(host.textContent).toContain('Second STB')
   expect(host.textContent).not.toContain('First STB')
+})
+
+it('enables a dump only on the active live card and sends its session ID', async () => {
+  const copy = { ...profile, id: 'p2', name: 'Copy' }
+  const { fetch, render } = await mount(null, {
+    profiles: [profile, copy],
+    portalDump: () => Response.json({ error: 'The portal connection changed.' }, { status: 409 }),
+  })
+  const dumpButtons = () => [...host.querySelectorAll('button[aria-label="Portal dump"]')]
+  await render(null, { connected: true, badge: { tone: 'asleep' }, connection: { profileId: 'p2' } })
+  expect(dumpButtons().map(element => element.disabled)).toEqual([true, true])
+
+  await render(null, { connected: true, portalLive: true, badge: { tone: 'ok' }, connection: { profileId: 'p2', sessionId: 'current' } })
+  expect(dumpButtons().map(element => element.disabled)).toEqual([true, false])
+  await act(async () => dumpButtons()[1].click())
+  expect(fetch).toHaveBeenCalledWith('/api/auth/portal-dump?session=current', expect.anything())
+  expect(host.textContent).toContain('The portal connection changed.')
 })

@@ -11,6 +11,7 @@
 
 'use strict';
 
+const { randomUUID } = require('node:crypto');
 const WatchdogService = require('./WatchdogService');
 const log = require('../logger');
 const TAG = 'SessionManager';
@@ -22,6 +23,10 @@ class SessionManager {
     this.client = client;           // StalkerClient instance
     this.identity = null;           // reference to shared identity object
     this.profile = null;            // STB profile from get_profile response
+    this.rawProfile = null;
+    this.sessionId = randomUUID();
+    this.profileId = null;
+    this.lifetime = new AbortController();
     this.authenticated = false;
     this.isAuthenticating = false;
     this.hasManualToken = false;
@@ -147,7 +152,8 @@ class SessionManager {
 
     switch (this.profile.status) {
       case 0:
-        return; // authenticated!
+        this.rawProfile = js;
+        return;
 
       case 2:
         // Need credentials
@@ -239,6 +245,7 @@ class SessionManager {
 
   destroy() {
     this._destroyed = true;
+    this.lifetime.abort();
     if (this._authTimer) {
       clearInterval(this._authTimer);
       this._authTimer = null;

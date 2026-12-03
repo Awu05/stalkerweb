@@ -1,22 +1,7 @@
 'use strict';
 
-// A read-only snapshot of what the portal tells the connected device: its
-// profile, modules, account info and category lists, plus a check of channels
-// whose genre isn't in the portal's genre list. For comparing what different
-// device fingerprints are shown. Secrets are redacted.
-
-const REDACT_KEY = /pass(word)?|token|secret|signature|api[_-]?key|hash|serial|device_id|^mac$|^login$|^sn$/i;
-
-function redact(value) {
-  if (Array.isArray(value)) return value.map(redact);
-  if (value && typeof value === 'object') {
-    return Object.fromEntries(Object.entries(value).map(([k, v]) =>
-      [k, REDACT_KEY.test(k) && v !== '' && v != null ? '[redacted]' : redact(v)]));
-  }
-  return value;
-}
-
-// The calls a real box makes at start-up, beyond what the app already reads.
+const CALL_TIMEOUT_MS = 2_500;
+const SAFE_PROFILE_FIELDS = ['store_auth_data_on_stb', 'status', 'watchdog_timeout', 'timeslot'];
 const CALLS = [
   ['get_modules',      { type: 'stb', action: 'get_modules' }],
   ['get_settings',     { type: 'stb', action: 'get_settings' }],
@@ -29,10 +14,14 @@ const CALLS = [
   ['series_categories', { type: 'series', action: 'get_categories' }],
 ];
 
-// Channels whose genre id has no entry in the genre list: they can be watched
-// but have no category to switch on or off.
-function unmappedGenres(channels, groups) {
-  const known = new Set(groups.map((g) => String(g.id)));
+function genreIds(value) {
+  if (!value || typeof value !== 'object') return null;
+  const rows = Object.values(value);
+  if (rows.some((row) => !['string', 'number'].includes(typeof row?.id) || !String(row.id).trim())) return null;
+  return new Set(rows.map((row) => String(row.id)));
+}
+
+function unmappedGenres(channels, known) {
   const counts = new Map();
   for (const c of channels) {
     const id = String(c.genreId ?? '');
@@ -41,31 +30,50 @@ function unmappedGenres(channels, groups) {
   return [...counts].map(([genreId, channels]) => ({ genreId, channels }));
 }
 
-async function portalDump({ sessionManager, channelManager }, { redacted = true } = {}) {
-  const client = sessionManager.client;
-  const calls = {};
-  for (const [name, params] of CALLS) {
-    try {
-      const body = await client._stalkerCall(params);
-      calls[name] = body?.js ?? body;
-    } catch (e) {
-      calls[name] = { error: e.message };
-    }
-  }
-  const channels = channelManager?.getChannels() ?? [];
-  const groups = channelManager?.getGroups() ?? [];
-  const dump = {
-    takenAt: new Date().toISOString(),
-    summary: {
-      channels: channels.length,
-      genres: groups.length,
-      channelsInUnlistedGenres: unmappedGenres(channels, groups),
-    },
-    redacted,
-    profile: sessionManager.getProfile(),
-    calls,
-  };
-  return redacted ? redact(dump) : dump;
+function safeProfile(profile) {
+  if (!profile) return null;
+  return Object.fromEntries(SAFE_PROFILE_FIELDS
+    .map((key) => [key, profile[key]])
+    .filter(([, value]) => typeof value === 'boolean' || Number.isFinite(value)));
 }
 
-module.exports = { portalDump, redact, unmappedGenres };
+async function portalDump({ sessionManager, channelManager }, { redacted = true, signal } = {}) {
+  const client = sessionManager.client;
+  const timeout = Math.min(client.timeout || CALL_TIMEOUT_MS, CALL_TIMEOUT_MS);
+  const calls = {};
+  let genres = null;
+  // Read serially so portal token rotations stay ordered within the dump.
+  for (const [name, params] of CALLS) {
+    if (signal?.aborted) {
+      calls[name] = { error: 'Skipped after the dump ended.' };
+      continue;
+    }
+    try {
+      const body = await client._stalkerCall(params, false, { signal, timeout });
+      const result = body?.js ?? body;
+      if (name === 'itv_genres') genres = genreIds(body?.js);
+      calls[name] = redacted
+        ? { ok: true, ...(Array.isArray(result) ? { items: result.length } : {}) }
+        : result;
+    } catch (error) {
+      const timedOut = signal?.aborted || ['ECONNABORTED', 'ETIMEDOUT'].includes(error.code);
+      calls[name] = { error: timedOut ? 'Portal request timed out or was cancelled.' : 'Portal request failed.' };
+    }
+  }
+
+  const channels = channelManager?.getCompleteChannels();
+  const unlisted = channels && genres ? unmappedGenres(channels, genres) : null;
+  return {
+    takenAt: new Date().toISOString(),
+    summary: {
+      channels: channels?.length ?? null,
+      genres: genres?.size ?? null,
+      channelsInUnlistedGenres: redacted && unlisted ? unlisted.map(({ channels }) => ({ channels })) : unlisted,
+    },
+    redacted,
+    profile: redacted ? safeProfile(sessionManager.getProfile()) : sessionManager.rawProfile,
+    calls,
+  };
+}
+
+module.exports = { portalDump };

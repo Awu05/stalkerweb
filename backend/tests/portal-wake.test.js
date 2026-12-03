@@ -318,12 +318,14 @@ describe('portal wake', () => {
 
   it('status shows the active or sleeping device and resets to defaults after disconnect', async () => {
     const s = await start(dataDir(), { t: 1_000_000 })
-    await s.appState.connectPortal({ portal: A, mac: MAC, stb_type: 'Custom STB' })
-    expect(await s.status()).toMatchObject({ connected: true, device: { stb_type: 'Custom STB' } })
+    await s.appState.connectPortal({ portal: A, mac: MAC, stb_type: 'Custom STB', profile_id: 'p1' })
+    expect(await s.status()).toMatchObject({ connected: true, profileId: 'p1', device: { stb_type: 'Custom STB' } })
     s.session.idleDisconnect()
-    expect(await s.status()).toMatchObject({ asleep: true, device: { stb_type: 'Custom STB' } })
+    expect(await s.status()).toMatchObject({ asleep: true, profileId: 'p1', device: { stb_type: 'Custom STB' } })
+    expect((await s.get('/data')).status).toBe(200)
+    expect(await s.status()).toMatchObject({ connected: true, profileId: 'p1' })
     await s.send('DELETE', '/auth/disconnect')
-    expect(await s.status()).toMatchObject({ connected: false, asleep: false, device: { stb_type: 'MAG250' } })
+    expect(await s.status()).toMatchObject({ connected: false, asleep: false, profileId: null, device: { stb_type: 'MAG250' } })
   })
 
   it('a password portal: the wake sends its password; no answer carries it', async () => {

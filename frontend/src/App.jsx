@@ -261,7 +261,7 @@ function AppInner() {
   const [disabledGenres, setDisabledGenres] = useState(new Set())
   const [disabledLanguages, setDisabledLanguages] = useState(new Set())
   const [viewer, setViewer]   = useState(null)   // /api/viewers/me
-  const [connection, setConnection] = useState(null)   // { name, host } of the portal connected to (lib/connection.js)
+  const [connection, setConnection] = useState(null)
   const [deviceProfile, setDeviceProfile] = useState(null)
   const [viewers, setViewers] = useState([])
   const [pickerOpen, setPickerOpen] = useState(false)
@@ -292,6 +292,11 @@ function AppInner() {
         : { lastActivityAt, idleTimeoutMs }
     )
   }
+
+  const updateConnection = useCallback(status => {
+    const next = connectionLabel(status, getCachedProfiles())
+    setConnection(previous => JSON.stringify(previous) === JSON.stringify(next) ? previous : next)
+  }, [])
 
   const updateDeviceProfile = useCallback((device = null) => {
     setDeviceProfile(previous => JSON.stringify(previous) === JSON.stringify(device) ? previous : device)
@@ -370,7 +375,7 @@ function AppInner() {
         applyViewer(await getMyViewer())
         setConnected(portalUsable(status))
         setBadge(connectionBadge(status))
-        setConnection(connectionLabel(status, getCachedProfiles()))
+        updateConnection(status)
         updateDeviceProfile(status.device)
         if (status.version) setVersion(status.version)
         loadWatch()   // what this viewer watched (after the viewer is set above)
@@ -393,10 +398,7 @@ function AppInner() {
           const next = connectionBadge(s)
           return prev.text === next.text ? prev : next
         })
-        setConnection(prev => {
-          const next = connectionLabel(s, getCachedProfiles())
-          return prev && next && prev.name === next.name && prev.host === next.host ? prev : next
-        })
+        updateConnection(s)
         if (s.watchdog?.lastPingAt) setLastPingAt(s.watchdog.lastPingAt)
         else if (!s.connected) setLastPingAt(null)
         if (s.lastActivityAt) updateIdleInfo(s.lastActivityAt, s.idleTimeoutMs)
@@ -411,7 +413,7 @@ function AppInner() {
     let cancelled = false
     load().then(ok => { if (ok && !cancelled) id = setInterval(poll, 30_000) })
     return () => { cancelled = true; clearInterval(id) }
-  }, [updateDeviceProfile])
+  }, [updateConnection, updateDeviceProfile])
 
   // Asleep (or a wake that failed): each request someone makes is followed by a
   // status check, so the badge shows the wake at once, not at the 30 s poll.
@@ -424,10 +426,7 @@ function AppInner() {
         const next = connectionBadge(s)
         return prev.text === next.text ? prev : next
       })
-      setConnection(prev => {
-        const next = connectionLabel(s, getCachedProfiles())
-        return prev && next && prev.name === next.name && prev.host === next.host ? prev : next
-      })
+      updateConnection(s)
       if (s.lastActivityAt) updateIdleInfo(s.lastActivityAt, s.idleTimeoutMs)
     },
   }))
@@ -459,11 +458,11 @@ function AppInner() {
 
   const refreshConnection = useCallback(() => {
     return getStatus({ background: true }).then(s => {
-      setConnection(connectionLabel(s, getCachedProfiles()))
+      updateConnection(s)
       setBadge(connectionBadge(s))
       updateDeviceProfile(s.device)
     }).catch(() => {})
-  }, [updateDeviceProfile])
+  }, [updateConnection, updateDeviceProfile])
 
   const ctxValue = useMemo(
     () => ({ connected, setConnected, badge, portalLive: badge.tone === 'ok', epgEnabled, setEpgEnabled, showAdult, setShowAdult, disabledGenres, setDisabledGenres, disabledLanguages, setDisabledLanguages, setLastPingAt, setIdleInfo,
