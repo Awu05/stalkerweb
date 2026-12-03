@@ -35,6 +35,8 @@ import ChannelFilters from '@/components/ChannelFilters'
 import PlaybackSettings from '@/components/PlaybackSettings'
 import RecordingSettings from '@/components/RecordingSettings'
 import SubtitleSettings from '@/components/SubtitleSettings'
+import HomeRowsSettings from '@/components/HomeRowsSettings'
+import TmdbSettings from '@/components/TmdbSettings'
 import TimezonePicker from '@/components/TimezonePicker'
 import { missingFields, prepareForm } from '@/lib/profileRequired'
 import SettingsTabs from '@/components/SettingsTabs'
@@ -1056,6 +1058,13 @@ export default function SetupPage() {
         >
           <PlaybackSettings />
         </Card>
+
+        <Card
+          title={viewer ? `My VOD home (${viewer.name})` : 'My VOD home'}
+          description="Which rows VOD Home shows, in what order. Other viewers keep their own."
+        >
+          <HomeRowsSettings />
+        </Card>
           </>
         )}
 
@@ -1402,11 +1411,15 @@ export default function SetupPage() {
           </div>
         </Card>
 
-        <Card title="Subtitles" description="Online subtitles, offered in the movie and episode player beside the ones inside the videos — shared by every viewer.">
+        <Card title="Subtitles" description="Online subtitles, offered in the movie and episode player beside the ones inside the videos - shared by every viewer.">
           <SubtitleSettings />
         </Card>
 
-        <Card title="Recordings" description="Live TV recorded on the server, from the live player or the guide — shared by every viewer.">
+        <Card title="TMDB" description="The Trending rows on VOD Home come from TMDB. Only TMDB's own lists are fetched — nothing about what anyone watches is sent. Shared by every viewer.">
+          <TmdbSettings />
+        </Card>
+
+        <Card title="Recordings" description="Live TV recorded on the server, from the live player or the guide - shared by every viewer.">
           <RecordingSettings />
         </Card>
           </>
