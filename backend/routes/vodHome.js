@@ -34,7 +34,7 @@ const ROW_LISTS = new Map([
   ['topRated', RATING_LISTS],
 ]);
 // The rows AniList helps with: it needs no key, so they don't wait for TMDB's.
-const ANIME_ROWS = new Set(['trendingAnime', 'recommendedAnime']);
+const ANIME_ROWS = new Set(['trendingAnime', 'recommendedAnime', 'recommended']);
 const TMDB_READY = { ready: true };      // rowsAvailable only asks whether TMDB is usable
 const emptyWatch = () => ({ progress: [], history: [], watched: [], watchedEpisodes: [], list: [] });
 

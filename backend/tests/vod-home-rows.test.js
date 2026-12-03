@@ -132,8 +132,8 @@ describe('rows', () => {
       animeMovies: [],
     }
     const anilistLists = {
-      anilistSeries: [{ title: 'Frieren: Beyond Journeys End', originalTitle: 'Sousou no Frieren', altTitles: ['葬送のフリーレン'], year: 2023 }, { title: 'Tmdb Anime', year: 2022 }],
-      anilistMovies: [{ title: 'Your Name.', originalTitle: 'Kimi no Na wa.', altTitles: [], year: 2016 }],
+      anilistTrendingSeries: [{ title: 'Frieren: Beyond Journeys End', originalTitle: 'Sousou no Frieren', altTitles: ['葬送のフリーレン'], year: 2023 }, { title: 'Tmdb Anime', year: 2022 }],
+      anilistTrendingMovies: [{ title: 'Your Name.', originalTitle: 'Kimi no Na wa.', altTitles: [], year: 2016 }],
     }
     const entries = [aniShow, tmdbShow, aniMovie]
     const both = buildRow('trendingAnime', ctx(entries, { tmdbLists: lists, anilistLists })).map((i) => i.id)
@@ -142,6 +142,23 @@ describe('rows', () => {
     expect(only.sort()).toEqual(['a', 'm', 't'])
     expect([...rowsAvailable({ anilist: true })]).toContain('trendingAnime')
     expect([...rowsAvailable({})]).not.toContain('trendingAnime')
+  })
+
+  it('recommended anime comes from AniList first, TMDB fills what is missing, nobody twice; recommended for you also draws on AniList', () => {
+    const mk = (id, name, extra = {}) => E(id, { name, kind: 'series', isSeries: true, year: '2023', genres: ['Anime'], ...extra })
+    const a = mk('a', 'Only AniList'), both = mk('b', 'In Both'), t = mk('t', 'Only TMDB')
+    const c = ctx([a, both, t, mk('x', 'Unlisted')], {
+      tmdbLists: { popularMovies: [], popularSeries: [], animeMovies: [], animeSeries: [{ title: 'In Both', year: 2023 }, { title: 'Only TMDB', year: 2023 }] },
+      anilistLists: { anilistPopularSeries: [{ title: 'Only AniList', year: 2023 }, { title: 'In Both', year: 2023 }], anilistPopularMovies: [], anilistTrendingSeries: [], anilistTrendingMovies: [] },
+    })
+    // With Recommended for You on, its AniList picks are left out of the anime row, as before.
+    expect(buildRow('recommendedAnime', c).map((i) => i.id)).toEqual(['t'])
+    c.homeRows = [{ id: 'recommended', on: false }]
+    const ids = buildRow('recommendedAnime', c).map((i) => i.id)
+    expect(ids.slice().sort()).toEqual(['a', 'b', 't'])
+    expect(new Set(ids).size).toBe(ids.length)
+    expect(ids.indexOf('t')).toBe(2)                       // TMDB's extra comes after AniList's
+    expect(buildRow('recommended', c).map((i) => i.id)).toContain('a')   // a title only AniList lists can be recommended
   })
 
   it('uses catalog recommendations when TMDB matches are exhausted', () => {
