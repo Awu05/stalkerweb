@@ -404,12 +404,11 @@ function ProfileSheet({ initial, onSave, onClose }) {
               {/* Real-box fingerprint — blank sends the MAG250 defaults */}
               <div className="pt-1 border-t border-[var(--color-border)] space-y-3">
                 <p className="text-xs text-[var(--color-muted)]">
-                  Device fingerprint for a box that isn't a MAG250 (e.g. Aceecon π+). Leave blank for the MAG250 defaults;
-                  otherwise copy each value from a capture of the box's own portal requests.
+                  Device fingerprint for a non-MAG250 box. Leave fields blank to use the MAG250 defaults.
                 </p>
                 {[
-                  ['user_agent', 'User-Agent', 'Mozilla/5.0 (…)'],
-                  ['x_user_agent', 'X-User-Agent', 'Model: π+; Link: Ethernet'],
+                  ['user_agent', 'User-Agent', 'Mozilla/5.0 (...)'],
+                  ['x_user_agent', 'X-User-Agent', 'Model: PI+; Link: Ethernet'],
                   ['stb_ver', 'Version string (ver)', 'ImageDescription: …; PORTAL version: …'],
                   ['stb_type', 'STB type / model', 'π+'],
                   ['hw_version', 'HW version', '1.00.00'],
