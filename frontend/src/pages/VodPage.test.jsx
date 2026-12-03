@@ -136,6 +136,35 @@ it('opens a full Home category and keeps its grid while retrying the next page',
   expect(host.textContent).not.toContain('Later Movie')
 })
 
+it('loads the next page of a full Home category by itself when its end comes into view', async () => {
+  const pages = { 1: { items: [{ id: '1', kind: 'movie', type: 'vod', name: 'First Movie' }], nextPage: 2, cursor: 'a' },
+    2: { items: [{ id: '2', kind: 'movie', type: 'vod', name: 'Second Movie' }], nextPage: null } }
+  const watchers = []
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(callback) { this.callback = callback; this.live = true; watchers.push(this) }
+    observe() {}
+    disconnect() { this.live = false }
+  })
+  vi.stubGlobal('fetch', async (url) => {
+    if (url === '/api/vod/home') return Response.json({ rows: [{ id: 'trendingMovies', title: 'Trending Movies' }] })
+    if (url === '/api/vod/home/rows/trendingMovies') return Response.json(pages[1])
+    const page = /page=(\d)/.exec(url)?.[1]
+    if (page && url.includes('/trendingMovies?')) return Response.json(pages[page])
+    throw new Error('Unexpected request ' + url)
+  })
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  root = createRoot(host)
+  await act(async () => { root.render(<HomeView onOpenItem={() => {}} />) })
+  await act(async () => { [...host.querySelectorAll('button')].find((el) => el.getAttribute('aria-label') === 'See All Trending Movies').click() })
+  expect(host.textContent).toContain('First Movie')
+  expect(host.textContent).not.toContain('Load more')
+  expect(host.textContent).not.toContain('Second Movie')
+  // The end of the grid scrolls into view: the next page arrives without a click.
+  await act(async () => { watchers.filter((w) => w.live).forEach((w) => w.callback([{ isIntersecting: true }])) })
+  expect(host.textContent).toContain('Second Movie')
+})
+
 it.each(['3', 'inline'])('queues a movie and downloads from season %s', async (seasonId) => {
   const queued = []
   const movie = { id: '1', kind: 'movie', name: 'Movie', cmd: 'movie' }

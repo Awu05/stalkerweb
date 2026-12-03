@@ -212,8 +212,9 @@ class Anilist {
   }
 
   /**
-   * Trending, then popular, anime as { anilistMovies, anilistSeries } (each
-   * title once), read again once a day. The saved feeds answer when AniList
+   * Anime as { anilistMovies, anilistSeries } (trending then popular, each
+   * title once) and per feed — anilistTrendingMovies / Series,
+   * anilistPopularMovies / Series — read again once a day. The saved feeds answer when AniList
    * can't; null when there are none.
    */
   async lists() {
@@ -229,11 +230,16 @@ class Anilist {
     }
     const seen = new Set();
     const out = { anilistMovies: [], anilistSeries: [] };
-    for (const items of Object.values(this._readFeeds().feeds)) {
+    for (const [feed, items] of Object.entries(this._readFeeds().feeds)) {
+      const name = feed[0].toUpperCase() + feed.slice(1);          // trending → Trending
+      out[`anilist${name}Movies`] = [];
+      out[`anilist${name}Series`] = [];
       for (const item of items) {
+        const side = item.kind === 'movie' ? 'Movies' : 'Series';
+        out[`anilist${name}${side}`].push(item);
         if (seen.has(item.anilistId)) continue;
         seen.add(item.anilistId);
-        out[item.kind === 'movie' ? 'anilistMovies' : 'anilistSeries'].push(item);
+        out[`anilist${side}`].push(item);
       }
     }
     return out.anilistMovies.length || out.anilistSeries.length ? out : null;

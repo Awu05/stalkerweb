@@ -42,6 +42,25 @@ function HomeCategory({ id, scrollRef, ...tileActions }) {
   }, [id, request, attempt, scrollRef])
 
   const { items, nextPage, cursor, restarted } = result
+
+  // The next page loads by itself as the end of the grid nears the screen. The
+  // observer is rebuilt after every page: it only reports changes, so a page
+  // too short to push the end off-screen would otherwise stop the loading.
+  const sentinelRef = useRef(null)
+  const canObserve = typeof IntersectionObserver !== 'undefined'
+  const more = status === 'ready' && !!nextPage
+  useEffect(() => {
+    const root = scrollRef.current
+    const sentinel = sentinelRef.current
+    if (!canObserve || !more || !root || !sentinel) return undefined
+    const observer = new IntersectionObserver(
+      (seen) => { if (seen.some((e) => e.isIntersecting)) setRequest({ page: nextPage, cursor }) },
+      { root, rootMargin: '0px 0px 1200px 0px' },
+    )
+    observer.observe(sentinel)
+    return () => observer.disconnect()
+  }, [canObserve, more, nextPage, cursor, items.length, scrollRef])
+
   return (
     <div aria-busy={status === 'loading'}>
       {restarted && <p role="status" className="mb-3 text-sm text-[var(--color-muted)]">The catalog changed. Showing the first page again.</p>}
@@ -60,9 +79,10 @@ function HomeCategory({ id, scrollRef, ...tileActions }) {
           <Button variant="outline" size="sm" onClick={() => setAttempt((n) => n + 1)}>Retry</Button>
         </div>
       )}
-      {status === 'ready' && nextPage && (
-        <div className="flex justify-center pt-6">
-          <Button variant="outline" onClick={() => setRequest({ page: nextPage, cursor })}>Load more</Button>
+      {more && (
+        <div ref={sentinelRef} className="flex justify-center pt-6">
+          {/* Only where the browser can't watch the scroll does it need a button. */}
+          {!canObserve && <Button variant="outline" onClick={() => setRequest({ page: nextPage, cursor })}>Load more</Button>}
         </div>
       )}
     </div>

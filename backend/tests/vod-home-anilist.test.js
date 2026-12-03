@@ -41,6 +41,9 @@ describe('Anilist feeds', () => {
     expect(l.anilistMovies.map((i) => i.title)).toEqual(['Your Name'])
     expect(l.anilistSeries[0]).toMatchObject({ anilistId: 1, rating: 8.7, year: 2023, originalTitle: 'Frieren (romaji)' })
     expect(l.anilistSeries[0].altTitles).toContain('日本語')
+    expect(l.anilistTrendingSeries.map((i) => i.title)).toEqual(['Frieren'])
+    expect(l.anilistPopularSeries.map((i) => i.title)).toEqual(['Frieren', 'Popular One'])
+    expect(l.anilistTrendingMovies.map((i) => i.title)).toEqual(['Your Name'])
   })
 
   it('reads once a day, keeps the saved feeds when it fails, and remembers every title for ratings', async () => {
