@@ -17,6 +17,8 @@ export const ROW_TITLES = {
   trendingSeries: 'Trending Series',
   recommendedAnime: 'Recommended Anime',
   trendingAnime: 'Trending Anime',
+  trendingKdrama: 'Trending K-Drama',
+  trendingKvariety: 'Trending Korean Variety & Reality',
   topRated: 'Top Rated',
   recentlyAdded: 'Recently Added',
 }

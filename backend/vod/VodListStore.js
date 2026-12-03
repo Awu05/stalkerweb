@@ -73,7 +73,12 @@ class VodListStore {
       ?? (String(categoryId) === '*' && process.platform !== 'win32' ? this._read(type + '-*.json') : null);
   }
 
-  /** Keeps a complete list; a failed write is logged and changes nothing. */
+  /**
+   * Keeps a complete read of a category. The read is the portal's whole list,
+   * so it replaces the saved one: every title in it is updated, and a title it
+   * no longer holds is gone — it can't be played any more. A failed write is
+   * logged and changes nothing.
+   */
   save(type, categoryId, items, now = Date.now(), title = null) {
     const name = fileOf(type, categoryId);
     try {
@@ -147,13 +152,30 @@ class VodListStore {
     return out;
   }
 
+  _staleCategories(type, files, meta) {
+    const listed = new Set(files);
+    const saved = new Set([...Object.keys(meta.counts), ...Object.keys(meta.titles)]);
+    return [...saved].filter((name) => {
+      if (!name.startsWith(type + '-') || name === fileOf('live', 'channels')) return false;
+      let id;
+      try { id = decodeURIComponent(name.slice(type.length + 1, -'.json'.length)); } catch { return false; }
+      return !listed.has(fileOf(type, id));
+    });
+  }
+
   rememberCategories(type, categories) {
     if (!categories.length) return;
     const meta = this._meta();
     const titles = { ...meta.titles };
     const files = categories.map((category) => fileOf(type, category.id));
+    const stale = this._staleCategories(type, files, meta);
+    const counts = { ...meta.counts };
+    for (const name of stale) {
+      delete counts[name];
+      delete titles[name];
+    }
     const previous = meta.categoryFiles[type];
-    let changed = !previous || files.length !== previous.length || files.some((file, i) => previous[i] !== file);
+    let changed = stale.length > 0 || !previous || files.length !== previous.length || files.some((file, i) => previous[i] !== file);
     for (const category of categories) {
       const name = fileOf(type, category.id);
       if (titles[name] === category.title) continue;
@@ -162,8 +184,15 @@ class VodListStore {
     }
     if (!changed) return;
     try {
-      this._writeMeta({ ...meta, titles, categoryFiles: { ...meta.categoryFiles, [type]: files } });
-    } catch (e) { log.warn(TAG, e.message); }
+      this._writeMeta({ ...meta, counts, titles, categoryFiles: { ...meta.categoryFiles, [type]: files } });
+    } catch (e) {
+      log.warn(TAG, e.message);
+      return;
+    }
+    for (const name of stale) {
+      this._lists.delete(name);
+      try { fs.rmSync(path.join(this.dir, name), { force: true }); } catch (e) { log.warn(TAG, `${name}: couldn't remove (${e.message})`); }
+    }
   }
 
   /** The portal address posters and streams are resolved against (meta.json). */

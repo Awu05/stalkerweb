@@ -176,7 +176,8 @@ it.each(['3', 'inline'])('queues a movie and downloads from season %s', async (s
   const seasonButton = [...document.body.querySelectorAll('button')].find(el => el.textContent.trim() === 'Season 1')
   await act(async () => { seasonButton.click() })
   await act(async () => { document.body.querySelector('button[aria-label="Download Episode 2 to server"]').click() })
-  await act(async () => { document.body.querySelector('button[aria-label="Download whole season"]').click() })
+  const downloadSeason = [...document.body.querySelectorAll('button')].find(el => el.textContent.trim() === 'Download whole season')
+  await act(async () => { downloadSeason.click() })
 
   const pilot = { videoId: '2', cmd: 'show', series: '1', seasonId, episodeId: '4', title: 'Episode 1', seriesTitle: 'Show' }
   const secondEpisode = { ...pilot, series: '2', episodeId: '5', title: 'Episode 2' }

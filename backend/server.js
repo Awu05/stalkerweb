@@ -290,8 +290,10 @@ const tmdb = new Tmdb({
   file: path.join(config.dataDir, 'cache', 'tmdb.json'),
   key: () => exportSettingsCache.load()?.tmdb_api_key || '',
 });
+const { Anilist } = require('./vod/home/Anilist');
+const anilist = new Anilist({ file: path.join(config.dataDir, 'cache', 'anilist.json') });
 const newEpisodes = new (require('./vod/home/NewEpisodes').NewEpisodes)({ appState, watchStore });
-const vodHomeRoutes = require('./routes/vodHome')(appState, { watchStore, tmdb, newEpisodes });
+const vodHomeRoutes = require('./routes/vodHome')(appState, { watchStore, tmdb, newEpisodes, anilist });
 
 const DownloadManager = require('./downloads/DownloadManager');
 const downloadsCache = new (require('./cache/CacheManager'))(config.dataDir);

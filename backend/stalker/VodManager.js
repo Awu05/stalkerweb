@@ -272,13 +272,14 @@ class VodManager {
     this.tracker?.start(key);
     const read = this._fetchAllItems(type, String(categoryId))
       .then((r) => {
-        if (this._worthKeeping(type, categoryId, r)) {
-          this._listingCache.set(key, { value: r, ts: Date.now(), ttl: LISTING_TTL_MS });
-          this.tracker?.done(key);
-        } else {
+        if (!this._worthKeeping(type, categoryId, r)) {
           this.tracker?.failed(key, r.complete ? 'the portal sent no titles' : (r.error || 'the portal stopped part-way'));
+          return r;
         }
-        return this._keep(type, categoryId, r);
+        const kept = this._keep(type, categoryId, r);
+        this._listingCache.set(key, { value: kept, ts: Date.now(), ttl: LISTING_TTL_MS });
+        this.tracker?.done(key);
+        return kept;
       }, (e) => {
         this.tracker?.failed(key, e.message);
         throw e;

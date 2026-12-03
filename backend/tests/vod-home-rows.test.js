@@ -10,7 +10,7 @@ const ctx = (entries, o = {}) => ({ entries, watch: W(), tmdbLists: null, newEpi
 describe('row order', () => {
   it('defaults to every row on, in order', () => {
     expect(rowOrderOf(undefined)).toEqual(ROWS.map((r) => ({ id: r.id, on: true })))
-    expect(ROWS.map((r) => r.title)).toEqual(['Continue Watching', 'My List', 'New Episodes', 'Recommended for You', 'Trending Movies', 'Trending Series', 'Recommended Anime', 'Trending Anime', 'Top Rated', 'Recently Added'])
+    expect(ROWS.map((r) => r.title)).toEqual(['Continue Watching', 'My List', 'New Episodes', 'Recommended for You', 'Trending Movies', 'Trending Series', 'Recommended Anime', 'Trending Anime', 'Trending K-Drama', 'Trending Korean Variety & Reality', 'Top Rated', 'Recently Added'])
   })
   it('keeps a saved order, drops unknown and repeated ids, appends new rows on', () => {
     const o = rowOrderOf([{ id: 'topRated', on: false }, { id: 'recentlyWatched', on: true }, { id: 'continue', on: true }, { id: 'topRated', on: true }])
@@ -111,6 +111,37 @@ describe('rows', () => {
     expect(buildRow('recommended', c).map((item) => item.id)).toEqual([movie.id])
     expect(buildRow('recommendedAnime', c).map((item) => item.id)).toEqual([anime.id])
     expect(buildRow('trendingAnime', c).map((item) => item.id)).toEqual([anime.id])
+    const drama = E('kd', { name: 'Crash Landing on You', kind: 'series', isSeries: true, year: '2019' })
+    const withDrama = ctx([...c.entries, drama], { tmdbLists: { kdramaSeries: [{ title: 'Crash Landing on You', originalTitle: '사랑의 불시착', year: 2019 }, { title: 'Not In Catalogue', year: 2020 }] } })
+    expect(buildRow('trendingKdrama', withDrama).map((item) => item.id)).toEqual(['kd'])
+    expect(buildRow('trendingKdrama', ctx([drama])).map((item) => item.id)).toEqual([])
+  })
+
+  it('trending Korean variety is the TMDB list matched to series', () => {
+    const show = E('rm', { name: 'Running Man', kind: 'series', isSeries: true, year: '2010' })
+    const c = ctx([show], { tmdbLists: { kvarietySeries: [{ title: 'Running Man', originalTitle: '런닝맨', year: 2010 }] } })
+    expect(buildRow('trendingKvariety', c).map((item) => item.id)).toEqual(['rm'])
+  })
+
+  it('anime rows put AniList first and add what only TMDB has, by any of its AniList names; AniList alone is enough', () => {
+    const tmdbShow = E('t', { name: 'Tmdb Anime', kind: 'series', isSeries: true, year: '2022' })
+    const aniShow = E('a', { name: 'Sousou no Frieren', kind: 'series', isSeries: true, year: '2023' })
+    const aniMovie = E('m', { name: 'Kimi no Na wa', year: '2016' })
+    const lists = {
+      animeSeries: [{ title: 'Tmdb Anime', year: 2022 }],
+      animeMovies: [],
+    }
+    const anilistLists = {
+      anilistSeries: [{ title: 'Frieren: Beyond Journeys End', originalTitle: 'Sousou no Frieren', altTitles: ['葬送のフリーレン'], year: 2023 }, { title: 'Tmdb Anime', year: 2022 }],
+      anilistMovies: [{ title: 'Your Name.', originalTitle: 'Kimi no Na wa.', altTitles: [], year: 2016 }],
+    }
+    const entries = [aniShow, tmdbShow, aniMovie]
+    const both = buildRow('trendingAnime', ctx(entries, { tmdbLists: lists, anilistLists })).map((i) => i.id)
+    expect(both).toEqual(['a', 'm', 't'])   // series and movies alternate, AniList's first within each
+    const only = buildRow('trendingAnime', ctx(entries, { anilistLists })).map((i) => i.id)
+    expect(only.sort()).toEqual(['a', 'm', 't'])
+    expect([...rowsAvailable({ anilist: true })]).toContain('trendingAnime')
+    expect([...rowsAvailable({})]).not.toContain('trendingAnime')
   })
 
   it('uses catalog recommendations when TMDB matches are exhausted', () => {

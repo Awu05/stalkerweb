@@ -20,6 +20,8 @@ object HomeRows {
         "trendingSeries" to "Trending Series",
         "recommendedAnime" to "Recommended Anime",
         "trendingAnime" to "Trending Anime",
+        "trendingKdrama" to "Trending K-Drama",
+        "trendingKvariety" to "Trending Korean Variety & Reality",
         "topRated" to "Top Rated",
         "recentlyAdded" to "Recently Added",
     )

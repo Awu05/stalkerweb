@@ -76,6 +76,42 @@ describe('VodListStore', () => {
   })
 })
 
+describe('VodListStore clean-up', () => {
+  it("a new read replaces the category's titles: updated ones change, ones the portal dropped are gone", () => {
+    const store = new VodListStore(dir, PORTAL, MAC)
+    store.save('vod', '5', [{ id: '1', name: 'Heat', rating: 0 }, { id: '2', name: 'Up' }], 1000)
+    store.save('vod', '5', [{ id: '3', name: 'New' }, { id: '1', name: 'Heat (1995)', rating: 8 }], 2000)
+    const fresh = new VodListStore(dir, PORTAL, MAC)
+    expect(fresh.get('vod', '5')).toEqual({ items: [{ id: '3', name: 'New' }, { id: '1', name: 'Heat (1995)', rating: 8 }], savedAt: 2000 })
+    expect(fresh.countOf('vod', '5')).toBe(2)
+  })
+
+  it('a category the portal no longer lists is removed with its titles, count and name; the others stay', () => {
+    const store = new VodListStore(dir, PORTAL, MAC)
+    store.save('vod', '5', [{ id: '1' }], 1000, 'MOVIES')
+    store.save('vod', '6', [{ id: '2' }, { id: '3' }], 1000, 'KIDS')
+    store.save('series', '9', [{ id: '4' }], 1000, 'DRAMA')
+    store.rememberCategories('vod', [{ id: '5', title: 'MOVIES' }])
+    const fresh = new VodListStore(dir, PORTAL, MAC)
+    expect(fresh.get('vod', '6')).toBeNull()
+    expect(fs.readdirSync(store.dir).some((f) => f.includes('vod-6'))).toBe(false)
+    expect(fresh.counts()).toEqual({ vod: 1, series: 1, live: 0 })
+    const meta = JSON.parse(fs.readFileSync(path.join(store.dir, 'meta.json'), 'utf8'))
+    expect(meta.titles).toEqual({ 'vod-5.json': 'MOVIES', 'series-9.json': 'DRAMA' })
+    expect(fresh.savedCategories().map((c) => `${c.type}:${c.categoryId}`)).toEqual(['vod:5', 'series:9'])
+    expect(fresh.get('vod', '5').items).toEqual([{ id: '1' }])
+  })
+
+  it('live lists and the portal "All" category are not mistaken for stale ones', () => {
+    const store = new VodListStore(dir, PORTAL, MAC)
+    store.save('live', 'channels', [{ id: 'c' }])
+    store.save('vod', '*', [{ id: '1' }])
+    store.rememberCategories('vod', [{ id: '*', title: 'All' }])
+    expect(store.get('live', 'channels').items).toEqual([{ id: 'c' }])
+    expect(store.get('vod', '*').items).toEqual([{ id: '1' }])
+  })
+})
+
 describe('VodListStore counts by category', () => {
   it('counts one category, without reading it', () => {
     const store = new VodListStore(dir, PORTAL, MAC)

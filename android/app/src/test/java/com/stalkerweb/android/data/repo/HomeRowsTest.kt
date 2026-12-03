@@ -12,7 +12,7 @@ class HomeRowsTest {
     private val order = listOf(HomeRowSetting("a", true), HomeRowSetting("b", true), HomeRowSetting("c", false))
 
     @Test fun `has the ten rows in order`() {
-        assertEquals(10, HomeRows.TITLES.size)
+        assertEquals(12, HomeRows.TITLES.size)
         assertEquals("Continue Watching", HomeRows.TITLES.values.first())
         assertEquals("Recently Added", HomeRows.TITLES.values.last())
     }
@@ -31,9 +31,9 @@ class HomeRowsTest {
     @Test fun `a saved order is completed with the rows it lacks`() {
         val o = HomeRows.completeOrder(listOf(HomeRowSetting("topRated", false), HomeRowSetting("recentlyWatched", true)))
         assertEquals(HomeRowSetting("topRated", false), o.first())
-        assertEquals(10, o.size)
+        assertEquals(12, o.size)
         assertFalse(o.any { it.id == "recentlyWatched" })
-        assertEquals(10, HomeRows.completeOrder(null).size)
+        assertEquals(12, HomeRows.completeOrder(null).size)
     }
 
     @Test fun `a watched entry opens by its link`() {
