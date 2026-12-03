@@ -18,6 +18,7 @@ const path = require('path');
 const { validateHeaderValue } = require('node:http');
 const { createIdentity, FINGERPRINT_FIELDS } = require('../stalker/identity');
 const { describeDevice } = require('../stalker/deviceProfile');
+const { portalDump } = require('../stalker/portalDump');
 const CacheManager = require('../cache/CacheManager');
 const log = require('../logger');
 const rateLimit = require('express-rate-limit');
@@ -323,6 +324,22 @@ module.exports = function authModule(appState, config, { connectOnce } = {}) {
     res.json(StalkerClient.defaultFingerprint({
       mac: String(req.query.mac || ''), serial_number: String(req.query.serial_number || ''),
     }));
+  });
+
+  // ── GET /api/auth/portal-dump ──────────────────────────────────────────────
+  // What the portal tells this connected device (profile, modules, account,
+  // categories), secrets redacted. Read-only; needs the live session.
+  router.get('/portal-dump', async (req, res) => {
+    if (!appState.sessionManager?.isAuthenticated()) {
+      return res.status(409).json({ error: 'Connect to the portal first.' });
+    }
+    try {
+      // ?redact=0: the whole thing, passwords and tokens included — for the owner's own eyes.
+      res.json(await portalDump(appState, { redacted: req.query.redact !== '0' }));
+    } catch (err) {
+      log.error(TAG, `portal dump failed: ${err.message}`);
+      res.status(502).json({ error: err.message });
+    }
   });
 
   // ── GET /api/auth/status ───────────────────────────────────────────────────

@@ -14,7 +14,7 @@ import { cn } from '@/lib/utils'
 import { copyText } from '@/lib/clipboard'
 import { normalizeMac, DEVICE_ID_SOURCES, deviceIdFrom, deviceIdSourceOf } from '@/lib/macDeviceId'
 import {
-  connect, getDeviceDefaults, disconnect, getConfig, saveConfig, getStatus, getSettings, saveSettings,
+  connect, getDeviceDefaults, getPortalDump, disconnect, getConfig, saveConfig, getStatus, getSettings, saveSettings,
   getLogos, addLogoOverride, deleteLogoOverride, refreshLogosDb,
   downloadStbEmuBackup, getChannels, getLogoMap, getProxiedLogoUrl,
   getLogoStripWords, addLogoStripWord, deleteLogoStripWord,
@@ -569,7 +569,7 @@ function StbImportPicker({ candidates, onImport, onClose }) {
 // ── Profile card ──────────────────────────────────────────────────────────────
 
 // badge: the current connection's (lib/connection.js connectionBadge) — asleep, or why its reconnect failed.
-function ProfileCard({ profile, isConnected, badge, onConnect, onEdit, onDuplicate, onDelete, connecting }) {
+function ProfileCard({ profile, isConnected, badge, onConnect, onEdit, onDuplicate, onDelete, onDump, dumping, connecting }) {
   const label = profile.name || new URL(profile.portal).hostname || profile.portal
   const busy  = connecting === profile.id
 
@@ -620,6 +620,25 @@ function ProfileCard({ profile, isConnected, badge, onConnect, onEdit, onDuplica
             Connect
           </Button>
         )}
+        {/* What the portal tells this connection's device — only the live connection can be asked. */}
+        <button
+          onClick={() => onDump(profile)}
+          disabled={!isConnected || dumping}
+          className="h-8 w-8 flex items-center justify-center rounded-[var(--radius-sm)] text-[var(--color-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-2)] transition-colors disabled:opacity-40 disabled:pointer-events-none"
+          title={isConnected ? 'Portal dump: download what the portal tells this device' : 'Portal dump: connect first'}
+          aria-label="Portal dump"
+        >
+          {dumping ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
+        </button>
+        <button
+          onClick={() => onDump(profile, false)}
+          disabled={!isConnected || dumping}
+          className="h-8 w-8 flex items-center justify-center rounded-[var(--radius-sm)] text-[var(--color-muted)] hover:text-[var(--color-live)] hover:bg-[var(--color-surface-2)] transition-colors disabled:opacity-40 disabled:pointer-events-none"
+          title={isConnected ? 'Full portal dump: nothing redacted — passwords and tokens included' : 'Full portal dump: connect first'}
+          aria-label="Full portal dump, nothing redacted"
+        >
+          <KeyRound size={13} />
+        </button>
         <button
           onClick={() => onEdit(profile)}
           className="h-8 w-8 flex items-center justify-center rounded-[var(--radius-sm)] text-[var(--color-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-2)] transition-colors"
@@ -848,7 +867,7 @@ export default function SetupPage() {
     try {
       await connect(profile)
       setConnected(true)
-      setConnectedPortal({ portal: profile.portal, mac: profile.mac })
+      setConnectedPortal({ portal: profile.portal, mac: profile.mac, id: profile.id })
 
       // Discard any channel list / favorites cached from a previously
       // connected portal, so pages re-fetch this portal's data instead of
@@ -870,6 +889,28 @@ export default function SetupPage() {
     }
   }
 
+  // Downloads what the portal tells the connected device (backend stalker/portalDump.js), secrets redacted.
+  const [dumpingId, setDumpingId] = useState(null)
+  async function handleDump(profile, redacted = true) {
+    setDumpingId(profile.id)
+    setNotice(null)
+    try {
+      const dump = await getPortalDump({ redacted })
+      const blob = new Blob([JSON.stringify(dump, null, 2)], { type: 'application/json' })
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(blob)
+      a.download = `portal-dump-${(profile.name || 'connection').replace(/[^\w.-]+/g, '-')}${redacted ? '' : '-FULL'}.json`
+      a.click()
+      URL.revokeObjectURL(a.href)
+      const unlisted = dump.summary?.channelsInUnlistedGenres?.length || 0
+      setNotice({ type: 'success', msg: `Saved the ${redacted ? '' : 'FULL (nothing redacted — keep it private) '}portal dump: ${dump.summary?.genres ?? 0} genres, ${dump.summary?.channels ?? 0} channels${unlisted ? `, ${unlisted} genre(s) used by channels but not listed` : ''}.` })
+    } catch (err) {
+      setNotice({ type: 'error', msg: err.message })
+    } finally {
+      setDumpingId(null)
+    }
+  }
+
   async function handleDisconnect() {
     try {
       await disconnect()
@@ -886,9 +927,13 @@ export default function SetupPage() {
     }
   }
 
+  // Only one connection is live. A copy has the same portal and MAC as its source, so those
+  // alone can't tell them apart: the profile marked active (by id) is the one connected.
   function isConnectedProfile(p) {
-    return connected && connectedPortal &&
-      p.portal === connectedPortal.portal && p.mac === connectedPortal.mac
+    if (!connected || !connectedPortal) return false
+    if (p.portal !== connectedPortal.portal || p.mac !== connectedPortal.mac) return false
+    const activeId = connectedPortal.id || getActiveProfileId()
+    return !activeId || !profiles.some((x) => x.id === activeId) || p.id === activeId
   }
 
   // ── Strip word handlers ───────────────────────────────────────────────────
@@ -1177,6 +1222,8 @@ export default function SetupPage() {
               onEdit={prof => setSheet(prof)}
               onDuplicate={handleDuplicateProfile}
               onDelete={handleDeleteProfile}
+              onDump={handleDump}
+              dumping={dumpingId === p.id}
               connecting={connecting}
             />
           ))}
