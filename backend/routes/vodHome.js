@@ -58,7 +58,7 @@ module.exports = function vodHomeRoutes(appState, { watchStore, tmdb = null, new
   // never the portal's: from whatever lists are saved, without waiting on a read.
   function applyRatings(store) {
     const lists = { ...tmdb?.ratingLists?.(), ...anilist?.ratingLists?.() };
-    applyTmdbRatings(catalogIndex(store).entries, Object.keys(lists).length ? lists : null, { strict: !!tmdb?.configured() });
+    applyTmdbRatings(catalogIndex(store).entries, lists, { strict: !!tmdb?.configured() });
     return lists;
   }
 
@@ -152,7 +152,7 @@ module.exports = function vodHomeRoutes(appState, { watchStore, tmdb = null, new
       const year = yearOf(entry);
       // An anime is AniList's first and TMDB's when AniList doesn't have it;
       // anything else is TMDB's. A source that can't be reached is passed over.
-      const fromAnilist = () => anilist.details({ name: entry.name, year });
+      const fromAnilist = () => anilist.details({ kind, name: entry.name, year });
       const fromTmdb = () => tmdb.details({ kind, name: entry.name, year, tmdbId: tmdbIdFor(entry, lists) });
       const sources = [...(animeOn ? [fromAnilist] : []), ...(tmdbOn ? [fromTmdb] : [])];
       let details = null;

@@ -175,7 +175,7 @@ describe('VOD Home routes', () => {
       expect((await call('GET', '/api/vod/home/details/movie/1')).body.details).toBeNull()
       expect(asked).toEqual([])
       const r = await call('GET', '/api/vod/home/details/movie/an1')
-      expect(asked).toEqual([{ name: 'Frieren', year: 2023 }])
+      expect(asked).toEqual([{ kind: 'movie', name: 'Frieren', year: 2023 }])
       expect(r.body.details).toMatchObject({ source: 'anilist', rating: 9.1 })
       expect(r.body.similar.map((i) => i.id)).toEqual(['an2'])
     } finally {

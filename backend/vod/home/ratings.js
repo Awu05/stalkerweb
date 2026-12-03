@@ -1,14 +1,6 @@
 'use strict';
 
-// TMDB's ratings in place of the portal's, which are often empty or wrong.
-//
-// The catalogue is built from the saved portal lists (catalog.js), so its
-// entries start with the portal's rating. While a TMDB key is set and some of
-// its lists are saved, each entry's rating becomes TMDB's average for the same
-// title (matched by kind, normalized name and a year within one), or 0 when
-// TMDB doesn't list it — the portal's number is not trusted. Without a key the
-// portal's rating is put back. Applied in place and only when the lists change,
-// since the entries are shared by every viewer's view.
+// Apply saved provider ratings to the shared catalogue when the lists change.
 
 const { normalizeTitle, yearOf } = require('./titleMatch');
 const { isAnime } = require('./recommend');
@@ -67,28 +59,22 @@ function tmdbIdFor(entry, lists) {
 }
 
 function sameLists(a, b) {
-  const keys = Object.keys(a ?? {});
-  return !!a && !!b && keys.length === Object.keys(b).length && keys.every((k) => a[k] === b[k]);
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((k) => a[k] === b[k]);
 }
 
-/**
- * Sets every entry's (and alternate's) rating from the saved TMDB / AniList
- * lists, or back to the portal's when there are none. `strict` (a TMDB key is
- * set): a title no list rates gets 0, the portal's number isn't trusted.
- * Without it (only AniList) titles it doesn't rate keep the portal's.
- */
+// With a TMDB key, titles without an external score stay unrated.
 function applyTmdbRatings(entries, lists, { strict = true } = {}) {
   const previous = applied.get(entries);
-  const current = lists && Object.keys(lists).length ? { ...lists } : null;
-  if (!previous && !current) return;                                 // portal ratings, untouched
-  if (previous && current && previous.strict === strict && sameLists(previous.lists, current)) return;   // nothing new
-  applied.set(entries, current ? { lists: current, strict } : null);
+  const current = { ...lists };
+  if (!previous && !strict && !Object.keys(current).length) return;
+  if (previous?.strict === strict && sameLists(previous.lists, current)) return;
+  applied.set(entries, { lists: current, strict });
 
-  const byName = current ? ratingIndex(current) : null;
+  const byName = ratingIndex(current);
   const set = (entry) => {
     entry.portalRating ??= entry.rating;
-    // A title opened before has its own rating from its details; that wins.
-    entry.rating = !byName ? entry.portalRating : entry.detailRating ?? (match(entry, byName)?.rating ?? (strict ? 0 : entry.portalRating));
+    entry.rating = entry.detailRating ?? match(entry, byName)?.rating ?? (strict ? 0 : entry.portalRating);
   };
   for (const entry of entries) {
     set(entry);

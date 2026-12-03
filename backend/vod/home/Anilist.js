@@ -276,12 +276,12 @@ class Anilist {
     return new Set([t.english, t.romaji, t.native, ...(m.synonyms ?? [])].map(normalizeTitle).filter(Boolean));
   }
 
-  /** The anime a catalogue title is: the first search result with its name and (when both know it) a year within one. */
-  _pick(results, name, year) {
+  /** Match the catalogue's kind and name, allowing a one-year date difference. */
+  _pick(results, kind, name, year) {
     const wanted = normalizeTitle(name);
     if (!wanted) return null;
     return results.find((m) => {
-      if (!this._namesOf(m).has(wanted)) return false;
+      if (kindOf(m) !== kind || !this._namesOf(m).has(wanted)) return false;
       const y = yearOfMedia(m);
       return year == null || y == null || Math.abs(year - y) <= 1;
     }) ?? null;
@@ -293,22 +293,22 @@ class Anilist {
    * any age, and read again behind once a month.
    * @returns {Promise<object|null>} null when AniList has no such anime; throws when it can't be reached.
    */
-  async details({ name, year = null, anilistId = null }) {
+  async details({ kind, name, year = null, anilistId = null }) {
     const entry = { name: String(name ?? ''), year: Number.isFinite(year) ? year : null };
-    const key = JSON.stringify([normalizeTitle(entry.name), entry.year]);
+    const key = JSON.stringify([kind, normalizeTitle(entry.name), entry.year]);
     let id = anilistId ?? this._ids.get(key);
     if (id === null) return null;                       // looked for lately, nothing
     if (id !== undefined) {
       const saved = this._savedDetails(id);
-      if (saved) {
+      if (saved?.details.kind === kind) {
         if (this._now() - saved.at >= DETAILS_REFRESH_MS) this._refreshDetails(id);
         return saved.details;
       }
       const data = await this._query(BY_ID_QUERY, { id });
-      return data.Media ? this._store(data.Media) : null;
+      return data.Media && kindOf(data.Media) === kind ? this._store(data.Media) : null;
     }
     const data = await this._query(SEARCH_QUERY, { q: entry.name });
-    const media = this._pick(data.Page?.media ?? [], entry.name, entry.year);
+    const media = this._pick(data.Page?.media ?? [], kind, entry.name, entry.year);
     this._ids.set(key, media?.id ?? null);
     return media ? this._store(media) : null;
   }

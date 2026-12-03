@@ -27,7 +27,7 @@ function fakeFetch(url, init) {
     characters: { edges: [{ node: { name: { full: 'Angeline' } }, voiceActors: [{ name: { full: 'Saori Hayami' }, image: { large: 'https://img/v.jpg' } }] }, { node: { name: { full: 'No VA' } }, voiceActors: [] }] },
     recommendations: { nodes: [{ mediaRecommendation: media(5, 'Similar Show') }] },
   }
-  if (query.includes('search:')) return Promise.resolve({ ok: true, json: async () => ({ data: { Page: { media: [media(8, 'Other'), full] } } }) })
+  if (query.includes('search:')) return Promise.resolve({ ok: true, json: async () => ({ data: { Page: { media: [media(8, 'Angeline', { format: 'MOVIE' }), full] } } }) })
   return Promise.resolve({ ok: true, json: async () => ({ data: { Media: full } }) })
 }
 const make = () => new Anilist({ file: path.join(dir, 'anilist.json'), fetch: fakeFetch, now: () => clock })
@@ -63,7 +63,7 @@ describe('Anilist feeds', () => {
 describe('Anilist details', () => {
   it('finds an anime by name and year in one call, maps it, and never searches again', async () => {
     const t = make()
-    const d = await t.details({ name: 'Angeline', year: 2023 })
+    const d = await t.details({ kind: 'series', name: 'Angeline', year: 2023 })
     expect(d).toMatchObject({
       source: 'anilist', title: 'Angeline', rating: 6.6, status: 'Ended', episodes: 13, runtime: 24, genres: ['Fantasy'],
       overview: 'A retired hero.\nThen "this".', posterUrl: 'https://img/c.jpg', backdropUrl: 'https://img/b.jpg',
@@ -73,15 +73,26 @@ describe('Anilist details', () => {
     expect(d.similar.map((s) => s.title)).toEqual(['Similar Show'])
     expect(calls).toHaveLength(1)
     clock += 100 * 24 * 60 * 60 * 1000
-    expect(await make().details({ name: 'Angeline', year: 2023 })).toEqual(d)   // from disk, whatever its age
+    expect(await make().details({ kind: 'series', name: 'Angeline', year: 2023 })).toEqual(d)   // from disk, whatever its age
     expect(calls).toHaveLength(2)                                               // no search: only the read behind the old copy
     expect(calls[1].query).not.toContain('search:')
   })
 
+  it('keeps separate matches for a movie and series with the same name and year', async () => {
+    const title = { name: 'Angeline', year: 2023 }
+    const t = make()
+    expect(await t.details({ ...title, kind: 'series' })).toMatchObject({ anilistId: 9, kind: 'series' })
+    expect(await t.details({ ...title, kind: 'movie' })).toMatchObject({ anilistId: 8, kind: 'movie' })
+    expect(await make().details({ ...title, kind: 'series' })).toMatchObject({ anilistId: 9, kind: 'series' })
+    expect(await make().details({ ...title, kind: 'movie' })).toMatchObject({ anilistId: 8, kind: 'movie' })
+    expect(calls).toHaveLength(2)
+  })
+
   it('has nothing when no result matches the name (and does not ask again at once)', async () => {
     const t = make()
-    expect(await t.details({ name: 'Nobody Heard Of It', year: 2023 })).toBeNull()
-    expect(await t.details({ name: 'Nobody Heard Of It', year: 2023 })).toBeNull()
+    const title = { kind: 'series', name: 'Nobody Heard Of It', year: 2023 }
+    expect(await t.details(title)).toBeNull()
+    expect(await t.details(title)).toBeNull()
     expect(calls).toHaveLength(1)
   })
 

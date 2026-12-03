@@ -59,7 +59,7 @@ describe('Tmdb keeps what it has read', () => {
     expect(old.rating).toBe(8.4)
     expect(calls).toHaveLength(2)                        // the first read, and the one behind the saved copy
     await new Promise((r) => setTimeout(r, 10))
-    expect(t.savedRating('series', 77)).toBe(8.4)
+    expect((await make().details({ kind: 'series', tmdbId: 77 })).rating).toBe(8.4)
   })
 
   it('a title that drops off a list keeps its rating in ratingLists', async () => {
@@ -88,7 +88,6 @@ describe('Tmdb details', () => {
     expect(calls.map((c) => new URL(c.url).pathname.replace('/3', ''))).toEqual(['/search/tv', '/tv/77'])
     expect(await make().details({ kind: 'series', tmdbId: 77 })).toEqual(d)
     expect(calls).toHaveLength(2)   // the saved copy answered: no second call
-    expect(t.savedRating('series', 77)).toBe(8.4)
   })
 
   it('a name search is made once: the id is remembered, so reopening a title does not search', async () => {
