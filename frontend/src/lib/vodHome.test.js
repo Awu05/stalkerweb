@@ -23,7 +23,7 @@ describe('vodHome', () => {
     const o = completeOrder([{ id: 'topRated', on: false }, { id: 'recentlyWatched', on: true }])
     expect(o[0]).toEqual({ id: 'topRated', on: false })
     expect(o.length).toBe(Object.keys(ROW_TITLES).length)
-    expect(Object.keys(ROW_TITLES).length).toBe(10)
+    expect(Object.keys(ROW_TITLES).length).toBe(12)
     expect(o.some(row => row.id === 'recentlyWatched')).toBe(false)
   })
   it('opens a watched entry by its link, anything else as a title', () => {

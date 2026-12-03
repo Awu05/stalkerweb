@@ -235,6 +235,8 @@ export function getVodHomeRow(id, page, cursor) {
   return _get(`/vod/home/rows/${encodeURIComponent(id)}${query ? `?${query}` : ''}`, { background: true })
 }
 export const searchVodHome  = (q)     => _get(`/vod/home/search?q=${encodeURIComponent(q)}`, { background: true })
+// A title's TMDB details and its similar catalogue titles: { configured, details, similar }.
+export const getVodDetails  = (kind, id) => _get(`/vod/home/details/${kind === 'series' ? 'series' : 'movie'}/${encodeURIComponent(id)}`, { background: true })
 export const getTmdbStatus  = ()      => _get('/vod/home/tmdb', { background: true })
 
 export const getVodCategories = (type = 'vod') =>

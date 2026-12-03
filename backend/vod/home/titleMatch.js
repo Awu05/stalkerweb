@@ -106,7 +106,7 @@ function matchToCatalog(tmdbItems, entries, kind) {
   const used = new Set();
   const matched = [];
   for (const item of tmdbItems) {
-    const names = new Set([normalizeTitle(item.title), normalizeTitle(item.originalTitle)]);
+    const names = new Set([item.title, item.originalTitle, ...(item.altTitles ?? [])].map(normalizeTitle));
     const year = Number.isFinite(item.year) ? item.year : null;
     let best = null;
     for (const name of names) {

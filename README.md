@@ -129,7 +129,7 @@ Known limits:
 
 The VOD page opens on a **Home** tab: Continue Watching, My List, New Episodes,
 Recommended for You, Trending Movies, Trending Series, Recommended Anime,
-Trending Anime, Top Rated, and Recently Added. Each row loads on its own, so a
+Trending Anime, Trending K-Drama, Trending Korean Variety & Reality, Top Rated, and Recently Added. Each row loads on its own, so a
 slow one (TMDB, New Episodes) never holds the others. The **Movies** and
 **Series** tabs keep the category browser, search, sort and filters. Choose
 **See all** in Home’s **My List** row to manage saved and completed titles.

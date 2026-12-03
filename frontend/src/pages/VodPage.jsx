@@ -2,16 +2,17 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import {
-  Search, Film, Tv2, ChevronRight, ChevronDown, Clock, X, Loader2, Play, Download, Check, CheckCircle2, Circle, Bookmark, RotateCcw, ArrowLeft,
+  Search, Film, ChevronDown, Clock, X, Loader2, Play, Download, Check, Bookmark, RotateCcw, 
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { isAdult } from '@/lib/adultFilter'
 import { useApp } from '@/lib/appContext'
-import { getVodCategories, getVodItems, getVodSeasons, getVodEpisodes } from '../stalkerApi'
-import { loadWatch, onWatchChange, getWatchedVodIds, setMyListCompleted, getWatchState, setEpisodeWatched } from '@/lib/vodProgress'
-import { continueTarget, hasWatchedShow, isSeriesTitle, episodeLabel, episodeRowLabel, seasonNoOf, watchedInSeason, watchedOfEpisodes, seasonWatchedLabel } from '@/lib/seriesProgress'
+import { getVodCategories, getVodItems } from '../stalkerApi'
+import { loadWatch, onWatchChange, getWatchedVodIds, setMyListCompleted } from '@/lib/vodProgress'
+import { isSeriesTitle, seasonNoOf } from '@/lib/seriesProgress'
 import { VOD_TABS, lastVodTab, rememberVodTab } from '@/lib/vodHome'
 import HomeView from '@/components/vodHome/HomeView'
+import TitleDetails from '@/components/vodHome/TitleDetails'
 import MyListButton from '@/components/MyListButton'
 import CompletedButton from '@/components/CompletedButton'
 import VodFilters from '@/components/VodFilters'
@@ -258,269 +259,6 @@ function CategorySheet({ title, onClose, children }) {
   )
 }
 
-// ── Seasons / Episodes sheet ──────────────────────────────────────────────
-// TV-show drill-down: show → seasons → episodes. Selecting a season fetches its
-// episodes; selecting an episode resolves and plays it (passing season/episode
-// ids so the backend can drill to the concrete file).
-function SeasonsSheet({ item, onClose, onPlayEpisode, onDownloadEpisode, onDownloadSeason }) {
-  const [seasons, setSeasons] = useState(null)
-  const [selectedSeason, setSelectedSeason] = useState(null)
-  const [episodesBySeason, setEpisodesBySeason] = useState({})   // seasonId → episodes, as loaded
-  const [seasonErrors, setSeasonErrors] = useState({})          // seasonId → why its episodes didn't load
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-  const [continueFailed, setContinueFailed] = useState(false)  // a season Continue needed didn't load: no Continue, the rest works
-  const [watch, setWatch] = useState(() => getWatchState())
-  const loadingSeasons = useRef(new Set())
-  const picked = useRef(false)     // the viewer chose a season: don't move them
-
-  useEffect(() => onWatchChange(setWatch), [])
-
-  useEffect(() => {
-    setLoading(true)
-    getVodSeasons(item.id)
-      .then(r => { setSeasons(r.seasons || []); setLoading(false) })
-      .catch(e => { setError(e.message); setLoading(false) })
-  }, [item.id])
-
-  // One load per season, whoever asks first (Continue or a tap); a failure is
-  // that season's alone — the seasons list and the others still work.
-  const loadSeason = useCallback((seasonId, forContinue = false) => {
-    if (!seasonId || loadingSeasons.current.has(seasonId)) return
-    loadingSeasons.current.add(seasonId)
-    setSeasonErrors(m => { if (!(seasonId in m)) return m; const rest = { ...m }; delete rest[seasonId]; return rest })
-    getVodEpisodes(item.id, seasonId)
-      .then(r => setEpisodesBySeason(m => ({ ...m, [seasonId]: r.episodes || [] })))
-      .catch(e => {
-        loadingSeasons.current.delete(seasonId)
-        setSeasonErrors(m => ({ ...m, [seasonId]: e.message || 'Could not load the episodes' }))
-        if (forContinue) setContinueFailed(true)
-      })
-  }, [item.id])
-
-  // What Continue plays — loading the seasons it has to look into.
-  const target = seasons ? continueTarget({
-    showId: item.id, seasons, episodesBySeason,
-    history: watch.history, progress: watch.progress, watchedEpisodes: watch.watchedEpisodes,
-  }) : null
-  const needs = target?.needs
-  useEffect(() => { if (needs) loadSeason(needs, true) }, [needs, loadSeason])
-  const next = target && !target.needs && !continueFailed ? target : null
-
-  // Open straight at Continue's season, its episode highlighted — for a show
-  // the viewer has started. (One not started opens at its seasons; at the
-  // show's end there's nothing to continue: the seasons list shows.)
-  const started = useMemo(() => hasWatchedShow({ showId: item.id, ...watch }), [item.id, watch])
-  useEffect(() => {
-    if (!next || !started || picked.current) return
-    setSelectedSeason(next.season)
-  }, [next?.season?.id, next?.episode?.episodeId, started]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  function openSeason(season) {
-    picked.current = true
-    setSelectedSeason(season)
-    if (!episodesBySeason[season.id]) loadSeason(season.id)
-  }
-
-  const episodes = selectedSeason ? episodesBySeason[selectedSeason.id] : null
-  const seasonError = selectedSeason ? seasonErrors[selectedSeason.id] : null
-  const waiting = selectedSeason && !episodes && !seasonError
-  const continueLabel = next && episodeLabel({ season: seasonNoOf(next.season), episode: next.episode.seriesNumber, name: next.episode.name })
-
-  // Portalled to <body> so no page ancestor (transforms, filters, overflow)
-  // can trap the fixed overlay. Solid surface rather than .glass-strong: its 7%
-  // fill over a busy poster grid left the episode titles unreadable.
-  return createPortal(
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
-      <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative z-10 w-full sm:max-w-lg max-h-[85vh] flex flex-col rounded-t-2xl sm:rounded-2xl overflow-hidden modal-panel">
-
-        {/* Header */}
-        <div className="flex items-center gap-3 px-4 py-3 border-b border-[var(--color-border)]">
-          {selectedSeason && (
-            <button onClick={() => { picked.current = true; setSelectedSeason(null) }} className="text-[var(--color-muted)] hover:text-[var(--color-text)] transition-colors" aria-label="Seasons">
-              <ArrowLeft size={18} />
-            </button>
-          )}
-          <div className="flex-1 min-w-0">
-            <p className="text-sm font-semibold text-[var(--color-text)] truncate">{item.name}</p>
-            <p className="text-xs text-[var(--color-muted)]">
-              {selectedSeason ? selectedSeason.name : 'Select a season'}
-            </p>
-          </div>
-          <MyListButton item={item} />
-          <CompletedButton item={item} />
-          {selectedSeason && episodes?.length > 0 && (
-            <button
-              onClick={() => onDownloadSeason(item, selectedSeason, episodes)}
-              title="Download whole season"
-              aria-label="Download whole season"
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] text-xs font-medium bg-[var(--color-surface-2)] text-[var(--color-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-3)] transition-colors"
-            >
-              <Download size={13} /> Download season
-            </button>
-          )}
-          <button onClick={onClose} className="text-[var(--color-muted)] hover:text-[var(--color-text)] transition-colors p-1" aria-label="Close">
-            <X size={16} />
-          </button>
-        </div>
-
-        {/* Continue: resume the episode stopped partway, or play the next one not watched */}
-        {next && (
-          <div className="px-4 py-2.5 border-b border-[var(--color-border)]">
-            <button
-              onClick={() => onPlayEpisode(item, next.season, next.episode)}
-              className="w-full flex items-center justify-center gap-2 rounded-[var(--radius-sm)] fill-primary px-3 py-2 text-sm font-medium hover:bg-[var(--color-primary-hover)] transition-colors"
-            >
-              <Play size={14} fill="currentColor" />
-              <span className="truncate">{next.action === 'resume' ? 'Resume' : 'Play'} {continueLabel}</span>
-            </button>
-          </div>
-        )}
-
-        {/* Content — min-h-0 lets this flex child shrink below its content so
-            it scrolls instead of growing the sheet past max-h. */}
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
-          {loading && (
-            <div className="flex items-center justify-center py-12">
-              <Loader2 size={24} className="animate-spin text-[var(--color-primary-light)]" />
-            </div>
-          )}
-          {error && <p className="px-4 py-6 text-sm text-[var(--color-live)] text-center">{error}</p>}
-
-          {!loading && !error && !selectedSeason && (
-            seasons && seasons.length > 0 ? (
-              <ul>
-                {seasons.map((season, i) => {
-                  const listed = episodesBySeason[season.id]
-                  const done = listed
-                    ? seasonWatchedLabel(watchedOfEpisodes(watch.watchedEpisodes, item.id, season.id, listed), listed.length)
-                    : seasonWatchedLabel(watchedInSeason(watch.watchedEpisodes, item.id, season.id), null)
-                  return (
-                    <li key={season.id || i}>
-                      <button
-                        onClick={() => openSeason(season)}
-                        className="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-[var(--color-surface-2)] transition-colors"
-                      >
-                        <div className="w-10 h-10 rounded bg-[var(--color-surface-2)] shrink-0 overflow-hidden">
-                          {season.screenshotUrl ? (
-                            <img src={season.screenshotUrl} alt={season.name} className="w-full h-full object-cover" />
-                          ) : (
-                            <div className="w-full h-full flex items-center justify-center">
-                              <Tv2 size={18} className="text-[var(--color-muted)]" />
-                            </div>
-                          )}
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm text-[var(--color-text)] truncate">{season.name}</p>
-                          {done && (
-                            <p className="flex items-center gap-1 text-xs text-[var(--color-success)]"><Check size={12} /> {done}</p>
-                          )}
-                        </div>
-                        <ChevronRight size={16} className="text-[var(--color-muted)] shrink-0" />
-                      </button>
-                    </li>
-                  )
-                })}
-              </ul>
-            ) : (
-              <p className="px-4 py-6 text-sm text-[var(--color-muted)] text-center">No seasons found.</p>
-            )
-          )}
-
-          {!loading && !error && selectedSeason && (
-            seasonError ? (
-              <div className="px-4 py-6 text-center space-y-3">
-                <p className="text-sm text-[var(--color-live)]">{seasonError}</p>
-                <button onClick={() => loadSeason(selectedSeason.id)} className="text-sm text-[var(--color-primary-light)] hover:underline">Try again</button>
-              </div>
-            ) : waiting ? (
-              <div className="flex items-center justify-center py-12">
-                <Loader2 size={24} className="animate-spin text-[var(--color-primary-light)]" />
-              </div>
-            ) : (
-              <EpisodeList
-                showId={item.id}
-                season={selectedSeason}
-                episodes={episodes}
-                watch={watch}
-                highlightId={next?.season.id === selectedSeason.id ? next.episode.episodeId : null}
-                onPlay={(ep) => onPlayEpisode(item, selectedSeason, ep)}
-                onDownload={(ep) => onDownloadEpisode(item, selectedSeason, ep)}
-                onTicked={() => { picked.current = true }}
-              />
-            )
-          )}
-        </div>
-      </div>
-    </div>,
-    document.body
-  )
-}
-
-// A season's episodes: a tick on the watched ones, how far into the started
-// ones, Continue's highlighted — and a button to mark one watched or not.
-function EpisodeList({ showId, season, episodes, watch, highlightId, onPlay, onDownload, onTicked = () => {} }) {
-  if (!episodes || episodes.length === 0) {
-    return <p className="px-4 py-6 text-sm text-[var(--color-muted)] text-center">No episodes found.</p>
-  }
-  const watched = new Set(watch.watchedEpisodes)
-  return (
-    <ul>
-      {episodes.map((ep) => {
-        const key = `${showId}:${season.id}:${ep.episodeId}`
-        const seen = watched.has(key)
-        const point = seen ? null : watch.progress.find((e) => e.key === key)
-        const pct = point && point.duration > 0 ? Math.min(100, (point.position / point.duration) * 100) : 0
-        const name = episodeRowLabel(ep)
-        return (
-          <li key={ep.episodeId} className={cn('flex items-center group', ep.episodeId === highlightId && 'bg-[var(--color-primary)]/10')}>
-            <button
-              onClick={() => onPlay(ep)}
-              className="flex-1 min-w-0 flex items-center gap-3 px-4 py-3 text-left hover:bg-[var(--color-surface-2)] transition-colors"
-            >
-              <div className="w-14 h-8 rounded bg-[var(--color-surface-2)] shrink-0 overflow-hidden relative flex items-center justify-center border border-[var(--color-border)]">
-                {ep.screenshotUrl ? (
-                  <img src={ep.screenshotUrl} alt={ep.name} className="w-full h-full object-cover" loading="lazy" />
-                ) : (
-                  <Play size={12} className="text-[var(--color-muted)] group-hover:text-[var(--color-primary-light)] transition-colors" fill="currentColor" />
-                )}
-                {pct > 0 && (
-                  <div className="absolute bottom-0 inset-x-0 h-1 bg-black/50">
-                    <div className="h-full bg-[var(--color-primary-light)]" style={{ width: `${pct}%` }} />
-                  </div>
-                )}
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className="text-sm text-[var(--color-text)] truncate">{name}</p>
-                {seen && <p className="flex items-center gap-1 text-[11px] text-[var(--color-success)]"><Check size={11} /> Watched</p>}
-              </div>
-            </button>
-            <button
-              onClick={() => { onTicked(); setEpisodeWatched(key, !seen) }}
-              title={seen ? 'Mark as not watched' : 'Mark as watched'}
-              aria-label={seen ? `Mark ${name} as not watched` : `Mark ${name} as watched`}
-              aria-pressed={seen}
-              className={cn('shrink-0 p-2 rounded-md hover:bg-[var(--color-surface-2)] transition-colors',
-                seen ? 'text-[var(--color-success)]' : 'text-[var(--color-muted)] hover:text-[var(--color-text)]')}
-            >
-              {seen ? <CheckCircle2 size={16} /> : <Circle size={16} />}
-            </button>
-            <button
-              onClick={() => onDownload(ep)}
-              title="Download to server"
-              aria-label={`Download ${episodeRowLabel(ep)} to server`}
-              className="shrink-0 p-2 mr-2 rounded-md text-[var(--color-muted)] hover:text-[var(--color-primary-light)] hover:bg-[var(--color-surface-2)] transition-colors"
-            >
-              <Download size={14} />
-            </button>
-          </li>
-        )
-      })}
-    </ul>
-  )
-}
-
 // Build URLSearchParams for the VOD player, including metadata for the sidebar.
 // extra: { seriesNo, seasonNo, episodeTitle, seasonId, episodeId } for TV-show episodes.
 function buildPlayerParams(item, extra = {}) {
@@ -576,7 +314,8 @@ export default function VodPage() {
   const [homeSearch, setHomeSearch]   = useState('')
   const [catsOpen, setCatsOpen]       = useState(false)   // phones: the category sheet
   const closeCats = useCallback(() => setCatsOpen(false), [])
-  const [seriesSheet, setSeriesSheet] = useState(null) // item to show seasons for
+  const [detailsItem, setDetailsItem] = useState(null) // the title whose details are open
+  const closeDetails = useCallback(() => setDetailsItem(null), [])
   const watchScope = vodFilterKey + showAdult
   const [savedList, setSavedList] = useState(null)
   const myList = savedList?.scope === watchScope ? savedList.entries : []
@@ -627,7 +366,7 @@ export default function VodPage() {
   // until picked); a movie resumes, or plays again once finished.
   function openHistoryEntry(entry) {
     const isEpisode = /(?:^|&)(?:seasonId|episodeId)=/.test(entry.params)
-    if (isEpisode) setSeriesSheet(itemFromParams(entry.params))
+    if (isEpisode) setDetailsItem(itemFromParams(entry.params))
     else navigate(`/vod-player?${entry.params}`)
   }
 
@@ -799,17 +538,19 @@ export default function VodPage() {
     return () => observer.disconnect()
   }, [tab, moreToShow, filtering, itemsLoading, itemsError, shownItems.length])
 
+  // A title opens its details (movies too); playing starts from there.
   function handleItemClick(item) {
-    if (isSeriesTitle(item)) {
-      setSeriesSheet(item)
-    } else {
-      navigate(`/vod-player?${buildPlayerParams(item)}`)
-    }
+    setDetailsItem(item)
+  }
+
+  function handlePlayMovie(item) {
+    setDetailsItem(null)
+    navigate(`/vod-player?${buildPlayerParams(item)}`)
   }
 
   // show: the show item; season: { id, name }; ep: { episodeId, seriesNumber, name }
   function handlePlayEpisode(show, season, ep) {
-    setSeriesSheet(null)
+    setDetailsItem(null)
     navigate(`/vod-player?${buildPlayerParams(show, {
       seriesNo:     ep.seriesNumber,
       seasonNo:     seasonNoOf(season),
@@ -822,9 +563,13 @@ export default function VodPage() {
 
   async function handleDownload(item) {
     if (isSeriesTitle(item)) {
-      setSeriesSheet(item)
+      setDetailsItem(item)
       return
     }
+    return downloadMovie(item)
+  }
+
+  async function downloadMovie(item) {
     try {
       await queueDownload([{ videoId: item.id, cmd: item.cmd || '', series: 0, title: item.name }])
       showToast(`Queued "${item.name}" for download`, 'success')
@@ -1078,14 +823,18 @@ export default function VodPage() {
         )}
       </div>
 
-      {/* Seasons / Episodes sheet */}
-      {seriesSheet && (
-        <SeasonsSheet
-          item={seriesSheet}
-          onClose={() => setSeriesSheet(null)}
+      {/* A title's details: TMDB's information, then what to play */}
+      {detailsItem && (
+        <TitleDetails
+          key={detailsItem.key ?? detailsItem.id}
+          item={detailsItem}
+          onClose={closeDetails}
+          onPlayMovie={handlePlayMovie}
           onPlayEpisode={handlePlayEpisode}
+          onDownloadMovie={downloadMovie}
           onDownloadEpisode={downloadEpisode}
           onDownloadSeason={downloadSeason}
+          onOpenItem={setDetailsItem}
         />
       )}
     </div>

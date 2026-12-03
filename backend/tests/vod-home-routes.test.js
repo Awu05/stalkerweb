@@ -14,7 +14,7 @@ import vodModule from '../routes/vod.js'
 import logosModule from '../routes/logos.js'
 
 describe('VOD Home routes', () => {
-  let server, base, dir, viewers, watchStore, store, appState, tmdbChecked, getLogoPath
+  let server, base, dir, viewers, watchStore, store, appState, tmdbChecked, getLogoPath, tmdb, anilist
 
   beforeAll(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sw-vod-home-routes-'))
@@ -36,11 +36,13 @@ describe('VOD Home routes', () => {
 
     // A TMDB key is not set in these tests: the three Trending rows are not offered.
     tmdbChecked = 0
-    const tmdb = {
+    tmdb = {
       configured: () => false,
       lists: async () => null,
       check: async () => { tmdbChecked++; return { ok: false, error: 'No TMDB key set.' } },
     }
+
+    anilist = { lists: async () => null, ratingLists: () => null }
 
     appState = {
       asleep: false,
@@ -54,7 +56,7 @@ describe('VOD Home routes', () => {
     const app = express()
     app.use(express.json())
     app.use(context.middleware)
-    app.use('/api/vod/home', vodHomeRoutes(appState, { watchStore, tmdb }))
+    app.use('/api/vod/home', vodHomeRoutes(appState, { watchStore, tmdb, anilist }))
     app.use('/api/vod', vodModule(appState, { downloadDir: dir }, { watchStore }))
     getLogoPath = vi.fn(async () => null)
     app.use('/api/logos', logosModule({ getLogoPath }, appState))
@@ -79,9 +81,10 @@ describe('VOD Home routes', () => {
     expect(ids).not.toContain('continue')
     expect(ids).not.toContain('trendingMovies')
     expect(ids).not.toContain('trendingSeries')
-    expect(ids).not.toContain('trendingAnime')
+    expect(ids).toContain('trendingAnime')   // AniList needs no key
+    expect(ids).not.toContain('trendingKdrama')
     expect(ids).not.toContain('recentlyWatched')
-    expect(ids).toHaveLength(6)
+    expect(ids).toHaveLength(7)
   })
 
   it('a row\'s items', async () => {
@@ -136,6 +139,75 @@ describe('VOD Home routes', () => {
     const shown = await call('GET', '/api/vod/home/search?q=heat', null, v.id)
     expect(shown.body.items.map((item) => item.name)).toEqual(['Heat'])
     expect((await call('GET', '/api/vod/home/search?q=h', null, v.id)).body.items).toEqual([])
+  })
+
+  it('details: none without a TMDB key, else one call and similar titles from the catalogue', async () => {
+    expect((await call('GET', '/api/vod/home/details/movie/1')).body).toEqual({ configured: false, details: null, similar: [] })
+    expect((await call('GET', '/api/vod/home/details/book/1')).status).toBe(400)
+    const calls = []
+    Object.assign(tmdb, {
+      configured: () => true,
+      ratingLists: () => null,
+      details: async (q) => { calls.push(q); return { tmdbId: 9, kind: 'movie', title: 'Heat', rating: 7.9, cast: [], similar: [{ title: 'Up', originalTitle: 'Up', year: 2009 }, { title: 'Heat', originalTitle: 'Heat', year: 1995 }, { title: 'Nope', originalTitle: 'Nope', year: 2001 }] } },
+    })
+    try {
+      const r = await call('GET', '/api/vod/home/details/movie/1')
+      expect(calls).toEqual([{ kind: 'movie', name: 'Heat', year: 1995, tmdbId: null }])
+      expect(r.body.details).toMatchObject({ tmdbId: 9, rating: 7.9 })
+      expect(r.body.details.similar).toBeUndefined()
+      expect(r.body.similar.map((i) => i.id)).toEqual(['2'])
+      expect((await call('GET', '/api/vod/home/details/movie/zzz')).status).toBe(404)
+    } finally {
+      Object.assign(tmdb, { configured: () => false })
+      delete tmdb.details
+    }
+  })
+
+  it('details: an anime TMDB does not have comes from AniList, with no TMDB key needed', async () => {
+    store.save('vod', '7', [
+      { id: 'an1', name: 'Frieren', year: '2023', rating: 3, isSeries: false, episodes: [], genres: ['Anime'], screenshotUri: '/p/a1.png' },
+      { id: 'an2', name: 'Sequel Anime', year: '2024', rating: 3, isSeries: false, episodes: [], genres: ['Anime'], screenshotUri: '/p/a2.png' },
+    ], 1, 'ANIME')
+    const asked = []
+    anilist.details = async (q) => { asked.push(q); return { source: 'anilist', title: 'Frieren', rating: 9.1, cast: [], similar: [{ title: 'Sequel Anime', originalTitle: '', year: 2024 }] } }
+    try {
+      // Heat is no anime and there is no TMDB key: nothing to ask.
+      expect((await call('GET', '/api/vod/home/details/movie/1')).body.details).toBeNull()
+      expect(asked).toEqual([])
+      const r = await call('GET', '/api/vod/home/details/movie/an1')
+      expect(asked).toEqual([{ name: 'Frieren', year: 2023 }])
+      expect(r.body.details).toMatchObject({ source: 'anilist', rating: 9.1 })
+      expect(r.body.similar.map((i) => i.id)).toEqual(['an2'])
+    } finally {
+      delete anilist.details
+    }
+  })
+
+  it('details: with both sources, an anime goes to AniList first and to TMDB only when AniList has nothing', async () => {
+    store.save('vod', '7', [
+      { id: 'an1', name: 'Frieren', year: '2023', rating: 3, isSeries: false, episodes: [], genres: ['Anime'], screenshotUri: '/p/a1.png' },
+    ], 1, 'ANIME')
+    const asked = []
+    Object.assign(tmdb, { configured: () => true, ratingLists: () => null, details: async () => { asked.push('tmdb'); return { tmdbId: 1, title: 'Frieren', rating: 8.8, cast: [], similar: [] } } })
+    let aniAnswer = { source: 'anilist', title: 'Frieren', rating: 9.1, cast: [], similar: [] }
+    anilist.details = async () => { asked.push('anilist'); return aniAnswer }
+    try {
+      expect((await call('GET', '/api/vod/home/details/movie/an1')).body.details).toMatchObject({ source: 'anilist', rating: 9.1 })
+      expect(asked).toEqual(['anilist'])
+      aniAnswer = null
+      asked.length = 0
+      expect((await call('GET', '/api/vod/home/details/movie/an1')).body.details).toMatchObject({ tmdbId: 1 })
+      expect(asked).toEqual(['anilist', 'tmdb'])
+      // A title that isn't an anime never asks AniList.
+      asked.length = 0
+      await call('GET', '/api/vod/home/details/movie/1')
+      expect(asked).toEqual(['tmdb'])
+    } finally {
+      Object.assign(tmdb, { configured: () => false })
+      delete tmdb.details
+      delete tmdb.ratingLists
+      delete anilist.details
+    }
   })
 
   it('tmdb status', async () => {

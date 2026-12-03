@@ -6,6 +6,8 @@ const fs = require('fs');
 const { createHash } = require('crypto');
 const path = require('path');
 const { writeJsonAtomic } = require('../../lib/jsonFile');
+const { normalizeTitle } = require('./titleMatch');
+const { IdIndex } = require('./idIndex');
 const log = require('../../logger');
 
 const TAG = 'tmdb';
@@ -16,7 +18,13 @@ const CHECK_MS = 10 * 60 * 1000;
 const RETRY_MS = 60 * 60 * 1000;   // a failed refresh waits this long
 
 const TMDB_BASE = 'https://api.themoviedb.org/3';
+const IMAGE_BASE = 'https://image.tmdb.org/t/p/';
+const DETAILS_REFRESH_MS = 30 * DAY_MS;   // a title's details change rarely: read again behind the saved copy after this
+const MAX_CAST = 24;
+const MAX_SIMILAR = 20;
 const MAX_LIST_PAGES = 6;
+// The Top Rated feeds carry the ratings the catalogue uses, so they read deeper.
+const LIST_PAGES = { topRatedMovies: 10, topRatedSeries: 10 };
 
 const LISTS = {
   trendingMovies: '/trending/movie/week',
@@ -25,14 +33,84 @@ const LISTS = {
   popularSeries: '/tv/popular',
   animeMovies: '/discover/movie?with_genres=16&with_original_language=ja&sort_by=popularity.desc',
   animeSeries: '/discover/tv?with_genres=16&with_original_language=ja&sort_by=popularity.desc',
+  // Korean dramas (scripted: the Drama genre leaves out variety and reality shows).
+  kdramaSeries: '/discover/tv?with_origin_country=KR&with_original_language=ko&with_genres=18&sort_by=popularity.desc',
+  // Korean variety and reality shows (TMDB files them under Reality and Talk).
+  kvarietySeries: '/discover/tv?with_origin_country=KR&with_original_language=ko&with_genres=10764%7C10767&sort_by=popularity.desc',
+  topRatedMovies: '/movie/top_rated',
+  topRatedSeries: '/tv/top_rated',
+};
+
+const image = (size, file) => (file ? `${IMAGE_BASE}${size}${file}` : null);
+
+// A movie's rating label: the first certification for the viewer's region,
+// else any. A show's comes from its content ratings.
+function certificationOf(kind, body) {
+  if (kind === 'series') {
+    const rows = body.content_ratings?.results ?? [];
+    return (rows.find((r) => r.iso_3166_1 === 'US') ?? rows.find((r) => r.rating))?.rating || '';
+  }
+  const rows = body.release_dates?.results ?? [];
+  const pick = (row) => row?.release_dates?.map((d) => d.certification).find(Boolean) || '';
+  return pick(rows.find((r) => r.iso_3166_1 === 'US')) || rows.map(pick).find(Boolean) || '';
+}
+
+function trailerOf(body) {
+  const videos = (body.videos?.results ?? []).filter((v) => v.site === 'YouTube' && v.key);
+  const best = videos.find((v) => v.type === 'Trailer' && v.official) ?? videos.find((v) => v.type === 'Trailer')
+    ?? videos.find((v) => v.type === 'Teaser');
+  return best ? { site: 'YouTube', key: best.key } : null;
+}
+
+/** One TMDB movie/tv answer (with its appended parts) as what the details view shows. */
+function mapDetails(kind, body) {
+  const series = kind === 'series';
+  const date = (series ? body.first_air_date : body.release_date) ?? '';
+  return {
+    tmdbId: body.id,
+    kind,
+    title: body.title ?? body.name ?? '',
+    originalTitle: body.original_title ?? body.original_name ?? '',
+    tagline: body.tagline || '',
+    overview: body.overview || '',
+    year: parseInt(date.slice(0, 4), 10) || null,
+    rating: body.vote_count > 0 && body.vote_average > 0 ? Math.round(body.vote_average * 10) / 10 : 0,
+    voteCount: body.vote_count || 0,
+    genres: (body.genres ?? []).map((g) => g.name).filter(Boolean),
+    runtime: series ? (body.episode_run_time?.[0] || 0) : (body.runtime || 0),
+    status: body.status || '',
+    certification: certificationOf(kind, body),
+    seasons: series ? (body.number_of_seasons || 0) : 0,
+    episodes: series ? (body.number_of_episodes || 0) : 0,
+    posterUrl: image('w500', body.poster_path),
+    backdropUrl: image('w1280', body.backdrop_path),
+    trailer: trailerOf(body),
+    cast: (body.credits?.cast ?? []).slice(0, MAX_CAST).map((c) => ({
+      name: c.name ?? '',
+      character: c.character || '',
+      photoUrl: image('w185', c.profile_path),
+    })).filter((c) => c.name),
+    // Titles TMDB calls similar, for matching to the catalogue.
+    similar: (body.similar?.results ?? []).slice(0, MAX_SIMILAR).map(mapTitle),
+  };
+}
+
+// Which kind of title each list holds.
+const LIST_KINDS = {
+  trendingMovies: 'movie', popularMovies: 'movie', animeMovies: 'movie', topRatedMovies: 'movie',
+  trendingSeries: 'series', popularSeries: 'series', animeSeries: 'series', kdramaSeries: 'series', kvarietySeries: 'series', topRatedSeries: 'series',
 };
 
 function mapTitle(r) {
-  return {
+  const item = {
+    tmdbId: r.id,
     title: r.title ?? r.name ?? '',
     originalTitle: r.original_title ?? r.original_name ?? '',
     year: parseInt((r.release_date ?? r.first_air_date ?? '').slice(0, 4), 10) || null,
   };
+  // TMDB's average counts for nothing until someone has voted.
+  if (r.vote_count > 0 && r.vote_average > 0) item.rating = Math.round(r.vote_average * 10) / 10;
+  return item;
 }
 
 class Tmdb {
@@ -47,6 +125,7 @@ class Tmdb {
     this._now = now;
     this._log = logger;
     this._state = null;
+    this._idIndex = new IdIndex(path.join(path.dirname(file), 'tmdb-ids.json'), now);
   }
 
   _keyValue() {
@@ -67,12 +146,12 @@ class Tmdb {
     return this._fetch(url, { headers, signal: globalThis.AbortSignal.timeout(timeout) });
   }
 
-  async _list(listPath, key) {
+  async _list(listPath, key, maxPages = MAX_LIST_PAGES) {
     const items = [];
     const seen = new Set();
     const sep = listPath.includes('?') ? '&' : '?';
     const deadline = Date.now() + LIST_TIMEOUT_MS;
-    for (let page = 1; page <= MAX_LIST_PAGES; page++) {
+    for (let page = 1; page <= maxPages; page++) {
       const remaining = deadline - Date.now();
       if (remaining <= 0) throw new Error('TMDB feed timed out.');
       const r = await this._get(`${listPath}${sep}page=${page}`, key, Math.min(remaining, TIMEOUT_MS));
@@ -115,10 +194,13 @@ class Tmdb {
 
   async _refreshList(name, key, state) {
     try {
-      const items = await this._list(LISTS[name], key);
+      const items = await this._list(LISTS[name], key, LIST_PAGES[name]);
       if (this._keyValue() !== key || this._state !== state) return;
       state.lists[name] = items;
       state.updatedAt[name] = this._now();
+      let learned = false;
+      for (const item of items) learned = this._remember(LIST_KINDS[name], item) || learned;
+      if (learned) this._saveKnown();
       state.failedAt.delete(name);
     } catch (e) {
       state.failedAt.set(name, this._now());
@@ -153,6 +235,173 @@ class Tmdb {
     return Object.keys(lists).length ? lists : null;
   }
 
+  /**
+   * Whatever lists are saved for the current key, without asking TMDB: rows
+   * that only want ratings must not wait on a refresh. null with no key or
+   * nothing saved yet.
+   */
+  cachedLists() {
+    const key = this._keyValue();
+    if (!key) return null;
+    const lists = this._forKey(key).lists;
+    return Object.keys(lists).length ? lists : null;
+  }
+
+  // Every title TMDB has told us about — from the lists and from opened titles —
+  // with its rating, kept for good: a title that drops off a list keeps its
+  // rating, and a read only updates its entry (tmdb-titles.json).
+  _knownFile() {
+    return path.join(path.dirname(this.file), 'tmdb-titles.json');
+  }
+
+  _knownTitles() {
+    if (!this._known) {
+      let saved = {};
+      try { saved = JSON.parse(fs.readFileSync(this._knownFile(), 'utf8')) ?? {}; } catch { /* none yet */ }
+      this._known = { titles: saved && typeof saved === 'object' ? saved : {}, lists: null };
+    }
+    return this._known;
+  }
+
+  _remember(kind, title) {
+    if (!title?.tmdbId || !kind) return false;
+    const known = this._knownTitles();
+    const id = `${kind}:${title.tmdbId}`;
+    const before = known.titles[id];
+    const entry = {
+      tmdbId: title.tmdbId,
+      title: title.title || before?.title || '',
+      originalTitle: title.originalTitle || before?.originalTitle || '',
+      year: title.year ?? before?.year ?? null,
+      rating: title.rating > 0 ? title.rating : (before?.rating ?? 0),
+    };
+    if (before && JSON.stringify(before) === JSON.stringify(entry)) return false;
+    known.titles[id] = entry;
+    known.lists = null;
+    return true;
+  }
+
+  _saveKnown() {
+    try {
+      fs.mkdirSync(path.dirname(this._knownFile()), { recursive: true });
+      writeJsonAtomic(this._knownFile(), this._knownTitles().titles);
+    } catch (e) {
+      this._log.warn(TAG, 'could not save the titles: ' + e.message);
+    }
+  }
+
+  /**
+   * What the catalogue's ratings are matched against: the saved lists plus
+   * every title ever seen (as two more lists, stable until one changes). null
+   * with no key or nothing saved yet. Never asks TMDB.
+   */
+  ratingLists() {
+    if (!this._keyValue()) return null;
+    const known = this._knownTitles();
+    if (!known.lists) {
+      const rated = (kind) => Object.entries(known.titles).filter(([id, t]) => id.startsWith(kind + ':') && t.rating > 0).map(([, t]) => t);
+      known.lists = { knownMovies: rated('movie'), knownSeries: rated('series') };
+    }
+    const lists = { ...this.cachedLists(), ...known.lists };
+    return Object.values(lists).some((items) => items.length) ? lists : null;
+  }
+
+  _detailsFile(kind, id) {
+    return path.join(path.dirname(this.file), 'tmdb-details', `${kind}-${id}.json`);
+  }
+
+  // A saved copy, whatever its age: { details, at }, or null.
+  _savedDetails(kind, id) {
+    try {
+      const saved = JSON.parse(fs.readFileSync(this._detailsFile(kind, id), 'utf8'));
+      return saved?.details && typeof saved.at === 'number' ? saved : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async _fetchDetails(type, id, key) {
+    const append = type === 'series' ? 'credits,videos,similar,content_ratings' : 'credits,videos,similar,release_dates';
+    const r = await this._get(`/${type === 'series' ? 'tv' : 'movie'}/${id}?append_to_response=${append}`, key, LIST_TIMEOUT_MS);
+    if (r.status === 404) return null;
+    if (!r.ok) throw new Error(`TMDB answered ${r.status} for the details.`);
+    const details = mapDetails(type, await r.json());
+    // The new read updates the saved entry; nothing it lacks is lost.
+    const before = this._savedDetails(type, id)?.details;
+    const merged = before ? { ...before, ...Object.fromEntries(Object.entries(details).filter(([, v]) => v != null && v !== '' && !(Array.isArray(v) && !v.length))) } : details;
+    try {
+      fs.mkdirSync(path.dirname(this._detailsFile(type, id)), { recursive: true });
+      writeJsonAtomic(this._detailsFile(type, id), { at: this._now(), details: merged });
+    } catch (e) {
+      this._log.warn(TAG, 'could not save the details: ' + e.message);
+    }
+    if (this._remember(type, merged)) this._saveKnown();
+    return merged;
+  }
+
+  /** The rating TMDB gave a title the viewer opened before, from disk (0 or null when unknown). */
+  savedRating(kind, tmdbId) {
+    return tmdbId ? this._savedDetails(kind, tmdbId)?.details.rating ?? null : null;
+  }
+
+  // The TMDB id for a catalogue title: a search by name, narrowed by year, taking
+  // the first result whose name matches (the portal's names carry tags TMDB's don't).
+  async _find(kind, name, year, key) {
+    const wanted = normalizeTitle(name);
+    if (!wanted) return null;
+    const tv = kind === 'series';
+    const yearParam = year ? `&${tv ? 'first_air_date_year' : 'year'}=${year}` : '';
+    const r = await this._get(`/search/${tv ? 'tv' : 'movie'}?query=${encodeURIComponent(name)}${yearParam}`, key);
+    if (!r.ok) throw new Error(`TMDB answered ${r.status} for the search.`);
+    const body = await r.json();
+    const hit = (body?.results ?? []).find((x) => {
+      const names = [normalizeTitle(x.title ?? x.name), normalizeTitle(x.original_title ?? x.original_name)];
+      return names.includes(wanted);
+    });
+    return hit?.id ?? null;
+  }
+
+  /**
+   * Everything the details view shows for one title, in a single TMDB call
+   * (credits, videos, similar and certifications are appended to it), kept on
+   * disk for a month. With the TMDB id from a list the search is skipped.
+   *
+   * @returns {Promise<object|null>} null with no key or no match; throws when TMDB can't be reached.
+   */
+  async details({ kind, name, year = null, tmdbId = null }) {
+    const key = this._keyValue();
+    if (!key) return null;
+    const type = kind === 'series' ? 'series' : 'movie';
+    // The id a name search found is remembered, so opening a title again costs no search.
+    let id = tmdbId;
+    if (id == null) {
+      const indexKey = JSON.stringify([type, normalizeTitle(name), year]);
+      id = this._idIndex.get(indexKey);
+      if (id === undefined) {
+        id = await this._find(type, String(name ?? ''), year, key);
+        this._idIndex.set(indexKey, id);
+      }
+    }
+    if (!id) return null;
+    const saved = this._savedDetails(type, id);
+    if (saved) {
+      // Answered from disk at once, whatever its age; an old one is read again behind it.
+      if (this._now() - saved.at >= DETAILS_REFRESH_MS) this._refreshDetails(type, id, key);
+      return saved.details;
+    }
+    return this._fetchDetails(type, id, key);
+  }
+
+  _refreshDetails(type, id, key) {
+    const name = `${type}:${id}`;
+    this._refreshing ??= new Set();
+    if (this._refreshing.has(name)) return;
+    this._refreshing.add(name);
+    this._fetchDetails(type, id, key)
+      .catch((e) => this._log.warn(TAG, `could not refresh ${name}: ${e.message}`))
+      .finally(() => this._refreshing.delete(name));
+  }
+
   async check() {
     const key = this._keyValue();
     if (!key) return { ok: false, error: 'No TMDB key set.' };
@@ -178,4 +427,4 @@ class Tmdb {
   }
 }
 
-module.exports = { Tmdb, TMDB_BASE };
+module.exports = { Tmdb, TMDB_BASE, LISTS, LIST_KINDS, mapDetails };

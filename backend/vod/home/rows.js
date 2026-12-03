@@ -29,12 +29,14 @@ const ROWS = [
   { id: 'trendingSeries', title: 'Trending Series' },
   { id: 'recommendedAnime', title: 'Recommended Anime' },
   { id: 'trendingAnime', title: 'Trending Anime' },
+  { id: 'trendingKdrama', title: 'Trending K-Drama' },
+  { id: 'trendingKvariety', title: 'Trending Korean Variety & Reality' },
   { id: 'topRated', title: 'Top Rated' },
   { id: 'recentlyAdded', title: 'Recently Added' },
 ];
 
 const ROW_IDS = new Set(ROWS.map((r) => r.id));
-const TRENDING_ROWS = ['trendingMovies', 'trendingSeries', 'trendingAnime'];
+const TRENDING_ROWS = ['trendingMovies', 'trendingSeries', 'trendingAnime', 'trendingKdrama', 'trendingKvariety'];
 
 /**
  * The viewer's row order, completed with every row they have not saved yet.
@@ -60,10 +62,11 @@ function rowOrderOf(saved) {
   return order;
 }
 
-/** The rows a request can offer: the three Trending ones need TMDB. */
+/** The rows a request can offer: the Trending ones need TMDB, except anime, which AniList also covers. */
 function rowsAvailable(ctx = {}) {
   const ids = new Set(ROW_IDS);
   if (!ctx.tmdbLists) for (const id of TRENDING_ROWS) ids.delete(id);
+  if (ctx.anilist) ids.add('trendingAnime');
   return ids;
 }
 
@@ -218,7 +221,14 @@ function rankRow(id, ctx = {}, limit = ROW_PAGE_SIZE) {
   const visibleByKey = ctx.visibleByKey ?? new Map(entries.map((e) => [e.key, e]));
   const watch = ctx.watch ?? {};
   const tmdb = ctx.tmdbLists ?? null;
+  const anilist = ctx.anilistLists ?? null;
   const watchCtx = { byTitle, visibleByKey, showAdult: ctx.showAdult };
+  // AniList's anime first, then the ones only TMDB knows.
+  const animeMatches = () => (tmdb || anilist
+    ? mixedMatches(entries,
+      [...(anilist?.anilistMovies ?? []), ...(tmdb?.animeMovies ?? [])],
+      [...(anilist?.anilistSeries ?? []), ...(tmdb?.animeSeries ?? [])])
+    : []);
   const rankedRecommendations = (size) => {
     const matches = tmdb ? mixedMatches(entries, tmdb.popularMovies, tmdb.popularSeries) : [];
     if (matches.length) {
@@ -271,7 +281,7 @@ function rankRow(id, ctx = {}, limit = ROW_PAGE_SIZE) {
       return rankedRecommendations(limit);
 
     case 'recommendedAnime': {
-      const matches = tmdb ? mixedMatches(entries, tmdb.animeMovies, tmdb.animeSeries) : [];
+      const matches = animeMatches();
       const generalEnabled = rowOrderOf(ctx.homeRows).some((row) => row.id === 'recommended' && row.on);
       const excluded = generalEnabled
         ? rankedRecommendations(ROW_PAGE_SIZE).map(titleIdentity)
@@ -298,7 +308,17 @@ function rankRow(id, ctx = {}, limit = ROW_PAGE_SIZE) {
         : [];
 
     case 'trendingAnime':
-      return tmdb ? uniqueTitles(mixedMatches(entries, tmdb.animeMovies, tmdb.animeSeries), limit) : [];
+      return uniqueTitles(animeMatches(), limit);
+
+    case 'trendingKdrama':
+      return tmdb
+        ? uniqueTitles(matchToCatalog(tmdb.kdramaSeries ?? [], entries, 'series'), limit)
+        : [];
+
+    case 'trendingKvariety':
+      return tmdb
+        ? uniqueTitles(matchToCatalog(tmdb.kvarietySeries ?? [], entries, 'series'), limit)
+        : [];
 
     case 'topRated': {
       const finished = watchedTitles(watch, byTitle);

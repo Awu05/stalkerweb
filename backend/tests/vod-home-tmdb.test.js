@@ -14,6 +14,20 @@ function fakeFetch(url, init) {
   if (url.includes('/configuration')) return Promise.resolve({ ok: true, status: 200, json: async () => ({}) })
   if (url.includes('/trending/movie/')) return Promise.resolve(page([{ title: 'Heat', original_title: 'Heat', release_date: '1995-12-15' }]))
   if (url.includes('/trending/tv/')) return Promise.resolve(page([{ name: 'Dark', original_name: 'Dark', first_air_date: '2017-12-01' }]))
+  if (url.includes('/search/tv')) return Promise.resolve(page([{ id: 5, name: 'Other' }, { id: 77, name: 'Dark', original_name: 'Dark' }]))
+  if (url.includes('/tv/77?')) return Promise.resolve({ ok: true, status: 200, json: async () => ({
+    id: 77, name: 'Dark', overview: 'Time.', first_air_date: '2017-12-01', vote_average: 8.44, vote_count: 5000,
+    genres: [{ name: 'Drama' }], episode_run_time: [55], number_of_seasons: 3, number_of_episodes: 26, status: 'Ended',
+    poster_path: '/p.jpg', backdrop_path: '/b.jpg',
+    content_ratings: { results: [{ iso_3166_1: 'DE', rating: '16' }, { iso_3166_1: 'US', rating: 'TV-MA' }] },
+    videos: { results: [{ site: 'YouTube', key: 'tease', type: 'Teaser' }, { site: 'YouTube', key: 'trail', type: 'Trailer' }] },
+    credits: { cast: [{ name: 'Louis Hofmann', character: 'Jonas', profile_path: '/l.jpg' }] },
+    similar: { results: [{ id: 1, name: 'Ozark', first_air_date: '2017-07-21' }] },
+  }) })
+  if (url.includes('/movie/top_rated')) return Promise.resolve(page([
+    { id: 1, title: 'Heat', release_date: '1995-12-15', vote_average: 7.94, vote_count: 900 },
+    { id: 2, title: 'Unvoted', release_date: '2024-01-01', vote_average: 10, vote_count: 0 },
+  ]))
   if (url.includes('/movie/popular')) {
     const number = Number(new URL(url).searchParams.get('page'))
     return Promise.resolve({ ok: true, json: async () => ({ total_pages: 2, results: [{ id: number, title: `Movie ${number}` }] }) })
@@ -23,6 +37,73 @@ function fakeFetch(url, init) {
 const make = (key = 'abc1234') => new Tmdb({ file: path.join(dir, 'tmdb.json'), key: () => key, fetch: fakeFetch, now: () => clock })
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tmdb-')); calls = []; clock = 1_000_000; fail = false })
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }))
+
+describe('Tmdb ratings', () => {
+  it('keeps the TMDB average (one decimal) once voted, and reads from the saved lists without asking', async () => {
+    const t = make()
+    expect(t.cachedLists()).toBeNull()
+    const l = await t.lists(['topRatedMovies'])
+    expect(l.topRatedMovies.map((i) => i.rating)).toEqual([7.9, undefined])
+    const before = calls.length
+    expect(Object.keys(t.cachedLists())).toEqual(['topRatedMovies'])
+    expect(calls.length).toBe(before)
+  })
+})
+
+describe('Tmdb keeps what it has read', () => {
+  it('saved details are served at any age, read again behind, and updated — not dropped', async () => {
+    await make().details({ kind: 'series', tmdbId: 77 })
+    clock += 100 * 24 * 60 * 60 * 1000
+    const t = make()
+    const old = await t.details({ kind: 'series', tmdbId: 77 })
+    expect(old.rating).toBe(8.4)
+    expect(calls).toHaveLength(2)                        // the first read, and the one behind the saved copy
+    await new Promise((r) => setTimeout(r, 10))
+    expect(t.savedRating('series', 77)).toBe(8.4)
+  })
+
+  it('a title that drops off a list keeps its rating in ratingLists', async () => {
+    const t = make()
+    await t.lists(['topRatedMovies'])
+    expect(t.ratingLists().knownMovies.map((x) => [x.title, x.rating])).toEqual([['Heat', 7.9]])
+    clock += 2 * 24 * 60 * 60 * 1000
+    fail = true                                          // the list can't be read again; what was learned stays
+    const again = make()
+    expect(again.ratingLists().knownMovies.map((x) => x.title)).toEqual(['Heat'])
+    expect(make('').ratingLists()).toBeNull()
+  })
+})
+
+describe('Tmdb details', () => {
+  it('finds a title by name, takes everything in one details call, and keeps it', async () => {
+    const t = make()
+    const d = await t.details({ kind: 'series', name: 'EN - Dark [MULTI]', year: 2017 })
+    expect(d).toMatchObject({
+      tmdbId: 77, title: 'Dark', year: 2017, rating: 8.4, genres: ['Drama'], runtime: 55, seasons: 3, episodes: 26,
+      certification: 'TV-MA', trailer: { site: 'YouTube', key: 'trail' },
+      posterUrl: 'https://image.tmdb.org/t/p/w500/p.jpg', backdropUrl: 'https://image.tmdb.org/t/p/w1280/b.jpg',
+      cast: [{ name: 'Louis Hofmann', character: 'Jonas', photoUrl: 'https://image.tmdb.org/t/p/w185/l.jpg' }],
+    })
+    expect(d.similar).toEqual([{ tmdbId: 1, title: 'Ozark', originalTitle: '', year: 2017 }])
+    expect(calls.map((c) => new URL(c.url).pathname.replace('/3', ''))).toEqual(['/search/tv', '/tv/77'])
+    expect(await make().details({ kind: 'series', tmdbId: 77 })).toEqual(d)
+    expect(calls).toHaveLength(2)   // the saved copy answered: no second call
+    expect(t.savedRating('series', 77)).toBe(8.4)
+  })
+
+  it('a name search is made once: the id is remembered, so reopening a title does not search', async () => {
+    await make().details({ kind: 'series', name: 'Dark', year: 2017 })
+    const searches = () => calls.filter((c) => c.url.includes('/search/')).length
+    expect(searches()).toBe(1)
+    await make().details({ kind: 'series', name: 'Dark', year: 2017 })
+    expect(searches()).toBe(1)
+  })
+
+  it('has nothing without a key or a name match', async () => {
+    expect(await make('').details({ kind: 'series', name: 'Dark' })).toBeNull()
+    expect(await make().details({ kind: 'series', name: 'Nobody Heard Of It' })).toBeNull()
+  })
+})
 
 describe('Tmdb', () => {
   it('without a key asks nothing and has no lists', async () => {
@@ -40,7 +121,7 @@ describe('Tmdb', () => {
     expect(l.popularMovies.map((item) => item.title)).toEqual(['Movie 1', 'Movie 2'])
     expect(calls.filter((c) => c.url.includes('/movie/popular'))).toHaveLength(2)
     const paths = new Set(calls.map((c) => new URL(c.url).pathname.replace('/3', '')))
-    expect([...paths].sort()).toEqual(['/discover/movie', '/discover/tv', '/movie/popular', '/trending/movie/week', '/trending/tv/week', '/tv/popular'])
+    expect([...paths].sort()).toEqual(['/discover/movie', '/discover/tv', '/movie/popular', '/movie/top_rated', '/trending/movie/week', '/trending/tv/week', '/tv/popular', '/tv/top_rated'])
     expect(calls.every((c) => c.url.startsWith(TMDB_BASE))).toBe(true)
   })
 
