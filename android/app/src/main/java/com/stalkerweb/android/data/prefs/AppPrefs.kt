@@ -53,10 +53,15 @@ class AppPrefs(context: Context) {
         get() = prefs.getString(KEY_CHANNELS_VIEWER, null)
         set(value) = prefs.edit().putString(KEY_CHANNELS_VIEWER, value).apply()
 
-    // VOD title order: "name" (A–Z) or "added" (newest first), remembered on this device.
+    // VOD title order: "name" (A-Z) or "added" (newest first), remembered on this device.
     var vodSort: String
         get() = prefs.getString(KEY_VOD_SORT, null) ?: "name"
         set(value) = prefs.edit().putString(KEY_VOD_SORT, value).apply()
+
+    // The VOD tab last opened: "home" | "vod" | "series", remembered on this device.
+    var vodTab: String
+        get() = prefs.getString(KEY_VOD_TAB, null)?.takeIf { it in setOf("home", "vod", "series") } ?: "home"
+        set(value) = prefs.edit().putString(KEY_VOD_TAB, value).apply()
 
     // Whether the Channels page's Favorites section is open, remembered on this device.
     var favoritesOpen: Boolean
@@ -317,6 +322,7 @@ class AppPrefs(context: Context) {
         private const val KEY_ACCESS_REJECTED = "access_rejected_message"
         private const val KEY_CHANNELS_VIEWER = "channel_cache_viewer"
         private const val KEY_VOD_SORT        = "vod_sort"
+        private const val KEY_VOD_TAB         = "vod_tab"
         private const val KEY_FAVORITES_OPEN  = "favorites_open"
         private const val KEY_RECORDINGS_EVERYONE = "recordings_everyone"
         private const val KEY_PUBLISHED_DOWNLOADS = "published_downloads"

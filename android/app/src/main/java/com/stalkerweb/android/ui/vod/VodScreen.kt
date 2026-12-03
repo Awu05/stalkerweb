@@ -42,7 +42,6 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material3.CircularProgressIndicator
@@ -69,7 +68,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -88,8 +86,8 @@ import com.stalkerweb.android.data.repo.WatchRules
 import com.stalkerweb.android.data.repo.continueTarget
 import com.stalkerweb.android.data.repo.episodeLabel
 import com.stalkerweb.android.data.repo.episodeRowLabel
+import com.stalkerweb.android.data.repo.HomeRows
 import com.stalkerweb.android.data.repo.hasWatchedShow
-import com.stalkerweb.android.data.repo.historyEpisodeLabel
 import com.stalkerweb.android.data.repo.seasonNoOf
 import com.stalkerweb.android.data.repo.seasonWatchedLabel
 import com.stalkerweb.android.data.repo.watchedInSeason
@@ -108,40 +106,41 @@ import com.stalkerweb.android.ui.theme.SwColors
 import com.stalkerweb.android.ui.utils.rememberIsTV
 
 /**
- * The VOD page, laid out as on the web: Movies / Series; My List and the
- * categories (a column on wide screens and TV, a pill row on phones); search,
- * filters and sort; Recently watched and My List rows above the titles.
+ * The VOD page: Home (the viewer's rows and Home's search), Movies and Series.
+ * The library keeps the categories (a column on wide screens and TV, a pill row
+ * on phones), search, filters and sort - as on the web.
  */
 @Composable
-fun VodScreen(viewModel: VodViewModel, watch: WatchRepository, onPlay: (PlayerParams) -> Unit) {
+fun VodScreen(viewModel: VodViewModel, home: HomeViewModel, watch: WatchRepository, onPlay: (PlayerParams) -> Unit) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val homeState by home.state.collectAsStateWithLifecycle()
     val watchState by watch.state.collectAsStateWithLifecycle()
     val isTV = rememberIsTV()
     val wide = isTV || LocalConfiguration.current.screenWidthDp >= 600
     val firstCategory = remember { FocusRequester() }
 
     LaunchedEffect(Unit) {
-        // What was watched elsewhere (the phone, the web) since — and resume points with it.
+        // What was watched elsewhere (the phone, the web) since - and resume points with it.
         watch.load()
         // The list again each time (the server's changes); the first time, from scratch.
         if (state.categories.isEmpty()) viewModel.loadCategories() else viewModel.refreshCategories()
     }
+    // Home's rows each time the tab is opened (as the web remounts HomeView).
+    LaunchedEffect(state.tab) {
+        if (state.tab == "home") home.load()
+    }
     val ctx = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(viewModel) { viewModel.messages.collect { android.widget.Toast.makeText(ctx, it, android.widget.Toast.LENGTH_SHORT).show() } }
-    LaunchedEffect(state.loadingCategories, isTV) {
-        if (isTV && !state.loadingCategories && state.categories.isNotEmpty()) runCatching { firstCategory.requestFocus() }
+    LaunchedEffect(state.loadingCategories, isTV, state.tab) {
+        if (isTV && state.tab != "home" && !state.loadingCategories && state.categories.isNotEmpty()) runCatching { firstCategory.requestFocus() }
     }
 
     val isSeries = state.type == "series"
     val watched = remember(watchState) { watch.watchedIds() }
     val myListIds = remember(watchState) { watchState.list.map { it.id }.toSet() }
     val completedIds = remember(watchState) { watchState.list.filter { it.completedAt != null }.map { it.id }.toSet() }
-    // This tab's My List and history: movies, or shows.
+    // This tab's My List: movies, or shows.
     val tabList = remember(watchState, isSeries) { watchState.list.filter { it.item.isSeries == isSeries } }
-    LaunchedEffect(watchState.history) { viewModel.lookUpSeasons(watchState.history) }
-    val tabHistory = remember(watchState, isSeries) {
-        watchState.history.filter { PlayerParams.parse(it.params).isEpisode == isSeries }
-    }
 
     // The titles shown: the whole listing as the ViewModel filtered and sorted it (off the main
     // thread: Series → All is thousands of titles), or the portal's page.
@@ -166,47 +165,64 @@ fun VodScreen(viewModel: VodViewModel, watch: WatchRepository, onPlay: (PlayerPa
     }
 
     Column(Modifier.fillMaxSize()) {
-        // Movies / Series
-        TabRow(selectedTabIndex = if (isSeries) 1 else 0, containerColor = SwColors.Bg) {
-            Tab(selected = !isSeries, onClick = { viewModel.setType("vod") }, text = { Text("Movies") })
-            Tab(selected = isSeries, onClick = { viewModel.setType("series") }, text = { Text("Series") })
+        // Home / Movies / Series
+        val tabIndex = when (state.tab) { "home" -> 0; "series" -> 2; else -> 1 }
+        TabRow(selectedTabIndex = tabIndex, containerColor = SwColors.Bg) {
+            Tab(selected = tabIndex == 0, onClick = { viewModel.setTab("home") }, text = { Text("Home") })
+            Tab(selected = tabIndex == 1, onClick = { viewModel.setTab("vod") }, text = { Text("Movies") })
+            Tab(selected = tabIndex == 2, onClick = { viewModel.setTab("series") }, text = { Text("Series") })
         }
-        // Search · count · sort
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SearchField(state.search, viewModel::setSearch, if (state.isMyList) "Search in My List…" else "Search…", Modifier.weight(1f))
-            Pill("A–Z", state.sort == "name", { viewModel.setSort("name") })
-            Pill("Newest", state.sort == "added", { viewModel.setSort("added") })
-        }
-        if (state.isPortalAll) {
-            Text("Pick a category to filter — \"All\" is the whole catalog.", style = MaterialTheme.typography.labelMedium,
-                color = SwColors.Muted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
-        } else {
-            FilterBar(state.filters, options.withChosen(state.filters), viewModel::setFilters)
-        }
-        // Read again behind its saved list: the titles stay until the new list is in.
-        if (state.filtering && state.listing.complete && state.listing.refreshing) {
-            Text("Updating… the titles stay as they are until the new list is in.", style = MaterialTheme.typography.bodySmall,
-                color = SwColors.Muted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-        }
-
-        if (wide) {
-            Row(Modifier.fillMaxSize()) {
-                CategoryColumn(state, tabList.count { it.completedAt == null }, firstCategory, viewModel::selectCategory)
-                Box(Modifier.width(1.dp).fillMaxHeight().background(SwColors.Border))
-                Content(state, shown, filtered.size, tabHistory, tabList, myListIds, completedIds, watchState.progress.associateBy { it.key },
-                    viewModel, watch, ::open, ::openHistory, onPlay)
-            }
-        } else {
-            Column(Modifier.fillMaxSize()) {
-                LazyRow(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(listOf(MY_LIST) + state.categories, key = { it.id }) { cat ->
-                        Pill(cat.title, cat.id == state.selected?.id, { viewModel.selectCategory(cat) },
-                            leading = if (cat.id == MY_LIST.id) Icons.Default.Bookmark else null)
+        if (state.tab == "home") {
+            HomeScreen(
+                state = homeState,
+                onOpen = { item ->
+                    if (HomeRows.opensAsHistory(item)) {
+                        openHistory(HistoryEntry(id = item.id, params = item.params!!, screenshotUrl = item.screenshotUrl.orEmpty(), title = item.name))
+                    } else {
+                        open(item.toVodItem())
                     }
+                },
+                onSearch = home::setSearch,
+                onLoad = home::load,
+                myList = {
+                    HomeMyList(watchState.list, myListIds, ::open, viewModel::toggleMyList) { id, done -> watch.setCompleted(id, done) }
+                },
+            )
+        } else {
+            // Search · count · sort
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SearchField(state.search, viewModel::setSearch, if (state.isMyList) "Search in My List…" else "Search…", Modifier.weight(1f))
+                Pill("A–Z", state.sort == "name", { viewModel.setSort("name") })
+                Pill("Newest", state.sort == "added", { viewModel.setSort("added") })
+            }
+            if (state.isPortalAll) {
+                Text("Pick a category to filter — \"All\" is the whole catalog.", style = MaterialTheme.typography.labelMedium,
+                    color = SwColors.Muted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+            } else {
+                FilterBar(state.filters, options.withChosen(state.filters), viewModel::setFilters)
+            }
+            // Read again behind its saved list: the titles stay until the new list is in.
+            if (state.filtering && state.listing.complete && state.listing.refreshing) {
+                Text("Updating… the titles stay as they are until the new list is in.", style = MaterialTheme.typography.bodySmall,
+                    color = SwColors.Muted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            }
+
+            if (wide) {
+                Row(Modifier.fillMaxSize()) {
+                    CategoryColumn(state, firstCategory, viewModel::selectCategory)
+                    Box(Modifier.width(1.dp).fillMaxHeight().background(SwColors.Border))
+                    Content(state, shown, filtered.size, tabList, myListIds, completedIds, viewModel, watch, ::open)
                 }
-                Content(state, shown, filtered.size, tabHistory, tabList, myListIds, completedIds, watchState.progress.associateBy { it.key },
-                    viewModel, watch, ::open, ::openHistory, onPlay)
+            } else {
+                Column(Modifier.fillMaxSize()) {
+                    LazyRow(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(state.categories, key = { it.id }) { cat ->
+                            Pill(cat.title, cat.id == state.selected?.id, { viewModel.selectCategory(cat) })
+                        }
+                    }
+                    Content(state, shown, filtered.size, tabList, myListIds, completedIds, viewModel, watch, ::open)
+                }
             }
         }
     }
@@ -271,14 +287,14 @@ private fun itemFrom(p: PlayerParams, screenshotUrl: String) = VodItem(
 )
 
 @Composable
-private fun CategoryColumn(state: VodUiState, myListCount: Int, firstFocus: FocusRequester, onSelect: (VodCategory) -> Unit) {
+private fun CategoryColumn(state: VodUiState, firstFocus: FocusRequester, onSelect: (VodCategory) -> Unit) {
     LazyColumn(Modifier.width(220.dp).fillMaxHeight().padding(vertical = 4.dp)) {
-        val all = listOf(MY_LIST) + state.categories
+        val all = state.categories
         items(all, key = { it.id }) { cat ->
             val sel = cat.id == state.selected?.id
             Row(
                 Modifier.fillMaxWidth()
-                    .then(if (cat.id == MY_LIST.id) Modifier.focusRequester(firstFocus) else Modifier)
+                    .then(if (cat.id == all.firstOrNull()?.id) Modifier.focusRequester(firstFocus) else Modifier)
                     .tvFocus(RoundedCornerShape(8.dp))
                     .background(if (sel) SwColors.Surface2 else SwColors.Bg)
                     .clickable { onSelect(cat) }
@@ -286,10 +302,8 @@ private fun CategoryColumn(state: VodUiState, myListCount: Int, firstFocus: Focu
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (cat.id == MY_LIST.id) Icon(Icons.Default.Bookmark, null, Modifier.size(14.dp), tint = SwColors.Text)
                 Text(cat.title, style = MaterialTheme.typography.bodySmall, color = if (sel) SwColors.PrimaryLight else SwColors.Text,
                     maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                if (cat.id == MY_LIST.id && myListCount > 0) Text(myListCount.toString(), style = MaterialTheme.typography.labelSmall, color = SwColors.Muted)
             }
         }
         if (state.loadingCategories) item { CircularProgressIndicator(Modifier.padding(16.dp).size(20.dp)) }
@@ -334,16 +348,12 @@ private fun Content(
     state: VodUiState,
     shown: List<VodItem>,
     matchCount: Int,
-    history: List<HistoryEntry>,
     tabList: List<ListEntry>,
     myListIds: Set<String>,
     completedIds: Set<String>,
-    progress: Map<String, com.stalkerweb.android.data.api.ProgressEntry>,
     viewModel: VodViewModel,
     watch: WatchRepository,
     open: (VodItem) -> Unit,
-    openHistory: (HistoryEntry) -> Unit,
-    onPlay: (PlayerParams) -> Unit,
 ) {
     val gridState = rememberLazyGridState()
     val nearEnd by remember { derivedStateOf {
@@ -351,13 +361,11 @@ private fun Content(
         last >= gridState.layoutInfo.totalItemsCount - 6
     } }
     LaunchedEffect(nearEnd, state.page, shown.size) { if (nearEnd && !state.isMyList) viewModel.loadMore(matchCount) }
-    val browsing = !state.isMyList && !state.filters.isActive && state.search.isBlank()
 
     val isTV = rememberIsTV()
     val screenHeightDp = LocalConfiguration.current.screenHeightDp
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val sizes = posterSizesFor(isTV, screenHeightDp, maxWidth.value.toInt(), maxHeight.value.toInt())
-        val rowWidth = sizes.rowDp.dp
         LazyVerticalGrid(
             state = gridState,
             columns = GridCells.Fixed(sizes.columns),
@@ -366,14 +374,6 @@ private fun Content(
             verticalArrangement = Arrangement.spacedBy(GRID_GAP_DP.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
-            if (browsing && history.isNotEmpty()) {
-                full { HistoryRow(history, progress, openHistory, watch, rowWidth, state.seasonNos) }
-            }
-            if (browsing) {
-                val toWatch = tabList.filter { it.completedAt == null }
-                if (toWatch.isNotEmpty()) full { MyListRow(toWatch, myListIds, rowWidth, open, viewModel::toggleMyList, { id -> watch.setCompleted(id, true) }) { viewModel.selectCategory(MY_LIST) } }
-            }
-
             when {
                 state.isMyList -> myListSection(state, tabList, myListIds, open, viewModel, watch)
                 else -> {
@@ -415,56 +415,44 @@ private fun Content(
 
 private fun LazyGridScope.full(content: @Composable () -> Unit) = item(span = { GridItemSpan(maxLineSpan) }) { content() }
 
+/** Home's My List ("See all"): both kinds together, To watch then Completed, as on the web. */
 @Composable
-private fun HistoryRow(entries: List<HistoryEntry>, progress: Map<String, com.stalkerweb.android.data.api.ProgressEntry>,
-                       onOpen: (HistoryEntry) -> Unit, watch: WatchRepository, tileWidth: Dp, seasonNos: Map<String, String> = emptyMap()) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            SectionHeader(Icons.Default.History, "Recently watched", entries.size)
-            TextButton(onClick = { watch.clearHistory() }) { Text("Clear", color = SwColors.Muted) }
-        }
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(vertical = 4.dp, horizontal = 2.dp)) {
-            items(entries, key = { it.id }) { e ->
-                val p = progress[e.key]
-                val frac = if (!e.finished && e.duration > 0) ((p?.position ?: e.position) / e.duration).toFloat() else null
-                Column(Modifier.width(tileWidth), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    PosterTile(
-                        title = e.title, year = historyEpisodeLabel(e, seasonNos), posterUrl = e.screenshotUrl.ifEmpty { null }, isHD = false,
-                        onClick = { onOpen(e) }, progress = frac, watched = e.finished,
-                    )
-                    // Below the tile, not on it: the remote's focus search can't reach a button inside a tile.
-                    TextButton(onClick = { watch.removeFromHistory(e.id) }, modifier = Modifier.tvFocus(RoundedCornerShape(8.dp))) {
-                        Icon(Icons.Default.Close, null, Modifier.size(12.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Remove", style = MaterialTheme.typography.labelSmall)
-                    }
-                }
+private fun HomeMyList(
+    entries: List<ListEntry>,
+    myListIds: Set<String>,
+    open: (VodItem) -> Unit,
+    onToggle: (VodItem) -> Unit,
+    onCompleted: (String, Boolean) -> Unit,
+) {
+    if (entries.isEmpty()) {
+        EmptyState(Icons.Default.BookmarkBorder, "No titles on My List yet.", "Long-press (or hold OK on) any title to save it for later.")
+        return
+    }
+    val toWatch = entries.filter { it.completedAt == null }
+    val completed = entries.filter { it.completedAt != null }
+    val isTV = rememberIsTV()
+    val screenHeightDp = LocalConfiguration.current.screenHeightDp
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val sizes = posterSizesFor(isTV, screenHeightDp, maxWidth.value.toInt(), maxHeight.value.toInt())
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(sizes.columns),
+            contentPadding = PaddingValues(GRID_PADDING_DP.dp),
+            horizontalArrangement = Arrangement.spacedBy(GRID_GAP_DP.dp),
+            verticalArrangement = Arrangement.spacedBy(GRID_GAP_DP.dp),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            full { SectionHeader(Icons.Default.Bookmark, "To watch", toWatch.size) }
+            if (toWatch.isEmpty()) full { Text(if (completed.isNotEmpty()) "Nothing here - all watched." else "Nothing here.", color = SwColors.Muted) }
+            items(toWatch, key = { "w" + it.id }) { e -> ListTile(e, false, myListIds, open, onToggle, onCompleted) }
+            if (completed.isNotEmpty()) {
+                full { SectionHeader(Icons.Default.Check, "Completed", completed.size) }
+                items(completed, key = { "c" + it.id }) { e -> ListTile(e, true, myListIds, open, onToggle, onCompleted) }
             }
         }
     }
 }
 
-@Composable
-private fun MyListRow(entries: List<ListEntry>, myListIds: Set<String>, tileWidth: Dp, onOpen: (VodItem) -> Unit, onToggle: (VodItem) -> Unit,
-                      onCompleted: (String) -> Unit, onSeeAll: () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            SectionHeader(Icons.Default.Bookmark, "My List", entries.size)
-            TextButton(onClick = onSeeAll) { Text("See all", color = SwColors.Muted) }
-        }
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(vertical = 4.dp, horizontal = 2.dp)) {
-            items(entries, key = { it.id }) { e ->
-                Box(Modifier.width(tileWidth)) {
-                    PosterTile(e.item.name, e.item.year, e.item.screenshotUrl, e.item.isHD, { onOpen(e.item) },
-                        bookmarked = e.id in myListIds, onBookmark = { onToggle(e.item) },
-                        completed = false, onCompleted = { onCompleted(e.id) })
-                }
-            }
-        }
-    }
-}
-
-/** My List as a category: To watch, then Completed — searched, filtered and sorted ("Newest" = added last). */
+/** My List as a category: To watch, then Completed - searched, filtered and sorted ("Newest" = added last). */
 private fun LazyGridScope.myListSection(
     state: VodUiState, tabList: List<ListEntry>, myListIds: Set<String>, open: (VodItem) -> Unit, viewModel: VodViewModel, watch: WatchRepository,
 ) {
@@ -481,20 +469,27 @@ private fun LazyGridScope.myListSection(
     val toWatch = section(false)
     val completed = section(true)
     full { SectionHeader(Icons.Default.Bookmark, "To watch", toWatch.size) }
-    if (toWatch.isEmpty()) full { Text(if (completed.isNotEmpty()) "Nothing here — all watched." else "Nothing here.", color = SwColors.Muted) }
-    items(toWatch, key = { "w" + it.id }) { e -> ListTile(e, false, myListIds, open, viewModel, watch) }
+    if (toWatch.isEmpty()) full { Text(if (completed.isNotEmpty()) "Nothing here - all watched." else "Nothing here.", color = SwColors.Muted) }
+    items(toWatch, key = { "w" + it.id }) { e ->
+        ListTile(e, false, myListIds, open, viewModel::toggleMyList) { id, done -> watch.setCompleted(id, done) }
+    }
     if (completed.isNotEmpty()) {
         full { SectionHeader(Icons.Default.Check, "Completed", completed.size) }
-        items(completed, key = { "c" + it.id }) { e -> ListTile(e, true, myListIds, open, viewModel, watch) }
+        items(completed, key = { "c" + it.id }) { e ->
+            ListTile(e, true, myListIds, open, viewModel::toggleMyList) { id, done -> watch.setCompleted(id, done) }
+        }
     }
 }
 
 @Composable
-private fun ListTile(e: ListEntry, done: Boolean, myListIds: Set<String>, open: (VodItem) -> Unit, viewModel: VodViewModel, watch: WatchRepository) {
+private fun ListTile(
+    e: ListEntry, done: Boolean, myListIds: Set<String>, open: (VodItem) -> Unit,
+    onToggle: (VodItem) -> Unit, onCompleted: (String, Boolean) -> Unit,
+) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         PosterTile(e.item.name, e.item.year, e.item.screenshotUrl, e.item.isHD, { open(e.item) },
-            bookmarked = e.id in myListIds, onBookmark = { viewModel.toggleMyList(e.item) })
-        CompletedLink(done) { watch.setCompleted(e.id, !done) }
+            bookmarked = e.id in myListIds, onBookmark = { onToggle(e.item) })
+        CompletedLink(done) { onCompleted(e.id, !done) }
     }
 }
 

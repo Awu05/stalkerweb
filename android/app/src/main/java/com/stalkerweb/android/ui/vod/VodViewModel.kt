@@ -65,6 +65,7 @@ data class VodView(
 
 data class VodUiState(
     val type: String = "vod",                 // "vod" (Movies) | "series"
+    val tab: String = "home",                 // "home" | "vod" (Movies) | "series"
     val categories: List<VodCategory> = emptyList(),
     val selected: VodCategory? = null,
     val items: List<VodItem> = emptyList(),   // paged mode
@@ -118,7 +119,13 @@ class VodViewModel(
     private val downloads: DownloadsRepository,
 ) : ViewModel() {
 
-    private val _state = MutableStateFlow(VodUiState(sort = prefs.vodSort))
+    private val _state = MutableStateFlow(
+        VodUiState(
+            type = if (prefs.vodTab == "series") "series" else "vod",
+            tab = prefs.vodTab,
+            sort = prefs.vodSort,
+        ),
+    )
     val state: StateFlow<VodUiState> = _state.asStateFlow()
 
     // ── The whole listing as shown: filtered, sorted, and its filter choices ──
@@ -170,17 +177,25 @@ class VodViewModel(
         // Another viewer: start again (their hidden categories differ).
         viewModelScope.launch {
             viewers.changes.drop(1).collect {
-                _state.value = VodUiState(type = _state.value.type, sort = _state.value.sort)
+                _state.value = VodUiState(type = _state.value.type, tab = _state.value.tab, sort = _state.value.sort)
                 loadCategories()
             }
         }
+    }
+
+    /** The top tab: Home | Movies | Series, remembered on this device. */
+    fun setTab(tab: String) {
+        if (tab == _state.value.tab) return
+        prefs.vodTab = tab
+        if (tab != "home") setType(tab)
+        _state.value = _state.value.copy(tab = tab)
     }
 
     fun setType(type: String) {
         if (type == _state.value.type) return
         // The other tab's loads are stale now.
         itemsJob?.cancel(); listingJob?.cancel(); searchJob?.cancel()
-        _state.value = VodUiState(type = type, sort = _state.value.sort, search = _state.value.search)
+        _state.value = VodUiState(type = type, tab = _state.value.tab, sort = _state.value.sort, search = _state.value.search)
         loadCategories()
     }
 

@@ -1,5 +1,8 @@
 package com.stalkerweb.android.data.repo
 
+import com.stalkerweb.android.data.api.background
+import com.stalkerweb.android.data.api.HomeItem
+import com.stalkerweb.android.data.api.HomeRowRef
 import com.stalkerweb.android.data.api.ListingResponse
 import com.stalkerweb.android.data.api.SkipResponse
 import com.stalkerweb.android.data.api.SubtitlesResponse
@@ -25,6 +28,22 @@ class VodRepository(private val apis: ApiProvider, private val links: MediaLinks
         val resp = apis.get().getVodListing(type, category, from)
         return resp.copy(items = resp.items.map { it.copy(screenshotUrl = links.absoluteImage(it.screenshotUrl)) })
     }
+
+    /** Home's rows, in the viewer's own order (empty when they couldn't be read). */
+    suspend fun home(): List<HomeRowRef> =
+        runCatching { apis.get().getVodHome(background(true)).rows }.getOrDefault(emptyList())
+
+    /** One Home row's titles (at most 40), posters made absolute like the grid's. */
+    suspend fun homeRow(id: String): List<HomeItem> =
+        runCatching {
+            apis.get().getVodHomeRow(id, background(true)).items.map { it.copy(screenshotUrl = links.absoluteImage(it.screenshotUrl)) }
+        }.getOrDefault(emptyList())
+
+    /** Home's search: names in the viewer's visible catalogue. */
+    suspend fun searchHome(q: String): List<HomeItem> =
+        runCatching {
+            apis.get().searchVodHome(q, background(true)).items.map { it.copy(screenshotUrl = links.absoluteImage(it.screenshotUrl)) }
+        }.getOrDefault(emptyList())
 
     /** What can be skipped in a movie or episode; null when the server couldn't say. */
     suspend fun skipParts(p: PlayerParams): SkipResponse? = runCatching {

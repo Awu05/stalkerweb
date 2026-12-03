@@ -131,6 +131,23 @@ interface StalkerApi {
     @POST("api/vod/cache/retry")
     suspend fun retryVodCache(): VodCacheStatus
 
+    // VOD Home (backend routes/vodHome.js): the viewer's rows, one row's items,
+    // its search, and the TMDB status; Settings saves the row order here too.
+    @GET("api/vod/home")
+    suspend fun getVodHome(@Tag background: Background? = null): HomeRowsResponse
+
+    @GET("api/vod/home/rows/{id}")
+    suspend fun getVodHomeRow(@Path("id") id: String, @Tag background: Background? = null): HomeRowResponse
+
+    @GET("api/vod/home/search")
+    suspend fun searchVodHome(@Query("q") q: String, @Tag background: Background? = null): HomeSearchResponse
+
+    @GET("api/vod/home/tmdb")
+    suspend fun getTmdbStatus(): TmdbStatus
+
+    @PUT("api/viewers/me/filters")
+    suspend fun saveHomeRows(@Body body: HomeRowsRequest): ViewerDetails
+
     @GET("api/vod/categories")
     suspend fun getVodCategories(@Query("type") type: String): VodCategoriesResponse
 
