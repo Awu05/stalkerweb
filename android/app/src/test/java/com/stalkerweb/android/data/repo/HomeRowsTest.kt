@@ -2,6 +2,7 @@ package com.stalkerweb.android.data.repo
 
 import com.stalkerweb.android.data.api.HomeItem
 import com.stalkerweb.android.data.api.HomeRowSetting
+import com.stalkerweb.android.data.api.TmdbStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -37,5 +38,11 @@ class HomeRowsTest {
     @Test fun `a watched entry opens by its link`() {
         assertTrue(HomeRows.opensAsHistory(HomeItem(params = "videoId=1")))
         assertFalse(HomeRows.opensAsHistory(HomeItem(params = null)))
+    }
+
+    @Test fun `the TMDB status says what to do`() {
+        assertEquals("TMDB accepted the key.", HomeRows.tmdbLine(TmdbStatus(configured = true, ok = true)))
+        assertEquals("TMDB refused the key (HTTP 401).", HomeRows.tmdbLine(TmdbStatus(configured = true, ok = false, error = "TMDB refused the key (HTTP 401).")))
+        assertEquals("No key set - set it on the website (Settings → Playback). The Trending rows are hidden until then.", HomeRows.tmdbLine(TmdbStatus()))
     }
 }

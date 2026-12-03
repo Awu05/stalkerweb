@@ -3,6 +3,8 @@ package com.stalkerweb.android.data.repo
 import com.stalkerweb.android.data.api.background
 import com.stalkerweb.android.data.api.CreateViewerRequest
 import com.stalkerweb.android.data.api.Group
+import com.stalkerweb.android.data.api.HomeRowsRequest
+import com.stalkerweb.android.data.api.HomeRowSetting
 import com.stalkerweb.android.data.api.LogoOverrideRequest
 import com.stalkerweb.android.data.api.LogosInfo
 import com.stalkerweb.android.data.api.Profile
@@ -28,6 +30,10 @@ class SettingsRepository(private val apis: ApiProvider, private val prefs: AppPr
     /** Adds a viewer without switching this device to it (as the web's Viewers card). */
     suspend fun createViewer(name: String) = apis.get().createViewer(CreateViewerRequest(name.trim()))
     suspend fun saveFilters(f: ViewerFiltersRequest) = apis.get().saveMyFilters(f)
+    /** The viewer's VOD Home rows: which show, and in what order. */
+    suspend fun saveHomeRows(order: List<HomeRowSetting>) = apis.get().saveHomeRows(HomeRowsRequest(order))
+    /** Whether the server's TMDB key is set and accepted (asked at most every 10 min). */
+    suspend fun tmdbStatus() = apis.get().getTmdbStatus()
     /** Every channel genre (unfiltered), for the viewer's checklist. */
     suspend fun allGenres(): List<Group> = apis.get().getGroups().groups.filter { it.id != "*" }
     /** The portal's own movie or series categories, for the checklist. */

@@ -2,6 +2,7 @@ package com.stalkerweb.android.data.repo
 
 import com.stalkerweb.android.data.api.HomeItem
 import com.stalkerweb.android.data.api.HomeRowSetting
+import com.stalkerweb.android.data.api.TmdbStatus
 
 /**
  * VOD Home's rows: the same order and rules as the website's lib/vodHome.js and
@@ -58,4 +59,11 @@ object HomeRows {
 
     /** A watched entry opens by its link; anything else as a title. */
     fun opensAsHistory(item: HomeItem): Boolean = !item.params.isNullOrEmpty()
+
+    /** Settings' TMDB line: whether the saved key works, or what to do about it. */
+    fun tmdbLine(s: TmdbStatus): String = when {
+        !s.configured -> "No key set - set it on the website (Settings → Playback). The Trending rows are hidden until then."
+        s.ok -> "TMDB accepted the key."
+        else -> s.error?.takeIf { it.isNotBlank() } ?: "TMDB didn't accept the key."
+    }
 }
