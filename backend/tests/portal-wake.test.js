@@ -296,6 +296,25 @@ describe('portal wake', () => {
     expect(s.appState._idleTimer).not.toBeNull()
   })
 
+  it('rejects invalid fingerprint headers before switching the active session', async () => {
+    const s = await start(dataDir(), { t: 1_000_000 })
+    await s.session.autoConnect()
+    const active = s.appState.sessionManager
+
+    for (const [field, header, value] of [
+      ['x_user_agent', 'X-User-Agent', 'Model: \u03c0+; Link: Ethernet'],
+      ['user_agent', 'User-Agent', 'Agent\nValue'],
+    ]) {
+      const result = await s.send('POST', '/auth/connect', { portal: B, mac: MAC, [field]: value })
+      expect(result.status).toBe(400)
+      expect(result.body.error).toContain(header)
+    }
+    expect(s.calls).toEqual([A])
+    expect(s.appState.sessionManager).toBe(active)
+    expect(active.isAuthenticated()).toBe(true)
+    expect(s.saved().last_good.portal).toBe(A)
+  })
+
   it('a password portal: the wake sends its password; no answer carries it', async () => {
     const clock = { t: 1_000_000 }
     const s = await start(dataDir(), clock)

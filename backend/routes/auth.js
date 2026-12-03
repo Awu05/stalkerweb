@@ -15,7 +15,8 @@ const GuideManager   = require('../stalker/GuideManager');
 const VodManager     = require('../stalker/VodManager');
 const { VodListStore } = require('../vod/VodListStore');
 const path = require('path');
-const { createIdentity } = require('../stalker/identity');
+const { validateHeaderValue } = require('node:http');
+const { createIdentity, FINGERPRINT_FIELDS } = require('../stalker/identity');
 const { DEVICE_PROFILE } = require('../stalker/deviceProfile');
 const CacheManager = require('../cache/CacheManager');
 const log = require('../logger');
@@ -52,7 +53,22 @@ function normalizePortal(url) {
 // profiles' — never logged, never sent back).
 const CONNECTION_FIELDS = ['portal', 'mac', 'timezone', 'lang', 'login', 'password',
   'serial_number', 'device_id', 'device_id2', 'send_device_id', 'send_device_id2',
-  'signature', 'portal_signature', 'connection_timeout'];
+  'signature', 'portal_signature', 'connection_timeout', ...FINGERPRINT_FIELDS];
+
+function fingerprintFrom(body) {
+  const fingerprint = Object.fromEntries(FINGERPRINT_FIELDS.map((key) => [key, String(body[key] || '').trim()]));
+  for (const [header, value] of [
+    ['User-Agent', fingerprint.user_agent],
+    ['X-User-Agent', fingerprint.x_user_agent],
+  ]) {
+    try {
+      validateHeaderValue(header, value);
+    } catch {
+      throw Object.assign(new Error(`${header} contains characters that cannot be sent in an HTTP header.`), { status: 400 });
+    }
+  }
+  return fingerprint;
+}
 
 function lastGoodFrom(body) {
   const kept = {};
@@ -72,7 +88,7 @@ module.exports = function authModule(appState, config, { connectOnce } = {}) {
   const cache = new CacheManager(config.dataDir);
 
   // ── Shared connect logic ───────────────────────────────────────────────────
-  async function connectPortalOnce(body) {
+  async function connectPortalOnce(body, fingerprint) {
     const {
       portal,
       mac,
@@ -139,6 +155,7 @@ module.exports = function authModule(appState, config, { connectOnce } = {}) {
       send_device_id2: send_device_id2 !== false,
       signature: signature || '',
       portal_signature: resolvedPortalSig,
+      ...fingerprint,
     });
 
     const client = new StalkerClient();
@@ -248,11 +265,13 @@ module.exports = function authModule(appState, config, { connectOnce } = {}) {
   const cancelledError = () => Object.assign(new Error('Disconnected while connecting.'), { cancelled: true });
 
   function connectPortal(body, { byUser = false } = {}) {
+    let fingerprint;
+    try { fingerprint = fingerprintFrom(body); } catch (err) { return Promise.reject(err); }
     const ticket = { cancelled: false };
     pending.add(ticket);
     const attempt = async () => {
       if (ticket.cancelled) throw cancelledError();
-      const result = await handshake(body);
+      const result = await handshake(body, fingerprint);
       if (ticket.cancelled) {
         dropSession(appState);
         throw cancelledError();
@@ -295,7 +314,7 @@ module.exports = function authModule(appState, config, { connectOnce } = {}) {
       res.json({ success: true, ...result });
     } catch (err) {
       log.error(TAG, `connect failed: ${err.message}`);
-      res.status(401).json({ error: err.message });
+      res.status(err.status === 400 ? 400 : 401).json({ error: err.message });
     }
   });
 
@@ -403,7 +422,7 @@ module.exports = function authModule(appState, config, { connectOnce } = {}) {
       res.json({ success: true, ...result });
     } catch (err) {
       log.error(TAG, `reconnect failed: ${err.message}`);
-      res.status(401).json({ error: err.message });
+      res.status(err.status === 400 ? 400 : 401).json({ error: err.message });
     }
   });
 

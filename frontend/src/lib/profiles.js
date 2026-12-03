@@ -40,6 +40,10 @@ export const DEFAULT_FORM = {
   send_device_id: true, send_device_id2: true,
   // STBEmu device (per-profile) — used for the STBEmu backup export
   stb_model: 'MAG250', firmware: '0.2.18-r14-pub-250', custom_firmware: '',
+  // Real-box fingerprint overrides (an Aceecon π+, say) — blank sends the MAG250
+  // defaults. Copy the values from a capture of the box's own requests.
+  user_agent: '', x_user_agent: '', stb_ver: '', stb_type: '',
+  hw_version: '', image_version: '', adid: '', prehash: '', hw_version_2: '', metrics_random: '',
   connection_timeout: 10,
   disabledGenres: [],
 }

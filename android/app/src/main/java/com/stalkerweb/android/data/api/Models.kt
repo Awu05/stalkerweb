@@ -269,6 +269,17 @@ data class PortalConnectRequest(
     @param:Json(name = "send_device_id")   val sendDeviceId: Boolean = true,
     @param:Json(name = "send_device_id2")  val sendDeviceId2: Boolean = true,
     @param:Json(name = "connection_timeout") val connectionTimeout: Int = 10,
+    // Real-box fingerprint (blank: the server sends its MAG250 defaults).
+    @param:Json(name = "user_agent") val userAgent: String = "",
+    @param:Json(name = "x_user_agent") val xUserAgent: String = "",
+    @param:Json(name = "stb_ver") val stbVer: String = "",
+    @param:Json(name = "stb_type") val stbType: String = "",
+    @param:Json(name = "hw_version") val hwVersion: String = "",
+    @param:Json(name = "image_version") val imageVersion: String = "",
+    @param:Json(name = "adid") val adid: String = "",
+    @param:Json(name = "prehash") val prehash: String = "",
+    @param:Json(name = "hw_version_2") val hwVersion2: String = "",
+    @param:Json(name = "metrics_random") val metricsRandom: String = "",
 )
 
 @JsonClass(generateAdapter = false)
@@ -323,6 +334,18 @@ data class Profile(
     @param:Json(name = "stb_model")        val stbModel: String? = null,
     @param:Json(name = "firmware")         val firmware: String? = null,
     @param:Json(name = "custom_firmware")  val customFirmware: String? = null,
+    // The device fingerprint the web UI sets for a box that is not a MAG250 (an Aceecon π+, say).
+    // Null: not set, and not sent. Carried through so copying a connection keeps them, and sent on connect.
+    @param:Json(name = "user_agent") val userAgent: String? = null,
+    @param:Json(name = "x_user_agent") val xUserAgent: String? = null,
+    @param:Json(name = "stb_ver") val stbVer: String? = null,
+    @param:Json(name = "stb_type") val stbType: String? = null,
+    @param:Json(name = "hw_version") val hwVersion: String? = null,
+    @param:Json(name = "image_version") val imageVersion: String? = null,
+    @param:Json(name = "adid") val adid: String? = null,
+    @param:Json(name = "prehash") val prehash: String? = null,
+    @param:Json(name = "hw_version_2") val hwVersion2: String? = null,
+    @param:Json(name = "metrics_random") val metricsRandom: String? = null,
     val disabledGenres: List<String> = emptyList(),
     // Coarser than disabledGenres and applied to VOD too (server-side). Hides
     // every genre whose "LANGUAGE | SECTION" name starts with one of these.
