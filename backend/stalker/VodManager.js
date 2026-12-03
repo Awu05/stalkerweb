@@ -42,6 +42,33 @@ const PARTIAL_LISTING_TTL_MS = 2 * 60 * 1000;
 // it is read again from the portal behind it.
 const VOD_LIST_FRESH_MS = 24 * 60 * 60 * 1000;
 
+// Build a browser-usable URL for a VOD screenshot/poster.
+// Portal screenshot_uri values are usually http:// and frequently require the
+// portal session (Cookie/User-Agent), so handing the raw portal URL to the
+// browser breaks on the web: blocked as mixed content on an HTTPS page, and
+// often 403 without auth. Instead route it through /api/logos/render, which
+// fetches server-side with the portal headers, caches it, and serves it
+// same-origin — exactly how channel logos are handled.
+function screenshotUrlFor(uri, basePath) {
+  const abs = absoluteScreenshotUrl(uri, basePath);
+  return abs ? `/api/logos/render?url=${encodeURIComponent(abs)}` : null;
+}
+
+// Resolve a portal-relative screenshot URI to an absolute portal URL.
+function absoluteScreenshotUrl(uri, basePath) {
+  if (!uri) return null;
+  if (uri.startsWith('http://') || uri.startsWith('https://')) return uri;
+  if (!basePath) return null;
+  // A leading-slash URI (e.g. "/stalker_portal/misc/logos/250/1.png") is an
+  // absolute path → join it to the portal ORIGIN, not the deeper basePath,
+  // otherwise the "/stalker_portal/" segment gets duplicated and 404s.
+  if (uri.startsWith('/')) {
+    try { return new URL(basePath).origin + uri; }
+    catch { return null; }
+  }
+  return basePath.replace(/\/$/, '') + '/' + uri;
+}
+
 class VodManager {
   constructor(client, { pageGapMs = LISTING_PAGE_GAP_MS, store = null, now = Date.now, tracker = null } = {}) {
     this.client = client;
@@ -100,9 +127,11 @@ class VodManager {
     const r = await this.client._stalkerCall({ type, action: 'get_categories' });
     const cats = r?.js;
     if (!Array.isArray(cats)) return [];
-    return cats
+    const categories = cats
       .filter(c => c.id && c.title)
       .map(c => ({ id: String(c.id), title: String(c.title), alias: c.alias || '' }));
+    if (!this._closed && categories.length) this.store?.rememberCategoryTitles?.(type, categories);
+    return categories;
   }
 
   // ── Item listings ──────────────────────────────────────────────────────────
@@ -220,7 +249,9 @@ class VodManager {
 
   // A read worth keeping, saved.
   _keep(type, categoryId, r) {
-    if (this._worthKeeping(type, categoryId, r)) this.store?.save(type, String(categoryId), r.items, this._now());
+    if (this._worthKeeping(type, categoryId, r)) {
+      this.store?.save(type, String(categoryId), r.items, this._now(), this.categoryTitle(`${type}:${categoryId}`));
+    }
     return r;
   }
 
@@ -698,32 +729,9 @@ class VodManager {
 
   // ── Helpers ────────────────────────────────────────────────────────────────
 
-  // Build a browser-usable URL for a VOD screenshot/poster.
-  // Portal screenshot_uri values are usually http:// and frequently require the
-  // portal session (Cookie/User-Agent), so handing the raw portal URL to the
-  // browser breaks on the web: blocked as mixed content on an HTTPS page, and
-  // often 403 without auth. Instead route it through /api/logos/render, which
-  // fetches server-side with the portal headers, caches it, and serves it
-  // same-origin — exactly how channel logos are handled.
+  // Build a browser-usable URL for a VOD screenshot/poster (see screenshotUrlFor).
   resolveScreenshot(uri) {
-    const abs = this._absoluteScreenshotUrl(uri);
-    return abs ? `/api/logos/render?url=${encodeURIComponent(abs)}` : null;
-  }
-
-  // Resolve a portal-relative screenshot URI to an absolute portal URL.
-  _absoluteScreenshotUrl(uri) {
-    if (!uri) return null;
-    if (uri.startsWith('http://') || uri.startsWith('https://')) return uri;
-    const basePath = this.client?.basePath || '';
-    if (!basePath) return null;
-    // A leading-slash URI (e.g. "/stalker_portal/misc/logos/250/1.png") is an
-    // absolute path → join it to the portal ORIGIN, not the deeper basePath,
-    // otherwise the "/stalker_portal/" segment gets duplicated and 404s.
-    if (uri.startsWith('/')) {
-      try { return new URL(basePath).origin + uri; }
-      catch { return null; }
-    }
-    return basePath.replace(/\/$/, '') + '/' + uri;
+    return screenshotUrlFor(uri, this.client?.basePath);
   }
 
   // Resolve a playable URL from a create_link js response.
@@ -818,3 +826,4 @@ class VodManager {
 
 VodManager.VOD_LIST_FRESH_MS = VOD_LIST_FRESH_MS;
 module.exports = VodManager;
+module.exports.screenshotUrlFor = screenshotUrlFor;

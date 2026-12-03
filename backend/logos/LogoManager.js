@@ -193,7 +193,7 @@ class LogoManager {
    * 404/403 failures are remembered for FAILURE_TTL (7 days) so the
    * same broken URL is never re-fetched within that window.
    */
-  async getLogoPath(url, headers = {}) {
+  async getLogoPath(url, headers = {}, { cacheOnly = false } = {}) {
     if (!url || !url.startsWith('http')) return null;
 
     // Skip known-bad URLs immediately — no network round-trip
@@ -207,6 +207,8 @@ class LogoManager {
     if (fs.existsSync(filePath)) {
       return filePath;
     }
+
+    if (cacheOnly) return null;
 
     // Download
     try {

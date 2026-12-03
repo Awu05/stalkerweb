@@ -51,6 +51,8 @@ function wakeTarget(saved) {
  * wake's failure is forgotten); left out, unchanged.
  */
 function dropSession(appState, { asleep } = {}) {
+  if (asleep === true && appState.vodManager?.store) appState.sleepingVodStore = appState.vodManager.store;
+  if (asleep === false) appState.sleepingVodStore = null;
   appState.sessionManager?.destroy();
   appState.sessionManager = null;
   appState.client = null;
@@ -225,4 +227,14 @@ function installPortalSession(appState, {
   return { idleDisconnect, armIdleTimer, autoConnect };
 }
 
-module.exports = { installPortalSession, dropSession, wakeConfig, wakeTarget, WAKE_RETRY_MS };
+function vodStoreOf(appState) {
+  return appState.vodManager?.store
+    ?? (appState.asleep ? appState.sleepingVodStore ?? appState.vodRefresher?.lastStore : null)
+    ?? null;
+}
+
+function watchPortalOf(appState) {
+  return appState.client?.getBasePath?.() || vodStoreOf(appState)?.basePath() || '';
+}
+
+module.exports = { vodStoreOf, watchPortalOf, installPortalSession, dropSession, wakeConfig, wakeTarget, WAKE_RETRY_MS };

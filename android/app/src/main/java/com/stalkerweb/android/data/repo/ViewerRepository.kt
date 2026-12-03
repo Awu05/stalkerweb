@@ -56,6 +56,12 @@ class ViewerRepository(private val prefs: AppPrefs, private val apis: ApiProvide
     suspend fun savePlayerSettings(skipMode: String? = null, audioLanguage: String? = null, nextEpisodeDelay: Int? = null): ViewerDetails =
         apis.get().savePlayerSettings(PlayerSettingsRequest(skipMode, audioLanguage, nextEpisodeDelay)).also { _current.value = it }
 
+    fun noteHomeRows(saved: ViewerDetails) {
+        if (saved.id != prefs.viewerId) return
+        val current = _current.value
+        _current.value = if (current != null && current.id == saved.id) current.copy(homeRows = saved.homeRows) else saved
+    }
+
     /** The current viewer's live TV filter, reading the viewer first if needed. */
     suspend fun filter(): ViewerFilter = ViewerFilter.from(_current.value ?: refresh())
 

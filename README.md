@@ -18,7 +18,7 @@ Self-hosted IPTV web app that replicates [Kodi's pvr.stalker](https://github.com
 - ▶️ **HLS.js Video Player** — HLS playback with auto-recovery, native fallback for MP4/TS, fullscreen, volume, and keyboard shortcuts (`Space` play/pause, `F` fullscreen, `M` mute, arrow keys channel surf).
 - 🖼️ **Logo Matching** — automatic channel logo lookup via `iptv-org` with manual override support.
 - 🔁 **STBEmu Backup Export/Import** — export a profile as a ready-to-import STBEmu JSON, or import an STBEmu backup file (including multi-profile files, with a picker) straight into StalkerWeb.
-- 🎬 **VOD & Series** — browse categories, seasons/episodes, search, favorites, and resumable "Continue Watching" progress.
+- 🎬 **VOD & Series** — a per-viewer Home with Continue Watching, My List, New Episodes and TMDB Trending rows, plus categories, search, seasons/episodes, favorites, and resumable progress.
 - 📥 **Server-side Downloads** — save VOD titles to disk, with HLS-to-MP4 remuxing via ffmpeg.
 - 💾 **Session Persistence** — auto-reconnects to portal on container restart; saved tokens per portal.
 - 👤 **Multi-Profile** — save multiple portal connections and switch between them, each with its own genre filters.
@@ -124,6 +124,24 @@ Known limits:
   reachable.
 - It may not run on devices with 16 KB memory pages.
 - The APK is about 38 MB larger than the regular app.
+
+## VOD Home
+
+The VOD page opens on a **Home** tab: Continue Watching, My List, New Episodes,
+Recommended for You, Trending Movies, Trending Series, Recommended Anime,
+Trending Anime, Top Rated, Recently Added and Recently Watched. Each row loads
+on its own, so a slow one (TMDB, New Episodes) never holds the others. The
+**Movies** and **Series** tabs keep the category browser, search, sort and
+filters. Open **My List** from Home to manage saved and completed titles even
+when the My List row is turned off.
+
+Each viewer chooses which rows they see and their order in **Settings →
+Viewers → My VOD home**; the phone and TV apps have the same card.
+
+The Trending rows come from TMDB. The admin can set a TMDB API key or read access token in
+**Settings → Playback → TMDB**; only TMDB's lists are fetched, and no portal
+data is sent to TMDB. Without a key the Trending rows are hidden. The Android
+app shows the status only - set the key on the website.
 
 ## Live buffer
 

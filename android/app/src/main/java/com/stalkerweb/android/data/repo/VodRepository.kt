@@ -1,5 +1,8 @@
 package com.stalkerweb.android.data.repo
 
+import com.stalkerweb.android.data.api.background
+import com.stalkerweb.android.data.api.HomeItem
+import com.stalkerweb.android.data.api.HomeRowRef
 import com.stalkerweb.android.data.api.ListingResponse
 import com.stalkerweb.android.data.api.SkipResponse
 import com.stalkerweb.android.data.api.SubtitlesResponse
@@ -13,7 +16,7 @@ import com.stalkerweb.android.data.api.VodSeason
 class VodRepository(private val apis: ApiProvider, private val links: MediaLinks) {
 
     suspend fun getVodCategories(type: String): List<VodCategory> =
-        runCatching { apis.get().getVodCategories(type).categories }.getOrDefault(emptyList())
+        apis.get().getVodCategories(type).categories
 
     suspend fun getVodItems(type: String, category: String, page: Int, search: String, sort: String = "name"): VodItemsResponse {
         val resp = apis.get().getVodItems(type, category, page, search, sort)
@@ -25,6 +28,16 @@ class VodRepository(private val apis: ApiProvider, private val links: MediaLinks
         val resp = apis.get().getVodListing(type, category, from)
         return resp.copy(items = resp.items.map { it.copy(screenshotUrl = links.absoluteImage(it.screenshotUrl)) })
     }
+
+    suspend fun home(): List<HomeRowRef> = apis.get().getVodHome(background(true)).rows
+
+    suspend fun homeRow(id: String): List<HomeItem> =
+        apis.get().getVodHomeRow(id, background(true)).items.map(::homePoster)
+
+    suspend fun searchHome(q: String): List<HomeItem> =
+        apis.get().searchVodHome(q, background(true)).items.map(::homePoster)
+
+    private fun homePoster(item: HomeItem): HomeItem = item.copy(screenshotUrl = links.absoluteImage(item.screenshotUrl))
 
     /** What can be skipped in a movie or episode; null when the server couldn't say. */
     suspend fun skipParts(p: PlayerParams): SkipResponse? = runCatching {

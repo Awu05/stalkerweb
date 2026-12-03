@@ -93,6 +93,12 @@ const ProfilesManager = require('./profiles/ProfilesManager');
 const profilesManager = new ProfilesManager(config.dataDir);
 
 const exportSettingsCache = new (require('./cache/CacheManager'))(config.dataDir);
+const savedVodConnection = require('./lib/portalSession').wakeTarget(exportSettingsCache.load());
+if (savedVodConnection) {
+  const { VodListStore } = require('./vod/VodListStore');
+  const portal = VodListStore.normalizePortal(savedVodConnection.portal);
+  appState.sleepingVodStore = new VodListStore(path.join(config.dataDir, 'cache', 'vod'), portal, savedVodConnection.mac);
+}
 
 // Viewers: each person's favorites and channel filters (viewers/ViewersManager.js).
 // On the first start after the upgrade, the Default viewer takes over what was
@@ -276,6 +282,17 @@ const subtitles = new (require('./lib/subtitles').Subtitles)(path.join(config.da
 });
 const vodRoutes    = require('./routes/vod')(appState, config, { watchStore, skipSegments, subtitles });
 
+// VOD Home (routes/vodHome.js, vod/home/*): TMDB's daily lists, the New Episodes
+// check and each viewer's row order. Built from the saved lists, so Home answers
+// while the portal is asleep.
+const { Tmdb } = require('./vod/home/Tmdb');
+const tmdb = new Tmdb({
+  file: path.join(config.dataDir, 'cache', 'tmdb.json'),
+  key: () => exportSettingsCache.load()?.tmdb_api_key || '',
+});
+const newEpisodes = new (require('./vod/home/NewEpisodes').NewEpisodes)({ appState, watchStore });
+const vodHomeRoutes = require('./routes/vodHome')(appState, { watchStore, tmdb, newEpisodes });
+
 const DownloadManager = require('./downloads/DownloadManager');
 const downloadsCache = new (require('./cache/CacheManager'))(config.dataDir);
 const downloadManager = new DownloadManager(appState, () => downloadsCache.load()?.download_dir || config.downloadDir);
@@ -364,6 +381,8 @@ const stremioRoutes   = require('./routes/stremio')(appState, {
 });
 
 app.use('/api/auth', authRoutes);
+// Before /api/vod: a request for /api/vod/home must reach its own router.
+app.use('/api/vod/home', vodHomeRoutes);
 app.use('/api/vod', vodRoutes);
 app.use('/api/downloads', downloadsRoutes);
 // Who owns a recording, and the channels (a recording's genre, for the viewer's filters): recordings/visibility.js.
@@ -477,6 +496,8 @@ const httpServer = listenOn(app, config.port, () => {
   // The saved movie & series lists, read again daily while connected (and on Refresh now).
   appState.vodRefresher = new (require('./vod/VodRefresher').VodRefresher)({ appState });
   appState.vodRefresher.start();
+  // VOD Home's New Episodes: a daily, paced check of the shows viewers follow.
+  newEpisodes.start();
 });
 // The port taken (EADDRINUSE) or not allowed: say so, and stop with an error —
 // a server that can't listen is no use, and Solo's app picks other ports

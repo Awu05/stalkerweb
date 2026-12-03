@@ -14,6 +14,7 @@
 
 const express = require('express');
 const { skipModeOf, audioLanguageOf, nextEpisodeDelayOf } = require('../viewers/ViewersManager');
+const { rowOrderOf } = require('../vod/home/rows');
 const log = require('../logger');
 const TAG = 'viewers';
 
@@ -42,6 +43,9 @@ module.exports = function viewersModule(viewers) {
     autoSkip: skipModeOf(v) === 'auto',
     audioLanguage: audioLanguageOf(v),
     nextEpisodeDelay: nextEpisodeDelayOf(v),
+    // Settings → My VOD home; completed here so an older saved file still has
+    // every row this release knows about.
+    homeRows: rowOrderOf(v.homeRows),
   });
 
   // Runs a change and answers with its result, or with the error it raised.

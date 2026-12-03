@@ -199,3 +199,15 @@ describe('Watched episodes', () => {
     expect(store.get('view_new', P).watchedEpisodes).toEqual([])
   })
 })
+
+describe('All buckets', () => {
+  it("gives every viewer's bucket on a portal, and none for a portal nobody used", () => {
+    play('100', 600)
+    store.addToList('view_b', P, { id: '200', name: 'Show' })
+    const all = store.allBuckets(P)
+    expect(all.map((e) => e.viewerId).sort()).toEqual(['view_a', 'view_b'])
+    expect(all.find((e) => e.viewerId === 'view_a').bucket.history[0].id).toBe('100')
+    expect(all.find((e) => e.viewerId === 'view_b').bucket.list[0].id).toBe('200')
+    expect(store.allBuckets('http://other/c/')).toEqual([])
+  })
+})

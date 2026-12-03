@@ -72,6 +72,7 @@ import com.stalkerweb.android.ui.portal.PortalViewModel
 import com.stalkerweb.android.ui.portal.CopyConnectionsViewModel
 import com.stalkerweb.android.ui.update.UpdateDialog
 import com.stalkerweb.android.ui.update.UpdateViewModel
+import com.stalkerweb.android.ui.vod.HomeViewModel
 import com.stalkerweb.android.ui.vod.VodPlayerScreen
 import com.stalkerweb.android.ui.vod.VodPlayerViewModel
 import com.stalkerweb.android.ui.vod.VodScreen
@@ -216,6 +217,13 @@ class MainActivity : ComponentActivity() {
                             VodViewModel(container.vod, container.watch, container.viewers, container.prefs, container.downloads) as T
                     }
                 }
+                val homeVmFactory = remember {
+                    object : ViewModelProvider.Factory {
+                        @Suppress("UNCHECKED_CAST")
+                        override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                            HomeViewModel(container.vod) as T
+                    }
+                }
                 val vodPlayerVmFactory = remember {
                     object : ViewModelProvider.Factory {
                         @Suppress("UNCHECKED_CAST")
@@ -279,6 +287,7 @@ class MainActivity : ComponentActivity() {
                 val playerViewModel:  PlayerViewModel  = viewModel<PlayerViewModel>(factory = playerVmFactory)
                 val updateViewModel:  UpdateViewModel  = viewModel<UpdateViewModel>(factory = updateVmFactory)
                 val vodViewModel:     VodViewModel     = viewModel<VodViewModel>(factory = vodVmFactory)
+                val homeViewModel:    HomeViewModel    = viewModel<HomeViewModel>(factory = homeVmFactory)
 
                 val setupScope = rememberCoroutineScope()
                 fun toShell() = navController.navigate(Screen.Shell.route) { popUpTo(0) { inclusive = true } }
@@ -444,6 +453,7 @@ class MainActivity : ComponentActivity() {
                             vod = {
                                 VodScreen(
                                     viewModel = vodViewModel,
+                                    home = homeViewModel,
                                     watch = container.watch,
                                     onPlay = { params -> navController.navigate(Screen.VodPlayer.go(params)) },
                                 )

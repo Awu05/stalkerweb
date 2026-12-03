@@ -38,6 +38,8 @@ data class ViewerDetails(
     val audioLanguage: String = "",
     /** When the next episode plays by itself: seconds, 0 at once, -1 never; null from an older server. */
     val nextEpisodeDelay: Int? = null,
+    /** The viewer's VOD Home rows, in their order (HomeRows.kt); empty from an older server. */
+    val homeRows: List<HomeRowSetting> = emptyList(),
 )
 
 /** The player's settings gear (and Settings): only what's set is sent. */

@@ -4,20 +4,27 @@ import os from 'node:os'
 import path from 'node:path'
 import express from 'express'
 import settingsModule from '../routes/settings.js'
+import ViewersManager from '../viewers/ViewersManager.js'
+import { createViewerContext } from '../lib/viewerContext.js'
 
 describe('subtitle settings', () => {
-  let server, base, dir
+  let server, base, dir, admin, guest
   beforeAll(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sw-sub-settings-'))
     const app = express()
     app.use(express.json())
-    app.use('/api/settings', settingsModule({ dataDir: dir, downloadDir: dir }))
+    const viewers = new ViewersManager(dir)
+    viewers.ensureInitialized({})
+    admin = viewers.getDefault().id
+    guest = viewers.create({ name: 'Guest' }).id
+    app.use(createViewerContext(viewers).middleware)
+    app.use('/api/settings', settingsModule({ dataDir: dir, downloadDir: dir }, { viewers }))
     await new Promise((r) => { server = app.listen(0, r) })
     base = `http://127.0.0.1:${server.address().port}/api/settings`
   })
   afterAll(() => { server.closeAllConnections(); server.close(); fs.rmSync(dir, { recursive: true, force: true }) })
 
-  const post = (body) => fetch(base, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+  const post = (body, viewer) => fetch(base, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(viewer ? { 'X-Viewer': viewer } : {}) }, body: JSON.stringify(body) })
   const get = async () => (await fetch(base)).json()
 
   it('never sends a saved key or password back — only that one is saved, and its last characters', async () => {
@@ -32,6 +39,17 @@ describe('subtitle settings', () => {
     expect((await get()).wyzie_key_hint).toBe('…1234')
     await post({ wyzie_api_key: null })
     expect((await get()).wyzie_key_hint).toBe('')
+  })
+
+  it('saves the TMDB key, never sends it back, and hints it', async () => {
+    expect((await post({ tmdb_api_key: 'test' })).status).toBe(403)
+    expect((await post({ tmdb_api_key: 'test' }, guest)).status).toBe(403)
+    expect((await post({ tmdb_api_key: ' tmdb-secret-9876 ' }, admin)).status).toBe(200)
+    const s = await get()
+    expect(s.tmdb_key_hint).toBe('…9876')
+    expect(JSON.stringify(s)).not.toMatch(/tmdb-secret/)
+    await post({ tmdb_api_key: null }, admin)
+    expect((await get()).tmdb_key_hint).toBe('')
   })
 })
 

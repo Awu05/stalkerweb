@@ -13,7 +13,6 @@ import com.stalkerweb.android.data.repo.DownloadsRepository
 import com.stalkerweb.android.data.repo.COMBINED_ALL_IDS
 import com.stalkerweb.android.data.repo.SHOW_STEP
 import com.stalkerweb.android.data.repo.categoryAfterRefresh
-import com.stalkerweb.android.data.repo.defaultCategory
 import com.stalkerweb.android.data.repo.VodFilterState
 import com.stalkerweb.android.data.repo.nextVisibleCount
 import com.stalkerweb.android.data.repo.VodRepository
@@ -41,11 +40,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-
-/** My List, shown as the first category (its titles come from the watch state, not the portal). */
-val MY_LIST = VodCategory(id = "mylist", title = "My List")
-
 
 /** A category's whole listing, read a part at a time (/api/vod/listing). */
 data class ListingState(
@@ -65,6 +61,7 @@ data class VodView(
 
 data class VodUiState(
     val type: String = "vod",                 // "vod" (Movies) | "series"
+    val tab: String = "home",                 // "home" | "vod" (Movies) | "series"
     val categories: List<VodCategory> = emptyList(),
     val selected: VodCategory? = null,
     val items: List<VodItem> = emptyList(),   // paged mode
@@ -91,16 +88,13 @@ data class VodUiState(
     val seriesPicked: Boolean = false,
     /** A season Continue needed didn't load: no Continue; the seasons still work. */
     val seriesContinueFailed: Boolean = false,
-    /** Season numbers for Recently watched entries saved before the season was kept ("showId:seasonId" → number). */
-    val seasonNos: Map<String, String> = emptyMap(),
 ) {
-    val isMyList: Boolean get() = selected?.id == MY_LIST.id
     val isCombinedAll: Boolean get() = selected?.id in COMBINED_ALL_IDS
     /** The portal's own "All": the whole catalog, so it's never read whole to filter. */
     val isPortalAll: Boolean get() = selected != null && !isCombinedAll &&
         (selected.id == "*" || selected.title.trim().equals("all", ignoreCase = true))
     /** Whole-listing mode: a filter is on (not in the portal's "All"), or an added "All". */
-    val filtering: Boolean get() = !isMyList && selected != null &&
+    val filtering: Boolean get() = selected != null &&
         ((filters.isActive && !isPortalAll) || isCombinedAll)
     val hasMore: Boolean get() = page < totalPages
 }
@@ -118,7 +112,13 @@ class VodViewModel(
     private val downloads: DownloadsRepository,
 ) : ViewModel() {
 
-    private val _state = MutableStateFlow(VodUiState(sort = prefs.vodSort))
+    private val _state = MutableStateFlow(
+        VodUiState(
+            type = if (prefs.vodTab == "series") "series" else "vod",
+            tab = prefs.vodTab,
+            sort = prefs.vodSort,
+        ),
+    )
     val state: StateFlow<VodUiState> = _state.asStateFlow()
 
     // ── The whole listing as shown: filtered, sorted, and its filter choices ──
@@ -165,51 +165,65 @@ class VodViewModel(
     private var categoriesJob: Job? = null
     private var searchJob: Job? = null
     private var listingJob: Job? = null
+    private var libraryOpen = false
+    val viewerChanges = viewers.changes
 
     init {
         // Another viewer: start again (their hidden categories differ).
         viewModelScope.launch {
             viewers.changes.drop(1).collect {
-                _state.value = VodUiState(type = _state.value.type, sort = _state.value.sort)
-                loadCategories()
+                _state.value = VodUiState(type = _state.value.type, tab = _state.value.tab, sort = _state.value.sort)
+                if (libraryOpen && _state.value.tab != "home") loadCategories()
             }
         }
     }
 
-    fun setType(type: String) {
-        if (type == _state.value.type) return
-        // The other tab's loads are stale now.
-        itemsJob?.cancel(); listingJob?.cancel(); searchJob?.cancel()
-        _state.value = VodUiState(type = type, sort = _state.value.sort, search = _state.value.search)
-        loadCategories()
-    }
-
-    fun loadCategories() {
-        _state.value = _state.value.copy(loadingCategories = true, error = null)
-        categoriesJob?.cancel()   // a quick Movies → Series → Movies: only the last tab's list
-        val type = _state.value.type
-        categoriesJob = viewModelScope.launch {
-            val cats = runCatching { vod.getVodCategories(type) }.getOrDefault(emptyList())
-            if (_state.value.type != type) return@launch
-            _state.value = _state.value.copy(categories = cats, loadingCategories = false)
-            defaultCategory(cats)?.let(::selectCategory)
+    fun setTab(tab: String) {
+        val current = _state.value
+        if (tab == current.tab) return
+        prefs.vodTab = tab
+        _state.value = when {
+            tab == "home" || tab == current.type -> current.copy(tab = tab)
+            else -> VodUiState(type = tab, tab = tab, sort = current.sort, search = current.search)
         }
     }
 
-    /**
-     * The categories read again each time VOD opens (as the web does): the
-     * view model lives as long as the app, and the server's list changes —
-     * an update (a new "All"), categories hidden, another portal. What's
-     * open stays open while it's still listed.
-     */
-    fun refreshCategories() {
+    fun openLibrary() {
+        libraryOpen = true
+        loadCategories()
+    }
+
+    fun closeLibrary() {
+        libraryOpen = false
+        categoriesJob?.cancel()
+        itemsJob?.cancel()
+        listingJob?.cancel()
+        searchJob?.cancel()
+    }
+
+    private fun loadCategories() {
         val type = _state.value.type
         categoriesJob?.cancel()
+        itemsJob?.cancel()
+        listingJob?.cancel()
+        searchJob?.cancel()
+        _state.value = _state.value.copy(loadingCategories = true, error = null)
         categoriesJob = viewModelScope.launch {
-            val cats = runCatching { vod.getVodCategories(type) }.getOrDefault(emptyList())
-            if (_state.value.type != type || cats.isEmpty()) return@launch   // unreadable just now: keep what's shown
-            _state.value = _state.value.copy(categories = cats)
-            categoryAfterRefresh(_state.value.selected, cats, keep = setOf(MY_LIST.id))?.let(::selectCategory)
+            val cats = try {
+                vod.getVodCategories(type)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(loadingCategories = false, loadingItems = false, error = e.toApiError().message)
+                return@launch
+            }
+            if (!isActive || !libraryOpen || _state.value.type != type) return@launch
+            val current = _state.value
+            _state.value = current.copy(categories = cats, loadingCategories = false, loadingItems = false)
+            val selected = categoryAfterRefresh(current.selected, cats)
+            if (selected != null) selectCategory(selected)
+            else if (cats.any { it.id == current.selected?.id }) refresh()
+            else _state.value = _state.value.copy(selected = null, items = emptyList())
         }
     }
 
@@ -223,7 +237,7 @@ class VodViewModel(
     fun setSearch(q: String) {
         _state.value = _state.value.copy(search = q, visibleCount = SHOW_STEP)
         searchJob?.cancel()
-        if (_state.value.filtering || _state.value.isMyList) return
+        if (_state.value.filtering) return
         searchJob = viewModelScope.launch {
             delay(400)
             loadItems(page = 1)
@@ -240,7 +254,7 @@ class VodViewModel(
         if (sort == _state.value.sort) return
         prefs.vodSort = sort
         _state.value = _state.value.copy(sort = sort, visibleCount = SHOW_STEP)
-        if (!_state.value.filtering && !_state.value.isMyList) loadItems(page = 1)
+        if (!_state.value.filtering) loadItems(page = 1)
     }
 
     /** Another step of the filtered titles — none past the [total] there are, or the grid would ask forever. */
@@ -252,7 +266,6 @@ class VodViewModel(
     /** The end of the grid came into view: [total] filtered titles in whole-listing mode, else the next portal page. */
     fun loadMore(total: Int) {
         val s = _state.value
-        if (s.isMyList) return
         if (s.filtering) { showMore(total); return }
         if (s.hasMore && !s.loadingItems) loadItems(page = s.page + 1)
     }
@@ -262,7 +275,7 @@ class VodViewModel(
         itemsJob?.cancel(); listingJob?.cancel()
         val s = _state.value
         when {
-            s.isMyList || s.selected == null -> Unit
+            s.selected == null -> Unit
             s.filtering -> startListing()
             else -> loadItems(page = 1)
         }
@@ -271,7 +284,7 @@ class VodViewModel(
     private fun loadItems(page: Int) {
         val s = _state.value
         val cat = s.selected ?: return
-        if (s.isMyList || s.isCombinedAll) return
+        if (s.isCombinedAll) return
         itemsJob?.cancel()
         _state.value = s.copy(loadingItems = true, error = null, items = if (page == 1) emptyList() else s.items)
         itemsJob = viewModelScope.launch {
@@ -397,24 +410,4 @@ class VodViewModel(
     fun closeSeries() { seriesJob?.cancel(); continueLoads.clear(); _state.value = _state.value.copy(seriesLoading = false, seriesEpisodes = emptyMap(), seriesPicked = false, seriesItem = null, seasons = null, selectedSeason = null, episodes = null) }
 
     fun toggleMyList(item: VodItem) = watch.toggleMyList(item)
-
-    // Shows whose seasons are being asked for, for the tiles' "S2 · E3". Once
-    // known they live in seasonNos — which a viewer switch or a new type clears,
-    // so they're asked for again then.
-    private val seasonsAsking = mutableSetOf<String>()
-
-    /** Looks up the seasons of shows in Recently watched saved without the season number. */
-    fun lookUpSeasons(history: List<com.stalkerweb.android.data.api.HistoryEntry>) {
-        for (e in history) {
-            val show = com.stalkerweb.android.data.repo.seasonLookupFor(e) ?: continue
-            if (_state.value.seasonNos.keys.any { it.startsWith("$show:") } || !seasonsAsking.add(show)) continue
-            viewModelScope.launch {
-                val seasons = vod.getVodSeasons(show)
-                seasonsAsking.remove(show)
-                if (seasons.isEmpty()) return@launch
-                _state.value = _state.value.copy(seasonNos = _state.value.seasonNos +
-                    seasons.associate { "$show:${it.id}" to com.stalkerweb.android.data.repo.seasonNoOf(it) })
-            }
-        }
-    }
 }

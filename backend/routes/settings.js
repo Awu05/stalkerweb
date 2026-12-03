@@ -59,6 +59,9 @@ module.exports = function settingsModule(config, appState = null, access = null)
       live_buffer_default:     config.liveBufferSeconds ?? 0,
       // Recordings (routes/recordings.js): streams the provider allows at once, and the padding.
       ...recordingSettings(saved),
+      // VOD Home's TMDB key (vod/home/Tmdb.js): never sent back — only its
+      // last characters, so Settings can show one is saved.
+      tmdb_key_hint:           keyHint(saved.tmdb_api_key),
       // Online subtitles (lib/subtitles.js). Keys and the password are never
       // sent back — only whether one is saved, and a key's last characters.
       subtitle_provider:       saved.subtitle_provider === 'opensubtitles' ? 'opensubtitles' : 'wyzie',
@@ -78,6 +81,10 @@ module.exports = function settingsModule(config, appState = null, access = null)
   });
 
   router.post('/', (req, res) => {
+    if (req.body?.tmdb_api_key !== undefined
+      && (!req.viewerNamed || !appState?.viewers?.isAdmin(req.viewer?.id))) {
+      return res.status(403).json({ error: 'Only the admin can change the TMDB key.' });
+    }
     const existing = cache.load() || {};
     const { epg_enabled, vod_enabled, stbemu_profile_name, stbemu_stb_model, stbemu_custom_firmware, stbemu_firmware, download_dir, idle_timeout_minutes, live_buffer_seconds } = req.body;
     if (epg_enabled !== undefined)            existing.epg_enabled            = !!epg_enabled;
@@ -115,11 +122,11 @@ module.exports = function settingsModule(config, appState = null, access = null)
       if (!Number.isInteger(n) || n < lo || n > hi) return res.status(400).json({ error: `${k} must be a whole number from ${lo} to ${hi}` });
       existing[k] = n;
     }
-    // Online subtitles. A key or password left blank keeps the saved one (they're
-    // never sent back); null removes it.
+    // Keys (subtitles' and TMDB's) and the password: a blank keeps the saved
+    // one (they're never sent back); null removes it.
     const b = req.body;
     if (b.subtitle_provider !== undefined) existing.subtitle_provider = b.subtitle_provider === 'opensubtitles' ? 'opensubtitles' : 'wyzie';
-    for (const k of ['wyzie_api_key', 'opensubtitles_api_key', 'opensubtitles_password']) {
+    for (const k of ['wyzie_api_key', 'opensubtitles_api_key', 'opensubtitles_password', 'tmdb_api_key']) {
       if (b[k] === null) delete existing[k];
       else if (typeof b[k] === 'string' && b[k].trim() !== '') existing[k] = k.endsWith('password') ? b[k] : b[k].trim();
     }

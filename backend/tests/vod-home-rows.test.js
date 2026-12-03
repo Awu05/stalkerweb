@@ -1,0 +1,77 @@
+import { describe, it, expect } from 'vitest'
+import { createRequire } from 'module'
+const require = createRequire(import.meta.url)
+const { ROWS, rowOrderOf, rowsAvailable, buildRow } = require('../vod/home/rows.js')
+
+const E = (id, o = {}) => ({ key: `vod:${id}`, id, type: 'vod', kind: 'movie', isSeries: false, name: id, year: '2020', genres: [], director: '', actors: '', rating: 0, added: '', categoryKey: 'vod:1', categoryTitle: 'MOVIES', episodes: [], screenshotUrl: null, ...o })
+const W = (o = {}) => ({ progress: [], history: [], watched: [], watchedEpisodes: [], list: [], ...o })
+const ctx = (entries, o = {}) => ({ entries, watch: W(), tmdbLists: null, newEpisodes: [], ...o })
+
+describe('row order', () => {
+  it('defaults to every row on, in order', () => {
+    expect(rowOrderOf(undefined)).toEqual(ROWS.map((r) => ({ id: r.id, on: true })))
+    expect(ROWS.map((r) => r.title)).toEqual(['Continue Watching', 'My List', 'New Episodes', 'Recommended for You', 'Trending Movies', 'Trending Series', 'Recommended Anime', 'Trending Anime', 'Top Rated', 'Recently Added', 'Recently Watched'])
+  })
+  it('keeps a saved order, drops unknown and repeated ids, appends new rows on', () => {
+    const o = rowOrderOf([{ id: 'topRated', on: false }, { id: 'nope', on: true }, { id: 'continue', on: true }, { id: 'topRated', on: true }])
+    expect(o.slice(0, 2)).toEqual([{ id: 'topRated', on: false }, { id: 'continue', on: true }])
+    expect(o.length).toBe(ROWS.length)
+    expect(o.slice(2).every((r) => r.on)).toBe(true)
+  })
+})
+
+describe('rows', () => {
+  it('rows from an empty catalogue', () => {
+    const c = ctx([], { watch: W({ progress: [{ key: '9', title: 'Heat', params: 'videoId=9', position: 600, duration: 6000 }], list: [{ id: '8', item: { id: '8', name: 'Up' } }], history: [{ id: '9', key: '9', title: 'Heat', params: 'videoId=9', finished: false, position: 600, duration: 6000 }] }) })
+    expect(buildRow('continue', c)[0]).toMatchObject({ name: 'Heat', params: 'videoId=9', progress: 0.1, line: '90 min left' })
+    expect(buildRow('mylist', c)[0]).toMatchObject({ id: '8', name: 'Up', key: 'list:8' })
+    expect(buildRow('recentlyWatched', c).length).toBe(1)
+    for (const id of ['recommended', 'topRated', 'recentlyAdded', 'newEpisodes']) expect(buildRow(id, c)).toEqual([])
+  })
+
+  it('an episode in Continue Watching says which', () => {
+    const c = ctx([], { watch: W({ progress: [{ key: 's:1:2', title: 'Dark', params: 'videoId=s&seasonId=1&episodeId=2&season=2&series=5', position: 60, duration: 3000 }] }) })
+    expect(buildRow('continue', c)[0].line).toBe('S2 · E5')
+  })
+
+  it('hidden categories stay hidden in every row', () => {
+    const shown = E('1', { rating: 8, name: 'Heat', year: '1995' })
+    const hidden = E('2', { rating: 9, name: 'Dark', year: '2017', kind: 'series', categoryTitle: 'HIDDEN' })
+    const all = [shown, hidden]
+    const c = { ...ctx([shown]), byTitle: new Map(all.map((e) => [e.kind + ':' + e.id, e])),
+      tmdbLists: { trendingMovies: [{ title: 'Heat', year: 1995 }], trendingSeries: [{ title: 'Dark', year: 2017 }], animeMovies: [], animeSeries: [] },
+      watch: W({ list: [{ id: '2', item: { id: '2', name: 'Dark', isSeries: true } }] }) }
+    for (const id of ROWS.map((r) => r.id)) expect(buildRow(id, c).some((i) => i.id === '2')).toBe(false)
+  })
+
+  it('looks up and filters a saved title by kind when provider ids overlap', () => {
+    const movie = E('7', { name: 'Movie' })
+    const show = E('7', { key: 'series:7', kind: 'series', isSeries: true, name: 'Show' })
+    const watch = W({ list: [{ id: movie.id, item: movie }] })
+    expect(buildRow('mylist', ctx([movie, show], { watch })).map(item => item.name)).toEqual(['Movie'])
+    const byTitle = new Map([['movie:7', movie], ['series:7', show]])
+    expect(buildRow('mylist', ctx([show], { byTitle, watch }))).toEqual([])
+  })
+
+  it('top rated is 7 and up, finished ones out, newer first on ties', () => {
+    const c = ctx([E('a', { rating: 7, year: '2001' }), E('b', { rating: 7, year: '2010' }), E('c', { rating: 9 }), E('d', { rating: 6.9 }), E('e', { rating: 8 })], { watch: W({ watched: ['e'] }) })
+    expect(buildRow('topRated', c).map((i) => i.id)).toEqual(['c', 'b', 'a'])
+  })
+
+  it('recently added, newest first', () => {
+    const c = ctx([E('a', { added: '2026-01-02 10:00:00' }), E('b', { added: '2026-03-01 00:00:00' }), E('c')])
+    expect(buildRow('recentlyAdded', c).map((i) => i.id)).toEqual(['b', 'a'])
+  })
+
+  it('trending: TMDB order, only what the portal has; no TMDB, no trending rows', () => {
+    const c = ctx([E('h', { name: 'Heat', year: '1995' }), E('u', { name: 'Up', year: '2009' })], { tmdbLists: { trendingMovies: [{ title: 'Up', year: 2009 }, { title: 'Missing', year: 2020 }, { title: 'Heat', year: 1995 }], trendingSeries: [], animeMovies: [], animeSeries: [] } })
+    expect(buildRow('trendingMovies', c).map((i) => i.id)).toEqual(['u', 'h'])
+    expect(rowsAvailable(ctx([])).has('trendingMovies')).toBe(false)
+    expect(rowsAvailable(c).has('trendingMovies')).toBe(true)
+  })
+
+  it('at most 40', () => {
+    const c = ctx(Array.from({ length: 90 }, (_, i) => E(String(i), { rating: 8 })))
+    expect(buildRow('topRated', c).length).toBe(40)
+  })
+})

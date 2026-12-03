@@ -3,18 +3,22 @@ package com.stalkerweb.android.ui.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.stalkerweb.android.data.api.ActivityResponse
+import com.stalkerweb.android.data.api.HomeRowSetting
 import com.stalkerweb.android.data.api.LogosInfo
 import com.stalkerweb.android.data.api.Profile
 import com.stalkerweb.android.data.api.ProfilesResponse
 import com.stalkerweb.android.data.api.SettingsResponse
 import com.stalkerweb.android.data.api.SettingsUpdate
 import com.stalkerweb.android.data.api.StatusResponse
+import com.stalkerweb.android.data.api.TmdbStatus
+import com.stalkerweb.android.data.api.ViewerDetails
 import com.stalkerweb.android.data.api.ViewerFiltersRequest
 import com.stalkerweb.android.data.api.ViewerSummary
 import com.stalkerweb.android.data.api.VodCacheStatus
 import com.stalkerweb.android.data.api.toApiError
 import com.stalkerweb.android.data.prefs.AppPrefs
 import com.stalkerweb.android.data.repo.FiltersToSave
+import com.stalkerweb.android.data.repo.HomeRows
 import com.stalkerweb.android.data.repo.ServerRepository
 import com.stalkerweb.android.data.repo.SettingsRepository
 import com.stalkerweb.android.data.repo.ViewerRepository
@@ -28,6 +32,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 val SETTINGS_TABS = listOf("viewers" to "Viewers", "connection" to "Connection", "links" to "Links", "playback" to "Playback", "logos" to "Logos", "activity" to "Activity", "app" to "App")
 
@@ -45,6 +51,8 @@ data class SettingsState(
     val activity: ActivityResponse? = null,
     val activityError: String? = null,
     val vodCache: VodCacheStatus? = null,            // Movies & series (connection tab)
+    val tmdb: TmdbStatus? = null,                    // Playback tab: the server's key status
+    val tmdbError: String? = null,                   // ...or why it couldn't be asked
     val busy: Boolean = false,
 )
 
@@ -60,7 +68,20 @@ class SettingsViewModel(
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
-    init { load() }
+    // Settings > Viewers > My VOD home: optimistic, saved on every change.
+    private val _homeRows = MutableStateFlow<List<HomeRowSetting>>(emptyList())
+    val homeRows: StateFlow<List<HomeRowSetting>> = _homeRows.asStateFlow()
+    private var savedHomeRows: List<HomeRowSetting> = emptyList()
+    private val homeRowsSaves = Mutex()
+    private var homeRowsViewer: String? = null
+    private var homeRowsVersion = 0
+    private var savingHomeRows = false
+
+    init {
+        load()
+        // A viewer switch, or a save that refreshes the viewer: their rows.
+        viewModelScope.launch { viewers.current.collect { showHomeRows(it) } }
+    }
 
     fun setTab(tab: String) { prefs.settingsTab = tab; _state.value = _state.value.copy(tab = tab); load() }
 
@@ -93,7 +114,8 @@ class SettingsViewModel(
                     // Each list on its own: with no portal connected the checklists fail, the viewers don't.
                     "viewers" -> {
                         _state.value = _state.value.copy(viewers = viewers.list())
-                        if (viewers.current.value == null) viewers.refresh()
+                        val details = viewers.current.value ?: viewers.refresh()
+                        showHomeRows(details)
                         runCatching { settings.allGenres().map { it.name }.distinct() }.onSuccess { _state.value = _state.value.copy(genres = it) }
                         runCatching { settings.portalCategories("vod") }.onSuccess { _state.value = _state.value.copy(movieCategories = it) }
                         runCatching { settings.portalCategories("series") }.onSuccess { _state.value = _state.value.copy(seriesCategories = it) }
@@ -102,7 +124,13 @@ class SettingsViewModel(
                         watchVodCache()   // on its own: the card works with the portal asleep
                         _state.value = _state.value.copy(profiles = server.getProfiles(), status = server.testConnection(), settings = settings.settings())
                     }
-                    "links", "playback" -> _state.value = _state.value.copy(settings = settings.settings())
+                    "links" -> _state.value = _state.value.copy(settings = settings.settings())
+                    "playback" -> {
+                        _state.value = _state.value.copy(settings = settings.settings())
+                        runCatching { settings.tmdbStatus() }
+                            .onSuccess { _state.value = _state.value.copy(tmdb = it, tmdbError = null) }
+                            .onFailure { _state.value = _state.value.copy(tmdb = null, tmdbError = it.toApiError().message ?: "Couldn't ask the server.") }
+                    }
                     "logos" -> _state.value = _state.value.copy(logos = settings.logos(), stripWords = settings.stripWords())
                 }
             }.onFailure { say(it) }
@@ -170,6 +198,53 @@ class SettingsViewModel(
     fun setSkipMode(mode: String) = act("Saved") { viewers.savePlayerSettings(skipMode = mode) }
     fun setAudioLanguage(code: String) = act("Saved") { viewers.savePlayerSettings(audioLanguage = code) }
     fun setNextEpisodeDelay(secs: Int) = act("Saved") { viewers.savePlayerSettings(nextEpisodeDelay = secs) }
+
+    // The viewer's VOD Home rows: optimistic, then saved; a failure puts them back.
+    fun moveHomeRow(id: String, delta: Int) = changeHomeRows(HomeRows.moveRow(_homeRows.value, id, delta))
+    fun toggleHomeRow(id: String) = changeHomeRows(HomeRows.toggleRow(_homeRows.value, id))
+
+    private fun showHomeRows(details: ViewerDetails?) {
+        val id = viewers.savedViewerId()
+        if (details != null && details.id != id) return
+        if (id != homeRowsViewer) {
+            homeRowsViewer = id
+            homeRowsVersion++
+            savingHomeRows = false
+            savedHomeRows = emptyList()
+            _homeRows.value = emptyList()
+        }
+        if (details == null || savingHomeRows) return
+        val order = HomeRows.completeOrder(details.homeRows)
+        _homeRows.value = order
+        savedHomeRows = order
+    }
+
+    private fun changeHomeRows(next: List<HomeRowSetting>) {
+        val id = homeRowsViewer ?: return
+        if (id != viewers.savedViewerId() || next == _homeRows.value) return
+        val version = ++homeRowsVersion
+        savingHomeRows = true
+        _homeRows.value = next
+        viewModelScope.launch {
+            homeRowsSaves.withLock {
+                if (homeRowsViewer != id || viewers.savedViewerId() != id) return@withLock
+                try {
+                    val saved = settings.saveHomeRows(id, next)
+                    if (homeRowsViewer == id) savedHomeRows = HomeRows.completeOrder(saved.homeRows)
+                    viewers.noteHomeRows(saved)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (homeRowsViewer == id && homeRowsVersion == version) {
+                        _homeRows.value = savedHomeRows
+                        _messages.tryEmit("Could not save: ${e.toApiError().message ?: "try again"}")
+                    }
+                } finally {
+                    if (homeRowsViewer == id && homeRowsVersion == version) savingHomeRows = false
+                }
+            }
+        }
+    }
 
     // Connection
     // A portal change reloads Channels, VOD and the Guide (as the Portal screen does on Back).

@@ -46,6 +46,8 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
@@ -92,6 +94,7 @@ import com.stalkerweb.android.data.repo.portalSummary
 import com.stalkerweb.android.data.repo.viaLabel
 import com.stalkerweb.android.data.repo.FiltersToSave
 import com.stalkerweb.android.data.repo.filtersToSave
+import com.stalkerweb.android.data.repo.HomeRows
 import com.stalkerweb.android.data.repo.shownWith
 import com.stalkerweb.android.data.repo.vodCacheError
 import com.stalkerweb.android.data.repo.vodCacheFailed
@@ -179,6 +182,7 @@ private fun Card(title: String, description: String? = null, content: @Composabl
 @Composable
 private fun ViewersTab(viewModel: SettingsViewModel, state: SettingsState, onOwnViewerDeleted: () -> Unit) {
     val me by viewModel.viewers.current.collectAsStateWithLifecycle()
+    val homeRows by viewModel.homeRows.collectAsStateWithLifecycle()
     var renaming by remember { mutableStateOf<ViewerSummary?>(null) }
     var deleting by remember { mutableStateOf<ViewerSummary?>(null) }
     var makingAdmin by remember { mutableStateOf<ViewerSummary?>(null) }
@@ -279,6 +283,28 @@ private fun ViewersTab(viewModel: SettingsViewModel, state: SettingsState, onOwn
                 com.stalkerweb.android.ui.components.AudioLanguagePicker(
                     selected = me?.audioLanguage, enabled = me != null && !state.busy, onPick = viewModel::setAudioLanguage,
                 )
+            }
+        }
+        // Which of Home's rows this viewer sees, and in what order (HomeRows.kt).
+        item {
+            Card("My VOD home", "Which rows VOD Home shows, in what order.") {
+                if (homeRows.isEmpty()) Text("Loading.", color = SwColors.Muted)
+                homeRows.forEachIndexed { i, row ->
+                    val title = HomeRows.TITLES[row.id] ?: row.id
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(title, color = SwColors.Text, modifier = Modifier.weight(1f))
+                        TipIconButton(label = "Move $title up", onClick = { viewModel.moveHomeRow(row.id, -1) }, enabled = me != null && i > 0,
+                            modifier = Modifier.tvFocus(CircleShape)) {
+                            Icon(Icons.Default.KeyboardArrowUp, "Move $title up")
+                        }
+                        TipIconButton(label = "Move $title down", onClick = { viewModel.moveHomeRow(row.id, 1) }, enabled = me != null && i < homeRows.lastIndex,
+                            modifier = Modifier.tvFocus(CircleShape)) {
+                            Icon(Icons.Default.KeyboardArrowDown, "Move $title down")
+                        }
+                        Switch(checked = row.on, onCheckedChange = { viewModel.toggleHomeRow(row.id) }, enabled = me != null,
+                            modifier = Modifier.tvFocus())
+                    }
+                }
             }
         }
         if (shows(SettingsCard.AdultContent)) item {
@@ -603,6 +629,19 @@ private fun PlaybackTab(viewModel: SettingsViewModel, state: SettingsState) {
             }, enabled = !state.busy) { Text("Save") }
         }
         if (shows(SettingsCard.Recordings)) RecordingsCard(viewModel, state)
+        // The key is entered on the website; here only whether TMDB accepts it (shared by every viewer).
+        Card("TMDB", "The Trending rows come from themoviedb.org. Shared by every viewer.") {
+            val tmdb = state.tmdb
+            val error = state.tmdbError
+            Text(
+                when {
+                    tmdb != null -> HomeRows.tmdbLine(tmdb)
+                    error != null -> error
+                    else -> "Checking the key."
+                },
+                color = SwColors.Muted,
+            )
+        }
     }
 }
 

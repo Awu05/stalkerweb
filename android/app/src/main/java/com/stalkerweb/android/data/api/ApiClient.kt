@@ -72,7 +72,8 @@ object ApiClient {
                 throw ConnectException("the server at ${request.url.host}:${request.url.port} isn't known to be this app's")
             }
             val builder = request.newBuilder()
-            requestHeaders(accessKey(), viewerId()).forEach { (k, v) -> builder.header(k, v) }
+            val viewer = request.header("X-Viewer") ?: viewerId()
+            requestHeaders(accessKey(), viewer).forEach { (k, v) -> builder.header(k, v) }
             builder.header("User-Agent", APP_USER_AGENT)   // as the player's streams (Settings → Activity)
             val send = {
                 val response: Response = try {

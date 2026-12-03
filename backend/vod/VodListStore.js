@@ -15,7 +15,10 @@ const crypto = require('crypto');
 const log = require('../logger');
 const TAG = 'VodListStore';
 
-const fileOf = (type, categoryId) => `${type}-${encodeURIComponent(String(categoryId))}.json`;
+// encodeURIComponent leaves "*" alone, and Windows cannot name a file with it;
+// the portal's "All" category has that id (lib/vodCategoryFilter.js), so
+// encode it too — decodeURIComponent in savedCategories reads it back.
+const fileOf = (type, categoryId) => `${type}-${encodeURIComponent(String(categoryId)).replace(/\*/g, '%2A')}.json`;
 const META = 'meta.json';
 
 // A portal address as the server connects to it (routes/auth.js): ending in /c/.
@@ -66,29 +69,39 @@ class VodListStore {
 
   /** A category's saved list, { items, savedAt }, or null. */
   get(type, categoryId) {
-    return this._read(fileOf(type, categoryId));
+    return this._read(fileOf(type, categoryId))
+      ?? (String(categoryId) === '*' && process.platform !== 'win32' ? this._read(type + '-*.json') : null);
   }
 
   /** Keeps a complete list; a failed write is logged and changes nothing. */
-  save(type, categoryId, items, now = Date.now()) {
+  save(type, categoryId, items, now = Date.now(), title = null) {
     const name = fileOf(type, categoryId);
     try {
       this._write(name, { savedAt: now, items });
       this._lists.set(name, { items, savedAt: now });
       const meta = this._meta();
-      this._writeMeta({ ...meta, counts: { ...meta.counts, [name]: items.length } });
+      // The title is only known when it was just read from the portal; a
+      // later save without one (a refresh from a caller that lacks it) keeps it.
+      const titles = typeof title === 'string' && title ? { ...meta.titles, [name]: title } : meta.titles ?? {};
+      this._writeMeta({ ...meta, counts: { ...meta.counts, [name]: items.length }, titles });
     } catch (e) {
       log.warn(TAG, `${name}: couldn't save (${e.message})`);
     }
   }
 
-  // meta.json: { lastFullRefreshAt, counts: { file → titles } } — the counts
-  // kept as lists are saved, so the Settings card never parses the lists.
+  // meta.json: { lastFullRefreshAt, counts: { file → titles }, titles: { file → category name }, basePath }
+  // — the counts kept as lists are saved, so the Settings card never parses
+  // the lists; the titles and the portal address let Home work while asleep.
   _meta() {
     if (this._metaCache) return this._metaCache;
     let meta = {};
     try { meta = JSON.parse(fs.readFileSync(path.join(this.dir, META), 'utf8')) ?? {}; } catch { /* none yet, or unreadable */ }
-    this._metaCache = { lastFullRefreshAt: Number.isFinite(meta.lastFullRefreshAt) ? meta.lastFullRefreshAt : null, counts: meta.counts && typeof meta.counts === 'object' ? meta.counts : {} };
+    this._metaCache = {
+      lastFullRefreshAt: Number.isFinite(meta.lastFullRefreshAt) ? meta.lastFullRefreshAt : null,
+      counts: meta.counts && typeof meta.counts === 'object' ? meta.counts : {},
+      titles: meta.titles && typeof meta.titles === 'object' ? meta.titles : {},
+      basePath: typeof meta.basePath === 'string' ? meta.basePath : null,
+    };
     return this._metaCache;
   }
 
@@ -113,6 +126,45 @@ class VodListStore {
   countOf(type, categoryId) {
     const n = this._meta().counts[fileOf(type, categoryId)];
     return Number.isFinite(n) ? n : 0;
+  }
+
+  /** Every saved VOD category (not live), with its title when one was saved, in the order first saved. */
+  savedCategories() {
+    const meta = this._meta();
+    const out = [];
+    for (const name of Object.keys(meta.counts)) {
+      if (name === fileOf('live', 'channels')) continue;
+      const type = name.slice(0, name.indexOf('-'));
+      if (type !== 'vod' && type !== 'series') continue;
+      const categoryId = decodeURIComponent(name.slice(type.length + 1, -'.json'.length));
+      const canonical = fileOf(type, categoryId);
+      if (canonical !== name && Object.hasOwn(meta.counts, canonical)) continue;
+      out.push({ type, categoryId, title: meta.titles[canonical] ?? meta.titles[name] ?? null });
+    }
+    return out;
+  }
+
+  rememberCategoryTitles(type, categories) {
+    const meta = this._meta();
+    const titles = { ...meta.titles };
+    let changed = false;
+    for (const category of categories) {
+      const name = fileOf(type, category.id);
+      if (titles[name] === category.title) continue;
+      titles[name] = category.title;
+      changed = true;
+    }
+    if (!changed) return;
+    try { this._writeMeta({ ...meta, titles }); } catch (e) { log.warn(TAG, e.message); }
+  }
+
+  /** The portal address posters and streams are resolved against (meta.json). */
+  setBasePath(url) {
+    try { this._writeMeta({ ...this._meta(), basePath: url }); } catch (e) { log.warn(TAG, `meta: couldn't save (${e.message})`); }
+  }
+
+  basePath() {
+    return this._meta().basePath;
   }
 
   lastFullRefreshAt() {
