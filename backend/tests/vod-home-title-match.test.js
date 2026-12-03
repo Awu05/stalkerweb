@@ -36,8 +36,20 @@ describe('matchToCatalog', () => {
     expect(matchToCatalog([{ title: 'Nope', year: 2022 }, { title: 'Nope', year: 2022 }], entries, 'movie').length).toBe(1)
   })
 
+  it('matches a Japanese catalogue title by the original name', () => {
+    const entries = [e('呪術廻戦 [HD]', 2020, 'series')]
+    expect(matchToCatalog([{ title: 'Jujutsu Kaisen', originalTitle: '呪術廻戦', year: 2020 }], entries, 'series')).toEqual(entries)
+  })
+
   it('a missing year on either side still matches', () => {
     expect(matchToCatalog([{ title: 'Heat', year: null }], [e('Heat', 1995, 'movie')], 'movie').length).toBe(1)
     expect(matchToCatalog([{ title: 'Heat', year: 1995 }], [e('Heat', null, 'movie')], 'movie').length).toBe(1)
+  })
+
+  it('matches titles with quality tags after their year and rejects mismatched years', () => {
+    const entry = e('Catalog Movie (2025) 4K [MULTI]', null, 'movie')
+    expect(yearOf(entry)).toBe(2025)
+    expect(matchToCatalog([{ title: 'Catalog Movie', year: 2025 }], [entry], 'movie')).toEqual([entry])
+    expect(matchToCatalog([{ title: 'Catalog Movie', year: 2019 }], [entry], 'movie')).toEqual([])
   })
 })

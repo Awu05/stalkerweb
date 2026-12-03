@@ -5,6 +5,11 @@
 // Keys are the watch keys "showId:seasonId:episodeId" (vodProgress makeVodKey).
 
 const keyOf = (showId, season, episode) => `${showId}:${season.id}:${episode.episodeId}`
+
+export function isSeriesTitle(item) {
+  return item.kind === 'series' || !!item.isSeries || item.episodes?.length > 0
+}
+
 // A key's season and episode. Some portals' ids have colons of their own
 // ("123:2", "123:2:5"), so the key is matched against the show's seasons, not
 // just split; the plain split is the fallback.

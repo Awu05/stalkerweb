@@ -29,6 +29,8 @@ function firstToLast(numberField) {
 const VOD_LINK_TTL_MS = 5 * 60 * 1000;
 const CATEGORY_TTL_MS = 30 * 60 * 1000;
 const EMPTY_CATEGORY_TTL_MS = 60 * 1000;
+const INLINE_SEASON_ID = 'inline';
+const RECENT_INLINE_SHOWS = 256;
 
 // Whole-category listings (getAllItems) for clients that ask for a category's
 // full contents at once, like the Xtream API. A category is one portal page
@@ -86,6 +88,7 @@ class VodManager {
     this._listingCache = new Map();  // `${type}:${categoryId}` → { value, ts } | { pending }
     this._pageCache = new Map();     // `${type}:${categoryId}:${page}` → { value, ts } | { pending }
     this._walks = new Map();         // `${type}:${categoryId}` → { items, total } while a listing is read
+    this._inlineShows = new Map();
   }
 
   // Returns the cached value for `key`, or runs `fetch` once for every caller
@@ -458,8 +461,14 @@ class VodManager {
     return data;
   }
 
-  async getSeasons(showId) {
+  inlineEpisodeNumbers(showId) {
+    return this._inlineShows.get(String(showId));
+  }
+
+  async getSeasons(showId, { hasInlineEpisodes = false } = {}) {
     const data = await this._allPages(showId, '0');
+    if (hasInlineEpisodes && data.every((entry) => entry.season_number == null && !entry.season_name
+      && (entry.series_number != null || entry.cmd || entry.url))) return [];
     return data.map(s => ({
       id:            String(s.id),
       name:          s.season_name || s.name || s.o_name || `Season ${s.season_number || s.id}`,
@@ -513,7 +522,7 @@ class VodManager {
   // `id` (distinct from `video_id`) is what create_link needs as
   // /media/file_<id>.mpg; the row often also carries a direct `url`. For a
   // series, pick the entry matching the requested episode.
-  async _getMovieFile(videoId, seriesNum = 0) {
+  async _getMovieFile(videoId, seriesNum = 0, inline = false) {
     try {
       const r = await this.client._stalkerCall({
         type:       'vod',
@@ -528,17 +537,16 @@ class VodManager {
       if (!data.length) return null;
 
       let entry = data[0];
-      if (seriesNum > 0) {
-        const match = data.find(d =>
-          Number(d.series_number ?? d.episode ?? d.episode_number) === seriesNum);
-        if (match) entry = match;
-      }
+      const episodeNumber = (d) => d.series_number ?? d.episode ?? d.episode_number;
+      const match = seriesNum > 0 && data.find((d) => Number(episodeNumber(d)) === seriesNum);
+      if (match) entry = match;
+      else if (inline && (data.length !== 1 || episodeNumber(entry) != null)) return null;
 
       const fileId = entry?.id != null ? String(entry.id).trim() : '';
       log.debug(TAG, `movie_id=${videoId} → fileId=${fileId} protocol=${entry?.protocol || ''}`);
       return {
         fileId,
-        url: this._extractUrl(entry?.url) || this._extractUrl(entry?.cmd),
+        url: inline && !match ? null : this._extractUrl(entry?.url) || this._extractUrl(entry?.cmd),
       };
     } catch (e) {
       log.warn(TAG, `movie file lookup (get_ordered_list movie_id) failed: ${e.message}`);
@@ -584,7 +592,7 @@ class VodManager {
   // opts: { seasonId, episodeId } for TV-show episodes. For movies, omit them.
   async getStreamUrl(videoId, cmd, series = 0, opts = {}) {
     const { seasonId = '', episodeId = '' } = opts;
-    const key = `${videoId}:${parseInt(series, 10) || 0}:${episodeId || ''}`;
+    const key = JSON.stringify([videoId, parseInt(series, 10) || 0, seasonId, episodeId]);
     const hit = this._linkCache.get(key);
     if (hit && Date.now() - hit.ts < VOD_LINK_TTL_MS) {
       log.debug(TAG, `VOD link cache hit for ${key}`);
@@ -601,6 +609,8 @@ class VodManager {
     // it must be omitted entirely — series=0 makes Ministra portals look for
     // "episode 0" of a series and answer nothing_to_play (STBemu omits it too).
     const seriesNum = parseInt(series, 10) || 0;
+    const inline = seasonId === INLINE_SEASON_ID;
+    if (inline && seriesNum < 1) throw new Error('Invalid episode number.');
     const seriesParam = seriesNum > 0 ? { series: String(seriesNum) } : {};
 
     // Resolve the concrete file record the way STBemu does. For an episode this
@@ -608,9 +618,9 @@ class VodManager {
     // yield the FILE id (distinct from the video id) that create_link needs as
     // /media/file_<fileId>.mpg — the /media/<videoId>.mpg form the listing
     // advertises returns nothing_to_play on Ministra portals.
-    const fileInfo = episodeId
+    const fileInfo = episodeId && !inline
       ? await this._getEpisodeFile(videoId, seasonId, episodeId)
-      : await this._getMovieFile(videoId, seriesNum);
+      : await this._getMovieFile(videoId, seriesNum, inline);
 
     // Build candidate cmd strings for create_link, most likely to work first.
     const candidates = [];
@@ -661,6 +671,8 @@ class VodManager {
       log.info(TAG, `VOD stream resolved (movie_id file url): ${fileInfo.url.slice(0, 80)}…`);
       return fileInfo.url;
     }
+
+    if (inline) throw new Error(`Could not resolve episode ${seriesNum}.`);
 
     // ── Fallback 2: listing cmd is already a playable URL ──
     if (cmd) {
@@ -798,8 +810,16 @@ class VodManager {
       this._loggedItems++;
     }
 
+    const id = String(item.id || '');
+    const episodes = Array.isArray(item.series) ? item.series : [];
+    if (id && episodes.length) {
+      this._inlineShows.delete(id);
+      this._inlineShows.set(id, episodes);
+      if (this._inlineShows.size > RECENT_INLINE_SHOWS) this._inlineShows.delete(this._inlineShows.keys().next().value);
+    }
+
     return {
-      id:          String(item.id || ''),
+      id,
       name:        item.name || item.title || '',
       description: item.description || '',
       director:    item.director || '',
@@ -813,7 +833,7 @@ class VodManager {
       // Not every portal fills these in; empty and 0 when it doesn't.
       genres:      String(item.genres_str || '').split(',').map((g) => g.trim()).filter(Boolean),
       rating:      parseFloat(item.rating_imdb) || 0,
-      episodes:    Array.isArray(item.series) ? item.series : [],
+      episodes,
       screenshotUri: item.screenshot_uri || item.screenshot || item.screenshot_url || null,
       cmd:          item.cmd || item.path || '',
       // Preserve any extra streaming URL fields the portal may include
@@ -827,3 +847,4 @@ class VodManager {
 VodManager.VOD_LIST_FRESH_MS = VOD_LIST_FRESH_MS;
 module.exports = VodManager;
 module.exports.screenshotUrlFor = screenshotUrlFor;
+module.exports.INLINE_SEASON_ID = INLINE_SEASON_ID;

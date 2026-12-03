@@ -57,8 +57,8 @@ export default function HomeRow({ id, title, onOpenItem, onOpenHistory, onDownlo
       <div className="flex items-baseline gap-3 mb-2">
         <h2 className="text-sm font-semibold text-[var(--color-text)]">{title}</h2>
         {onSeeAll && (
-          <button type="button" onClick={onSeeAll} className="text-xs text-[var(--color-muted)] hover:text-[var(--color-text)]">
-            See all
+          <button type="button" onClick={onSeeAll} aria-label={`See All ${title}`} className="text-xs text-[var(--color-muted)] hover:text-[var(--color-text)]">
+            See All
           </button>
         )}
       </div>
@@ -76,7 +76,7 @@ export default function HomeRow({ id, title, onOpenItem, onOpenHistory, onDownlo
         </div>
       )}
 
-      {items?.length > 0 && <div className="relative group">
+      {items?.length > 0 && <div className="relative group/row">
         <div
           ref={stripRef}
           className="flex gap-3 overflow-x-auto scroll-smooth snap-x pt-1 pb-2 -mx-1 px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
@@ -93,7 +93,7 @@ export default function HomeRow({ id, title, onOpenItem, onOpenHistory, onDownlo
             type="button"
             onClick={() => scroll(-1)}
             aria-label={`Scroll ${title} left`}
-            className="hidden md:flex absolute left-0 top-1/2 -translate-y-1/2 -ml-2 z-10 p-2 rounded-full bg-black/60 text-white/80 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-black/80 hover:text-white transition-all"
+            className="hidden md:flex absolute left-0 top-1/2 -translate-y-1/2 -ml-2 z-10 p-2 rounded-full bg-black/60 text-white/80 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 hover:bg-black/80 hover:text-white transition-all"
           >
             <ChevronLeft size={18} />
           </button>
@@ -103,7 +103,7 @@ export default function HomeRow({ id, title, onOpenItem, onOpenHistory, onDownlo
             type="button"
             onClick={() => scroll(1)}
             aria-label={`Scroll ${title} right`}
-            className="hidden md:flex absolute right-0 top-1/2 -translate-y-1/2 -mr-2 z-10 p-2 rounded-full bg-black/60 text-white/80 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-black/80 hover:text-white transition-all"
+            className="hidden md:flex absolute right-0 top-1/2 -translate-y-1/2 -mr-2 z-10 p-2 rounded-full bg-black/60 text-white/80 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 hover:bg-black/80 hover:text-white transition-all"
           >
             <ChevronRight size={18} />
           </button>

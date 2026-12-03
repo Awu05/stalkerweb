@@ -1,12 +1,73 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowLeft, Film, Loader2 } from 'lucide-react'
-import { getVodHome, searchVodHome } from '@/stalkerApi'
+import { getVodHome, getVodHomeRow, searchVodHome } from '@/stalkerApi'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Button } from '@/components/ui/button'
 import HomeRow from './HomeRow'
 import HomeTile from './HomeTile'
 
 const RESULT_GRID = 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-7 gap-4 sm:gap-5 md:gap-6'
+const tileKey = (item) => item.key || `${item.type}:${item.id}`
+
+function HomeGrid({ items, ...tileActions }) {
+  return (
+    <div className={RESULT_GRID}>
+      {items.map((item) => <HomeTile key={tileKey(item)} item={item} {...tileActions} />)}
+    </div>
+  )
+}
+
+function HomeCategory({ id, scrollRef, ...tileActions }) {
+  const [request, setRequest] = useState({ page: 1 })
+  const [attempt, setAttempt] = useState(0)
+  const [result, setResult] = useState({ items: [], nextPage: null })
+  const [status, setStatus] = useState('loading')
+
+  useEffect(() => {
+    let alive = true
+    setStatus('loading')
+    getVodHomeRow(id, request.page, request.cursor)
+      .then(({ items = [], nextPage = null, cursor, restarted }) => {
+        if (!alive) return
+        if (restarted) scrollRef.current.scrollTop = 0
+        setResult((previous) => {
+          const titles = new Map((restarted ? [] : previous.items).map((item) => [tileKey(item), item]))
+          for (const item of items) titles.set(tileKey(item), item)
+          return { items: [...titles.values()], nextPage, cursor, restarted }
+        })
+        setStatus('ready')
+      })
+      .catch(() => { if (alive) setStatus('error') })
+    return () => { alive = false }
+  }, [id, request, attempt, scrollRef])
+
+  const { items, nextPage, cursor, restarted } = result
+  return (
+    <div aria-busy={status === 'loading'}>
+      {restarted && <p role="status" className="mb-3 text-sm text-[var(--color-muted)]">The catalog changed. Showing the first page again.</p>}
+      {items.length > 0 && <HomeGrid items={items} {...tileActions} />}
+      {status === 'ready' && items.length === 0 && (
+        <p className="py-12 text-center text-sm text-[var(--color-muted)]">No titles in this category.</p>
+      )}
+      {status === 'loading' && (
+        <div className="flex justify-center py-6" role="status" aria-label="Loading titles">
+          <Loader2 size={24} className="animate-spin text-[var(--color-primary-light)]" />
+        </div>
+      )}
+      {status === 'error' && (
+        <div className="flex flex-col items-center gap-3 py-6 text-sm text-[var(--color-muted)]">
+          <p role="status">Couldn&apos;t load titles.</p>
+          <Button variant="outline" size="sm" onClick={() => setAttempt((n) => n + 1)}>Retry</Button>
+        </div>
+      )}
+      {status === 'ready' && nextPage && (
+        <div className="flex justify-center pt-6">
+          <Button variant="outline" onClick={() => setRequest({ page: nextPage, cursor })}>Load more</Button>
+        </div>
+      )}
+    </div>
+  )
+}
 
 function HomeLoading() {
   return (
@@ -25,18 +86,12 @@ function HomeLoading() {
   )
 }
 
-/**
- * VOD Home: the viewer's rows, loaded one by one, and a Home search. A title
- * opens by its player link when it carries one (Continue Watching), as a
- * normal VOD title otherwise. My List's "See all" opens the page's My List
- * view, passed in whole (renderMyList) so this file needn't know the page's
- * components — and VodPage, which renders this, isn't imported back.
- */
 export default function HomeView({ search = '', onOpenItem, onOpenHistory, onDownload, hasMyList, renderMyList }) {
   const [rows, setRows] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [view, setView] = useState('rows')
+  const [category, setCategory] = useState(null)
+  const scrollRef = useRef(null)
   const [results, setResults] = useState(null)
   const [searchFailed, setSearchFailed] = useState(false)
   const [searchAttempt, setSearchAttempt] = useState(0)
@@ -58,7 +113,7 @@ export default function HomeView({ search = '', onOpenItem, onOpenHistory, onDow
     setSearchFailed(false)
     if (q.length < 2) return
     let alive = true
-    setView('rows')
+    setCategory(null)
     const timer = setTimeout(() => {
       searchVodHome(q)
         .then((r) => { if (alive) setResults(r.items || []) })
@@ -67,8 +122,10 @@ export default function HomeView({ search = '', onOpenItem, onOpenHistory, onDow
     return () => { alive = false; clearTimeout(timer) }
   }, [q, searchAttempt])
 
+  const tileActions = { onOpenItem, onOpenHistory, onDownload }
+
   return (
-    <div className="flex-1 overflow-y-auto p-4">
+    <div ref={scrollRef} className="flex-1 overflow-y-auto p-4">
       {q.length >= 2 ? (
         <div aria-label={`Search results for ${q}`}>
           {searchFailed ? (
@@ -87,34 +144,24 @@ export default function HomeView({ search = '', onOpenItem, onOpenHistory, onDow
               <p className="text-sm">No titles match.</p>
             </div>
           )}
-          {results?.length > 0 && (
-            <div className={RESULT_GRID}>
-              {results.map((item) => (
-                <HomeTile
-                  key={item.key || `${item.type}:${item.id}`}
-                  item={item}
-                  onOpenItem={onOpenItem}
-                  onOpenHistory={onOpenHistory}
-                  onDownload={onDownload}
-                />
-              ))}
-            </div>
-          )}
+          {results?.length > 0 && <HomeGrid items={results} {...tileActions} />}
         </div>
-      ) : view === 'mylist' ? (
+      ) : category ? (
         <div>
           <div className="flex items-center gap-2 mb-4">
             <button
               type="button"
-              onClick={() => setView('rows')}
+              onClick={() => setCategory(null)}
               className="flex items-center gap-1 text-sm text-[var(--color-muted)] hover:text-[var(--color-text)] transition-colors"
             >
               <ArrowLeft size={16} /> Home
             </button>
             <span className="text-[var(--color-muted)]">/</span>
-            <h1 className="text-sm font-semibold text-[var(--color-text)]">My List</h1>
+            <h1 className="text-sm font-semibold text-[var(--color-text)]">{category.title}</h1>
           </div>
-          {renderMyList?.()}
+          {category.id === 'mylist'
+            ? renderMyList?.()
+            : <HomeCategory key={category.id} id={category.id} scrollRef={scrollRef} {...tileActions} />}
         </div>
       ) : loading ? (
         <HomeLoading />
@@ -130,10 +177,8 @@ export default function HomeView({ search = '', onOpenItem, onOpenHistory, onDow
               key={row.id}
               id={row.id}
               title={row.title}
-              onOpenItem={onOpenItem}
-              onOpenHistory={onOpenHistory}
-              onDownload={onDownload}
-              onSeeAll={row.id === 'mylist' ? () => setView('mylist') : undefined}
+              {...tileActions}
+              onSeeAll={() => { scrollRef.current.scrollTop = 0; setCategory(row) }}
               showWhenEmpty={row.id === 'mylist' && hasMyList}
             />
           ))}

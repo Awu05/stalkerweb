@@ -227,7 +227,13 @@ export const retryVodCache     = () => _post('/vod/cache/retry', {})
 // VOD Home: the viewer's rows, one row's items, a Home search, and whether
 // TMDB is set up (backend routes/vodHome.js).
 export const getVodHome     = ()      => _get('/vod/home', { background: true })
-export const getVodHomeRow  = (id)    => _get(`/vod/home/rows/${encodeURIComponent(id)}`, { background: true })
+export function getVodHomeRow(id, page, cursor) {
+  const params = new URLSearchParams()
+  if (page !== undefined) params.set('page', page)
+  if (cursor) params.set('cursor', cursor)
+  const query = params.toString()
+  return _get(`/vod/home/rows/${encodeURIComponent(id)}${query ? `?${query}` : ''}`, { background: true })
+}
 export const searchVodHome  = (q)     => _get(`/vod/home/search?q=${encodeURIComponent(q)}`, { background: true })
 export const getTmdbStatus  = ()      => _get('/vod/home/tmdb', { background: true })
 
