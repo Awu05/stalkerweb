@@ -10,7 +10,7 @@ import com.stalkerweb.android.data.api.TmdbStatus
  * tests it without Android.
  */
 object HomeRows {
-    /** The eleven rows, in the default order. */
+    /** The rows in the default order. */
     val TITLES: LinkedHashMap<String, String> = linkedMapOf(
         "continue" to "Continue Watching",
         "mylist" to "My List",
@@ -22,7 +22,6 @@ object HomeRows {
         "trendingAnime" to "Trending Anime",
         "topRated" to "Top Rated",
         "recentlyAdded" to "Recently Added",
-        "recentlyWatched" to "Recently Watched",
     )
 
     /**

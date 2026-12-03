@@ -79,7 +79,8 @@ describe('VOD Home routes', () => {
     expect(ids).not.toContain('trendingMovies')
     expect(ids).not.toContain('trendingSeries')
     expect(ids).not.toContain('trendingAnime')
-    expect(ids).toHaveLength(7)
+    expect(ids).not.toContain('recentlyWatched')
+    expect(ids).toHaveLength(6)
   })
 
   it('a row\'s items', async () => {

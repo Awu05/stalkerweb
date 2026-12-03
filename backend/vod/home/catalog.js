@@ -5,22 +5,13 @@
 const { visibleVodCategories, isAllCategory } = require('../../lib/vodCategoryFilter');
 const { isAdult } = require('../../lib/exportFilter');
 const { screenshotUrlFor } = require('../../stalker/VodManager');
+const { fold, titleIdentity, uniqueTitles } = require('./titleMatch');
 
 const cache = new WeakMap();
 const emptyCatalog = { entries: [], byKey: new Map(), byTitle: new Map(), views: new Map() };
 const titleKeyOf = (kind, id) => kind + ':' + id;
 
 const ALL_IDS = new Set(['movies:all', 'series:all']);   // the "All" StalkerWeb adds to a tab (routes/vod.js)
-
-// Lower case, accents off: "Amélie" and "AMELIE" must find each other, and a
-// portal's mixed spellings should not split a search. Task 3 folds titles the
-// same way before matching them to TMDB.
-function fold(s) {
-  return String(s ?? '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase();
-}
 
 const isAll = (c) => isAllCategory({ id: c.categoryId, title: c.title }) || ALL_IDS.has(c.categoryId);
 
@@ -55,10 +46,8 @@ function entryOf(item, type, category, basePath) {
 /**
  * Every saved category's titles as one list, each title once.
  *
- * The portal's "All" categories are read after the real ones: a title that is
- * also in a real category keeps that category, so a hidden category really
- * hides it (titles that exist only in "All" carry "All" and are dropped with
- * it when the viewer hides anything — lib/vodCategoryFilter.js).
+ * Keep alternate real categories for viewer filters. Only use "All" for
+ * titles missing from the real categories.
  */
 function catalogIndex(store) {
   if (!store) return emptyCatalog;
@@ -69,20 +58,25 @@ function catalogIndex(store) {
   const categories = store.savedCategories();
   const basePath = store.basePath();
   const entries = [];
-  const seen = new Set();
-  const add = (category) => {
+  const byKey = new Map();
+  const add = (category, all) => {
     const items = store.get(category.type, category.categoryId)?.items ?? [];
     for (const item of items) {
       const key = `${category.type}:${item.id}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      entries.push(entryOf(item, category.type, category, basePath));
+      const primary = byKey.get(key);
+      if (primary && (all || primary.categoryId === category.categoryId)) continue;
+      const entry = entryOf(item, category.type, category, basePath);
+      if (primary) {
+        (primary.alternates ??= []).push(entry);
+      } else {
+        byKey.set(key, entry);
+        entries.push(entry);
+      }
     }
   };
-  for (const c of categories) if (!isAll(c)) add(c);
-  for (const c of categories) if (isAll(c)) add(c);
+  for (const c of categories) if (!isAll(c)) add(c, false);
+  for (const c of categories) if (isAll(c)) add(c, true);
 
-  const byKey = new Map(entries.map((entry) => [entry.key, entry]));
   const byTitle = new Map();
   for (const entry of entries) {
     const key = titleKeyOf(entry.kind, entry.id);
@@ -103,11 +97,17 @@ function categoryShown(entry, filters) {
 function visibleTo(entries, { hiddenCategories = new Set(), hiddenLanguages = new Set(), showAdult = false } = {}) {
   const filters = { hiddenCategories, hiddenLanguages };
   const shown = new Map();
-  return entries.filter((e) => {
+  function keep(e) {
     if (!shown.has(e.categoryKey)) shown.set(e.categoryKey, categoryShown(e, filters));
     if (!shown.get(e.categoryKey)) return false;
     return showAdult || (!isAdult(e.categoryTitle) && !isAdult(e.name));
-  });
+  }
+  const visible = [];
+  for (const entry of entries) {
+    const preferred = keep(entry) ? entry : entry.alternates?.find(keep);
+    if (preferred) visible.push(preferred);
+  }
+  return visible;
 }
 
 /**
@@ -117,17 +117,19 @@ function visibleTo(entries, { hiddenCategories = new Set(), hiddenLanguages = ne
  */
 function searchCatalog(entries, q, limit = 100) {
   const needle = fold(q);
-  const starts = [];
-  const contains = [];
+  const starts = new Map();
+  const contains = new Map();
   for (const e of entries) {
     if (e.searchName.startsWith(needle)) {
-      starts.push(e);
-      if (starts.length === limit) break;
-    } else if (contains.length < limit && e.searchName.includes(needle)) {
-      contains.push(e);
+      const key = titleIdentity(e);
+      if (!starts.has(key)) starts.set(key, e);
+      if (starts.size === limit) break;
+    } else if (contains.size < limit && e.searchName.includes(needle)) {
+      const key = titleIdentity(e);
+      if (!contains.has(key)) contains.set(key, e);
     }
   }
-  return starts.concat(contains).slice(0, limit);
+  return uniqueTitles([...starts.values(), ...contains.values()], limit);
 }
 
 function visibleCatalog(store, filters) {
@@ -136,9 +138,18 @@ function visibleCatalog(store, filters) {
   if (!index.views.has(key)) {
     if (index.views.size >= 8) index.views.delete(index.views.keys().next().value);
     const entries = visibleTo(index.entries, filters);
-    index.views.set(key, { entries, visibleKeys: new Set(entries.map((entry) => entry.key)) });
+    const visibleByKey = new Map(entries.map((entry) => [entry.key, entry]));
+    const byTitle = new Map(index.byTitle);
+    const seen = new Set();
+    for (const entry of entries) {
+      const titleKey = titleKeyOf(entry.kind, entry.id);
+      if (seen.has(titleKey)) continue;
+      seen.add(titleKey);
+      byTitle.set(titleKey, entry);
+    }
+    index.views.set(key, { entries, visibleByKey, byTitle });
   }
-  return { ...index.views.get(key), byTitle: index.byTitle };
+  return index.views.get(key);
 }
 
-module.exports = { catalogIndex, visibleCatalog, visibleTo, searchCatalog, fold, titleKeyOf };
+module.exports = { catalogIndex, visibleCatalog, visibleTo, searchCatalog, titleKeyOf };

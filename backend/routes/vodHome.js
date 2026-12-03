@@ -65,7 +65,7 @@ module.exports = function vodHomeRoutes(appState, { watchStore, tmdb = null, new
       const tmdbLists = TMDB_ROWS.has(id) ? await tmdb?.lists() : null;
       const store = vodStoreOf(appState);
       const watch = watchStore?.get(req.viewer.id, watchPortalOf(appState)) ?? emptyWatch();
-      const ctx = { ...catalogue(store), watch, tmdbLists, showAdult: appState.getShowAdult?.() === true };
+      const ctx = { ...catalogue(store), watch, tmdbLists, homeRows: req.viewer.homeRows, showAdult: appState.getShowAdult?.() === true };
       if (id === 'newEpisodes' && store && newEpisodes) ctx.newEpisodes = newEpisodes.newFor(watch, store);
       res.json({ id, title: titles.get(id), items: buildRow(id, ctx) });
     } catch (e) {

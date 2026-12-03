@@ -6,10 +6,11 @@ import HomeTile from './HomeTile'
 
 // One Home row: a heading and a sideways strip of its titles. The row loads
 // its own items, so a slow or failed row never holds up the others; an empty
-// or failed row simply isn't shown.
-export default function HomeRow({ id, title, onOpenItem, onOpenHistory, onDownload, onSeeAll }) {
+// row isn't shown unless it still has something to offer (My List's See all).
+export default function HomeRow({ id, title, onOpenItem, onOpenHistory, onDownload, onSeeAll, showWhenEmpty }) {
   const [items, setItems] = useState(null)
   const [failed, setFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
   const stripRef = useRef(null)
   const [ends, setEnds] = useState({ left: false, right: false })
 
@@ -21,7 +22,7 @@ export default function HomeRow({ id, title, onOpenItem, onOpenHistory, onDownlo
       .then((r) => { if (alive) setItems(r.items || []) })
       .catch(() => { if (alive) setFailed(true) })
     return () => { alive = false }
-  }, [id])
+  }, [id, attempt])
 
   const updateEnds = useCallback(() => {
     const el = stripRef.current
@@ -49,35 +50,33 @@ export default function HomeRow({ id, title, onOpenItem, onOpenHistory, onDownlo
     if (el) el.scrollBy({ left: direction * el.clientWidth * 0.9, behavior: 'smooth' })
   }
 
-  if (failed) return null
-
-  if (!items) {
-    return (
-      <section aria-label={title}>
-        <Skeleton className="h-4 w-40 mb-3 rounded-full" />
-        <div className="flex gap-3 overflow-hidden">
-          {Array.from({ length: 6 }).map((_, i) => (
-            <Skeleton key={i} className="w-[150px] shrink-0 aspect-[2/3]" />
-          ))}
-        </div>
-      </section>
-    )
-  }
-
-  if (items.length === 0) return null
+  if (items?.length === 0 && !showWhenEmpty) return null
 
   return (
     <section aria-label={title}>
       <div className="flex items-baseline gap-3 mb-2">
         <h2 className="text-sm font-semibold text-[var(--color-text)]">{title}</h2>
-        {id === 'mylist' && onSeeAll && (
+        {onSeeAll && (
           <button type="button" onClick={onSeeAll} className="text-xs text-[var(--color-muted)] hover:text-[var(--color-text)]">
             See all
           </button>
         )}
       </div>
 
-      <div className="relative group">
+      {failed ? (
+        <div className="flex items-center gap-3 text-sm text-[var(--color-muted)]">
+          <p role="status">Couldn&apos;t load {title}.</p>
+          <button type="button" className="underline" onClick={() => setAttempt((n) => n + 1)}>Retry</button>
+        </div>
+      ) : !items && (
+        <div className="flex gap-3 overflow-hidden">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <Skeleton key={i} className="w-[150px] shrink-0 aspect-[2/3]" />
+          ))}
+        </div>
+      )}
+
+      {items?.length > 0 && <div className="relative group">
         <div
           ref={stripRef}
           className="flex gap-3 overflow-x-auto scroll-smooth snap-x pt-1 pb-2 -mx-1 px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
@@ -109,7 +108,7 @@ export default function HomeRow({ id, title, onOpenItem, onOpenHistory, onDownlo
             <ChevronRight size={18} />
           </button>
         )}
-      </div>
+      </div>}
     </section>
   )
 }

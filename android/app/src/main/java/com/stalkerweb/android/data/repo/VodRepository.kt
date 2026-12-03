@@ -29,7 +29,8 @@ class VodRepository(private val apis: ApiProvider, private val links: MediaLinks
         return resp.copy(items = resp.items.map { it.copy(screenshotUrl = links.absoluteImage(it.screenshotUrl)) })
     }
 
-    suspend fun home(): List<HomeRowRef> = apis.get().getVodHome(background(true)).rows
+    suspend fun home(): List<HomeRowRef> =
+        apis.get().getVodHome(background(true)).rows.filterNot { it.id == "recentlyWatched" }
 
     suspend fun homeRow(id: String): List<HomeItem> =
         apis.get().getVodHomeRow(id, background(true)).items.map(::homePoster)

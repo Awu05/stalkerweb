@@ -11,10 +11,10 @@ import org.junit.Test
 class HomeRowsTest {
     private val order = listOf(HomeRowSetting("a", true), HomeRowSetting("b", true), HomeRowSetting("c", false))
 
-    @Test fun `has the eleven rows in order`() {
-        assertEquals(11, HomeRows.TITLES.size)
+    @Test fun `has the ten rows in order`() {
+        assertEquals(10, HomeRows.TITLES.size)
         assertEquals("Continue Watching", HomeRows.TITLES.values.first())
-        assertEquals("Recently Watched", HomeRows.TITLES.values.last())
+        assertEquals("Recently Added", HomeRows.TITLES.values.last())
     }
 
     @Test fun `moves a row, not past the ends`() {
@@ -29,10 +29,11 @@ class HomeRowsTest {
     }
 
     @Test fun `a saved order is completed with the rows it lacks`() {
-        val o = HomeRows.completeOrder(listOf(HomeRowSetting("topRated", false), HomeRowSetting("nope", true)))
+        val o = HomeRows.completeOrder(listOf(HomeRowSetting("topRated", false), HomeRowSetting("recentlyWatched", true)))
         assertEquals(HomeRowSetting("topRated", false), o.first())
-        assertEquals(11, o.size)
-        assertEquals(11, HomeRows.completeOrder(null).size)
+        assertEquals(10, o.size)
+        assertFalse(o.any { it.id == "recentlyWatched" })
+        assertEquals(10, HomeRows.completeOrder(null).size)
     }
 
     @Test fun `a watched entry opens by its link`() {

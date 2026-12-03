@@ -15,7 +15,7 @@ Trending Series, Top Rated, each row re-orderable and switchable in Settings).
   sideways. On web, Android phone and Android TV.
 - Rows: Continue Watching, My List, New Episodes, Recommended for You,
   Trending Movies, Trending Series, Recommended Anime, Trending Anime, Top
-  Rated, Recently Added, Recently Watched.
+  Rated, Recently Added.
 - Each viewer orders their rows and turns each on or off in Settings.
 - "Trending" is real: TMDB's trending lists, matched to the portal's titles.
   The owner has a TMDB API key.
@@ -71,7 +71,7 @@ VOD gets three tabs across the top: **Home | Movies | Series**.
   5 now), with arrows at each end on web.
 - **Movies / Series** are today's VOD for that kind, unchanged inside: category
   list, filters, sorting, grid. The Movies/Series switch and My List leave the
-  category panel. Recently watched and My List rows leave All (they're Home rows now).
+  category panel. The My List row leaves All (it's a Home row now).
 - **My List** is a Home row; its **See all** opens the full list (To watch and
   Completed, movies and series together), as a view with a back to Home.
 - Search on Home searches movies and series together (the saved catalogue),
@@ -101,12 +101,11 @@ where it has one, a line under the title (e.g. "S2 · E5 new").
 | Trending Anime | TMDB's most popular Japanese animation (movies and TV), matched to the portal. |
 | Top Rated | IMDb rating ≥ 7, highest first (newer first on ties), excluding finished titles. |
 | Recently Added | Newest on the portal (the portal's `added` date). |
-| Recently Watched | Today's Recently watched (history), as a row. |
 
 **Default order** (a viewer who hasn't changed it): Continue Watching, My
 List, New Episodes, Recommended for You, Trending Movies, Trending Series,
-Recommended Anime, Trending Anime, Top Rated, Recently Added, Recently
-Watched — all on. A row added in a later version joins at the end, on.
+Recommended Anime, Trending Anime, Top Rated, Recently Added — all on. A row
+added in a later version joins at the end, on.
 
 ### Recommended for You
 

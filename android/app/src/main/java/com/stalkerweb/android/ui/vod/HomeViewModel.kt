@@ -7,7 +7,9 @@ import com.stalkerweb.android.data.api.HomeRowRef
 import com.stalkerweb.android.data.repo.VodRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -41,10 +43,12 @@ class HomeViewModel(private val vod: VodRepository) : ViewModel() {
     val state: StateFlow<HomeState> = _state.asStateFlow()
 
     private var rowsJob: Job? = null
+    private var myListJob: Job? = null
     private var searchJob: Job? = null
 
     fun load() {
         rowsJob?.cancel()
+        myListJob?.cancel()
         _state.value = _state.value.copy(loading = true, error = null, rows = emptyList(), items = emptyMap())
         rowsJob = viewModelScope.launch {
             val rows = try {
@@ -57,18 +61,29 @@ class HomeViewModel(private val vod: VodRepository) : ViewModel() {
             }
             _state.value = _state.value.copy(loading = false, rows = rows, items = rows.associate { it.id to RowLoad.Loading })
             for (row in rows) {
-                launch {
-                    val result = try {
-                        RowLoad.Loaded(vod.homeRow(row.id))
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        RowLoad.Failed
-                    }
-                    _state.value = _state.value.copy(items = _state.value.items + (row.id to result))
-                }
+                if (row.id == "mylist") refreshMyList()
+                else launch { loadRow(row.id) }
             }
         }
+    }
+
+    fun refreshMyList() {
+        if (_state.value.rows.none { it.id == "mylist" }) return
+        myListJob?.cancel()
+        _state.value = _state.value.copy(items = _state.value.items + ("mylist" to RowLoad.Loading))
+        myListJob = viewModelScope.launch { loadRow("mylist") }
+    }
+
+    private suspend fun loadRow(id: String) {
+        val result = try {
+            RowLoad.Loaded(vod.homeRow(id))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            RowLoad.Failed
+        }
+        currentCoroutineContext().ensureActive()
+        _state.value = _state.value.copy(items = _state.value.items + (id to result))
     }
 
     fun onOpen() {
@@ -78,6 +93,7 @@ class HomeViewModel(private val vod: VodRepository) : ViewModel() {
 
     fun cancelLoads() {
         rowsJob?.cancel()
+        myListJob?.cancel()
         searchJob?.cancel()
     }
 

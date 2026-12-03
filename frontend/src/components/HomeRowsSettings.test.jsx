@@ -30,13 +30,13 @@ const btn = (label) => host.querySelector(`[aria-label="${label}"]`)
 describe('HomeRowsSettings', () => {
   it('moves a row up and saves the new order', async () => {
     await mount()
-    // The saved two rows are completed with the other nine, in the default order.
-    expect(host.querySelectorAll('li').length).toBe(11)
+    // The saved two rows are completed with the other eight, in the default order.
+    expect(host.querySelectorAll('li').length).toBe(10)
     await act(async () => { btn('Move My List up').click() })
     const order = saveMyFilters.mock.calls[0][0].homeRows
     expect(order[0]).toEqual({ id: 'mylist', on: true })
     expect(order[1]).toEqual({ id: 'continue', on: true })
-    expect(order).toHaveLength(11)
+    expect(order).toHaveLength(10)
   })
 
   it('keeps queued edits attached to the viewer who made them', async () => {

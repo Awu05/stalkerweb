@@ -58,13 +58,15 @@ import com.stalkerweb.android.ui.utils.rememberIsTV
  * VOD Home: the viewer's rows, each loaded on its own so a slow row never holds
  * up the rest, and Home's search - the same page as the web's
  * components/vodHome/HomeView.jsx. A title opens by its player link when it
- * carries one (Continue Watching, Recently Watched), as a normal title
+ * carries one (Continue Watching), as a normal title
  * otherwise. My List's "See all" opens the page's My List view, passed in whole
  * so this file needn't know the library's grid, with a Home button back.
  */
 @Composable
 fun HomeScreen(
     state: HomeState,
+    hasMyList: Boolean,
+    savingMyList: Boolean,
     onOpen: (HomeItem) -> Unit,
     onSearch: (String) -> Unit,
     onLoad: () -> Unit,
@@ -75,7 +77,9 @@ fun HomeScreen(
     var view by rememberSaveable { mutableStateOf("rows") }
 
     // The first tile of the first row that arrives: where a remote starts.
-    val firstLoaded = state.rows.firstOrNull { (state.items[it.id] as? RowLoad.Loaded)?.items?.isNotEmpty() == true }
+    val firstLoaded = state.rows.firstOrNull {
+        (it.id != "mylist" || !savingMyList) && (state.items[it.id] as? RowLoad.Loaded)?.items?.isNotEmpty() == true
+    }
     val firstFocus = remember { FocusRequester() }
     var focusDone by remember { mutableStateOf(false) }
     LaunchedEffect(firstLoaded?.id) {
@@ -91,13 +95,8 @@ fun HomeScreen(
                 state.search,
                 { q -> view = "rows"; onSearch(q) },
                 "Search.",
-                Modifier.weight(1f),
+                Modifier.fillMaxWidth(),
             )
-            if (state.search.trim().length < 2 && view == "rows") {
-                TextButton(onClick = { view = "mylist" }, modifier = Modifier.tvFocus(RoundedCornerShape(8.dp))) {
-                    Text("My List")
-                }
-            }
         }
         val q = state.search.trim()
         val error = state.error
@@ -136,7 +135,7 @@ fun HomeScreen(
                     TextButton(onClick = onLoad) { Text("Retry") }
                 }
                 state.rows.isEmpty() -> EmptyState(Icons.Default.Movie, "No Home rows are enabled.")
-                else -> HomeRowsList(state, tileWidth, firstLoaded?.id, firstFocus, onOpen, onLoad) { view = "mylist" }
+                else -> HomeRowsList(state, hasMyList, savingMyList, tileWidth, firstLoaded?.id, firstFocus, onOpen, onLoad) { view = "mylist" }
             }
         }
     }
@@ -146,6 +145,8 @@ fun HomeScreen(
 @Composable
 private fun HomeRowsList(
     state: HomeState,
+    hasMyList: Boolean,
+    savingMyList: Boolean,
     tileWidth: Dp,
     firstRowId: String?,
     firstFocus: FocusRequester,
@@ -159,9 +160,10 @@ private fun HomeRowsList(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         items(state.rows, key = { it.id }) { row ->
-            when (val load = state.items[row.id] ?: RowLoad.Loading) {
+            val load = if (row.id == "mylist" && savingMyList) RowLoad.Loading else state.items[row.id] ?: RowLoad.Loading
+            when (load) {
                 RowLoad.Loading -> HomeRowLoading(row.title, tileWidth)
-                is RowLoad.Loaded -> if (load.items.isNotEmpty()) {
+                is RowLoad.Loaded -> if (load.items.isNotEmpty() || (row.id == "mylist" && hasMyList)) {
                     HomeRowContent(
                         row, load.items, tileWidth, onOpen,
                         firstFocus = if (row.id == firstRowId) firstFocus else null,
@@ -202,6 +204,7 @@ private fun HomeRowContent(
                 }
             }
         }
+        if (entries.isEmpty()) return@Column
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
@@ -216,7 +219,6 @@ private fun HomeRowContent(
                     modifier = Modifier.width(tileWidth)
                         .then(if (index == 0 && firstFocus != null) Modifier.focusRequester(firstFocus) else Modifier),
                     progress = item.progress?.toFloat(),
-                    watched = item.finished,
                 )
             }
         }
@@ -277,7 +279,6 @@ private fun SearchResults(results: List<HomeItem>?, columns: Int, onOpen: (HomeI
                     isHD = item.isHD,
                     onClick = { onOpen(item) },
                     progress = item.progress?.toFloat(),
-                    watched = item.finished,
                 )
             }
         }

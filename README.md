@@ -129,11 +129,10 @@ Known limits:
 
 The VOD page opens on a **Home** tab: Continue Watching, My List, New Episodes,
 Recommended for You, Trending Movies, Trending Series, Recommended Anime,
-Trending Anime, Top Rated, Recently Added and Recently Watched. Each row loads
-on its own, so a slow one (TMDB, New Episodes) never holds the others. The
-**Movies** and **Series** tabs keep the category browser, search, sort and
-filters. Open **My List** from Home to manage saved and completed titles even
-when the My List row is turned off.
+Trending Anime, Top Rated, and Recently Added. Each row loads on its own, so a
+slow one (TMDB, New Episodes) never holds the others. The **Movies** and
+**Series** tabs keep the category browser, search, sort and filters. Choose
+**See all** in Home’s **My List** row to manage saved and completed titles.
 
 Each viewer chooses which rows they see and their order in **Settings →
 Viewers → My VOD home**; the phone and TV apps have the same card.

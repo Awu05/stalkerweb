@@ -12,8 +12,8 @@ private const val SMALLEST_DP = 90
  * On a TV a poster follows the screen's height (about 540 dp on any TV,
  * however wide). Elsewhere it's 140 dp, smaller when the grid is too short for
  * a whole poster and its title (a phone on its side). The grid's columns are
- * stretched to fill its width; the Recently watched and My List rows use the
- * same width on a TV, so the rows and the grid line up, and at most 150 dp elsewhere.
+ * stretched to fill its width; the My List row uses the same width on a TV, so
+ * the row and the grid line up, and at most 150 dp elsewhere.
  */
 fun posterSizesFor(isTv: Boolean, screenHeightDp: Int, gridWidthDp: Int, gridHeightDp: Int): PosterSizes {
     val fit = ((gridHeightDp - TITLE_DP) * 2 / 3).coerceAtLeast(SMALLEST_DP)

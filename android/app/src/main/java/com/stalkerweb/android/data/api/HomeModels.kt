@@ -35,10 +35,9 @@ data class HomeItem(
     val added: String = "",
     /** The line under the title: the episode ("S2 - E5"), or the row's own words. */
     val line: String? = null,
-    /** A player link (Continue Watching, Recently Watched): the title opens by it. */
+    /** A player link (Continue Watching): the title opens by it. */
     val params: String? = null,
     val progress: Double? = null,
-    val finished: Boolean = false,
 ) {
     fun toVodItem() = VodItem(
         id = id, name = name, description = description, year = year, durationMin = durationMin, isHD = isHD,

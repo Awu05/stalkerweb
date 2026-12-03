@@ -130,7 +130,7 @@ class VodManager {
     const categories = cats
       .filter(c => c.id && c.title)
       .map(c => ({ id: String(c.id), title: String(c.title), alias: c.alias || '' }));
-    if (!this._closed && categories.length) this.store?.rememberCategoryTitles?.(type, categories);
+    if (!this._closed) this.store?.rememberCategories?.(type, categories);
     return categories;
   }
 
