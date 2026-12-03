@@ -7,11 +7,19 @@ const other = { id: 'p2', name: 'Backup', portal: 'http://tv.example.com:8080/c'
 
 describe('connectionLabel', () => {
   it('names the connection by the saved profile for this portal and MAC', () => {
-    expect(connectionLabel(status, [other, home])).toEqual({ name: 'Home IPTV', host: 'tv.example.com:8080' })
+    expect(connectionLabel(status, [other, home])).toMatchObject({ name: 'Home IPTV', host: 'tv.example.com:8080', profileId: 'p1' })
   })
 
   it('falls back to the portal address when no profile matches', () => {
-    expect(connectionLabel(status, [])).toEqual({ name: 'tv.example.com:8080', host: 'tv.example.com:8080' })
+    expect(connectionLabel(status, [])).toEqual({ name: 'tv.example.com:8080', host: 'tv.example.com:8080', profileId: null, sessionId: null })
+  })
+
+  it('binds duplicate cards to the profile and session named by the server', () => {
+    const copy = { ...home, id: 'copy', name: 'Home IPTV Copy' }
+    expect(connectionLabel(status, [home, copy]).profileId).toBeNull()
+    expect(connectionLabel({ ...status, profileId: 'copy', sessionId: 'new-session' }, [home, copy]))
+      .toMatchObject({ name: copy.name, profileId: 'copy', sessionId: 'new-session' })
+    expect(connectionLabel({ ...status, profileId: 'removed' }, [home, copy]).profileId).toBeNull()
   })
 
   it('is nothing while disconnected', () => {
@@ -47,7 +55,7 @@ describe('connectionBadge', () => {
 
 describe('connectionLabel while asleep', () => {
   it('names the portal it will reconnect to', () => {
-    expect(connectionLabel({ ...status, connected: false, asleep: true }, [home])).toEqual({ name: 'Home IPTV', host: 'tv.example.com:8080' })
+    expect(connectionLabel({ ...status, connected: false, asleep: true }, [home])).toMatchObject({ name: 'Home IPTV', host: 'tv.example.com:8080', profileId: 'p1', sessionId: null })
   })
 })
 

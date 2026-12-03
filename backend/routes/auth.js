@@ -18,12 +18,14 @@ const path = require('path');
 const { validateHeaderValue } = require('node:http');
 const { createIdentity, FINGERPRINT_FIELDS } = require('../stalker/identity');
 const { describeDevice } = require('../stalker/deviceProfile');
+const { portalDump } = require('../stalker/portalDump');
 const CacheManager = require('../cache/CacheManager');
 const log = require('../logger');
 const rateLimit = require('express-rate-limit');
 const { connectRules } = require('../middleware/validate');
 const { dropSession } = require('../lib/portalSession');
 const TAG = 'auth';
+const PORTAL_DUMP_TIMEOUT_MS = 25_000;
 
 // Rate limiters
 const connectLimiter = rateLimit({
@@ -74,6 +76,7 @@ function lastGoodFrom(body) {
   const kept = {};
   for (const key of CONNECTION_FIELDS) if (body[key] !== undefined) kept[key] = body[key];
   kept.portal = normalizePortal(body.portal);
+  if (typeof body.profile_id === 'string' && body.profile_id) kept.profile_id = body.profile_id;
   return kept;
 }
 
@@ -86,6 +89,7 @@ function isLastGood(portal, mac, good) {
 module.exports = function authModule(appState, config, { connectOnce } = {}) {
   const router = express.Router();
   const cache = new CacheManager(config.dataDir);
+  const activeDumps = new WeakSet();
 
   // ── Shared connect logic ───────────────────────────────────────────────────
   async function connectPortalOnce(body, fingerprint) {
@@ -279,7 +283,9 @@ module.exports = function authModule(appState, config, { connectOnce } = {}) {
       // Read after the cancel check, nothing awaited in between: a Disconnect can't land in the middle.
       const saved = cache.load() || {};
       delete saved.user_disconnected;
-      cache.save({ ...saved, last_good: lastGoodFrom(body) });
+      const lastGood = lastGoodFrom(body);
+      cache.save({ ...saved, last_good: lastGood });
+      if (appState.sessionManager) appState.sessionManager.profileId = lastGood.profile_id ?? null;
       appState.asleep = false;
       appState.wakeError = null;
       appState.wakeRetryAt = 0;
@@ -325,6 +331,44 @@ module.exports = function authModule(appState, config, { connectOnce } = {}) {
     }));
   });
 
+  // GET /api/auth/portal-dump?session=<sessionId>&redact=0
+  router.get('/portal-dump', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const { sessionManager, channelManager } = appState;
+    if (!sessionManager?.isAuthenticated()) {
+      return res.status(409).json({ error: 'Connect to the portal first.' });
+    }
+    const changed = () => res.status(409).json({ error: 'The portal connection changed. Try again from the active connection.' });
+    if (!sessionManager.sessionId || req.query.session !== sessionManager.sessionId) return changed();
+    if (activeDumps.has(sessionManager)) {
+      return res.status(409).json({ error: 'A portal dump is already in progress.' });
+    }
+
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    const sessionSignal = sessionManager.lifetime.signal;
+    const deadline = setTimeout(cancel, PORTAL_DUMP_TIMEOUT_MS);
+    activeDumps.add(sessionManager);
+    sessionSignal.addEventListener('abort', cancel, { once: true });
+    res.once('close', cancel);
+    try {
+      const dump = await portalDump({ sessionManager, channelManager }, {
+        redacted: req.query.redact !== '0',
+        signal: controller.signal,
+      });
+      if (res.destroyed) return;
+      if (appState.sessionManager !== sessionManager || !sessionManager.isAuthenticated()) return changed();
+      res.json(dump);
+    } catch {
+      if (!res.destroyed) res.status(502).json({ error: 'Could not build the portal dump.' });
+    } finally {
+      clearTimeout(deadline);
+      res.off('close', cancel);
+      sessionSignal.removeEventListener('abort', cancel);
+      activeDumps.delete(sessionManager);
+    }
+  });
+
   // ── GET /api/auth/status ───────────────────────────────────────────────────
   // asleep: the idle timeout dropped the session — the next real use (a data
   // request through the session guard) reconnects to the last portal that
@@ -343,6 +387,8 @@ module.exports = function authModule(appState, config, { connectOnce } = {}) {
       version: process.env.APP_VERSION || 'dev',
       portal: shown?.portal || null,
       mac: shown?.mac || null,
+      sessionId: connected ? appState.sessionManager.sessionId ?? null : null,
+      profileId: connected ? appState.sessionManager.profileId : asleep ? shown?.profile_id ?? null : null,
       profile: connected ? appState.sessionManager.getProfile() : null,
       token: connected ? appState.identity?.token : null,
       device: describeDevice(connected ? appState.sessionManager.identity : asleep ? shown : null),

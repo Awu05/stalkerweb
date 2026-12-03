@@ -14,7 +14,7 @@ import { cn } from '@/lib/utils'
 import { copyText } from '@/lib/clipboard'
 import { normalizeMac, DEVICE_ID_SOURCES, deviceIdFrom, deviceIdSourceOf } from '@/lib/macDeviceId'
 import {
-  connect, getDeviceDefaults, disconnect, getConfig, saveConfig, getStatus, getSettings, saveSettings,
+  connect, getDeviceDefaults, getPortalDump, disconnect, getConfig, saveConfig, getStatus, getSettings, saveSettings,
   getLogos, addLogoOverride, deleteLogoOverride, refreshLogosDb,
   downloadStbEmuBackup, getChannels, getLogoMap, getProxiedLogoUrl,
   getLogoStripWords, addLogoStripWord, deleteLogoStripWord,
@@ -22,7 +22,7 @@ import {
 import { invalidateChannelCache } from '../lib/channelCache'
 import { invalidateFavoritesCache } from '../lib/useFavorites'
 import { useApp } from '@/lib/appContext'
-import { portalUsable, connectionActions } from '@/lib/connection'
+import { connectionActions } from '@/lib/connection'
 import {
   fetchProfiles, createProfile, updateProfile, deleteProfile,
   normalizePortal, DEFAULT_FORM, FINGERPRINT_FIELDS,
@@ -569,7 +569,7 @@ function StbImportPicker({ candidates, onImport, onClose }) {
 // ── Profile card ──────────────────────────────────────────────────────────────
 
 // badge: the current connection's (lib/connection.js connectionBadge) — asleep, or why its reconnect failed.
-function ProfileCard({ profile, isConnected, badge, onConnect, onEdit, onDuplicate, onDelete, connecting }) {
+function ProfileCard({ profile, isConnected, badge, onConnect, onEdit, onDuplicate, onDelete, onDump, canDump, dumping, connecting }) {
   const label = profile.name || new URL(profile.portal).hostname || profile.portal
   const busy  = connecting === profile.id
 
@@ -621,6 +621,24 @@ function ProfileCard({ profile, isConnected, badge, onConnect, onEdit, onDuplica
           </Button>
         )}
         <button
+          onClick={() => onDump(profile)}
+          disabled={!canDump}
+          className="h-8 w-8 flex items-center justify-center rounded-[var(--radius-sm)] text-[var(--color-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-2)] transition-colors disabled:opacity-40 disabled:pointer-events-none"
+          title={badge?.tone === 'ok' ? 'Portal dump: download what the portal tells this device' : 'Portal dump: connect first'}
+          aria-label="Portal dump"
+        >
+          {dumping ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
+        </button>
+        <button
+          onClick={() => onDump(profile, false)}
+          disabled={!canDump}
+          className="h-8 w-8 flex items-center justify-center rounded-[var(--radius-sm)] text-[var(--color-muted)] hover:text-[var(--color-live)] hover:bg-[var(--color-surface-2)] transition-colors disabled:opacity-40 disabled:pointer-events-none"
+          title={badge?.tone === 'ok' ? 'Full portal dump: nothing redacted — passwords and tokens included' : 'Full portal dump: connect first'}
+          aria-label="Full portal dump, nothing redacted"
+        >
+          <KeyRound size={13} />
+        </button>
+        <button
           onClick={() => onEdit(profile)}
           className="h-8 w-8 flex items-center justify-center rounded-[var(--radius-sm)] text-[var(--color-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-2)] transition-colors"
           title="Edit"
@@ -662,7 +680,7 @@ export default function SetupPage() {
   const [sheet, setSheet]           = useState(null)   // null | {} (new) | { id,... } (edit)
   const [connecting, setConnecting] = useState(null)   // profile id being connected
   const [notice, setNotice]         = useState(null)
-  const [connectedPortal, setConnectedPortal] = useState(null) // {portal, mac} from status
+  const [dumpingId, setDumpingId] = useState(null)
   const [initLoading, setInitLoading] = useState(true)
 
   // ── App preferences / logos / genres / stbemu state ─────────────────────────
@@ -726,11 +744,6 @@ export default function SetupPage() {
       let profileList = serverProfiles
 
       if (sw?.stripWords) setStripWords(sw.stripWords)
-      // Track which portal is currently connected (asleep: the one the next use reconnects to)
-      if (portalUsable(status) && status?.portal && status?.mac) {
-        setConnectedPortal({ portal: status.portal, mac: status.mac })
-      }
-
       // Import backend-saved single-config (config.json) as a profile if it
       // doesn't already exist — a leftover path from before multi-profile
       // support existed, kept so a very old install's connection isn't lost.
@@ -742,6 +755,7 @@ export default function SetupPage() {
             profileList = [imported, ...profileList]
             if (status?.connected && status?.portal === cfg.portal && status?.mac === cfg.mac) {
               await setActiveProfile(imported.id)
+              refreshConnection?.()
             }
           } catch { /* best effort */ }
         } else if (status?.connected && status?.portal === cfg.portal && status?.mac === cfg.mac && !getActiveProfileId()) {
@@ -770,7 +784,7 @@ export default function SetupPage() {
       if (logos) { setLogoOverrides(logos.overrides || {}); setLogoStats(logos.stats || null) }
       setInitLoading(false)
     })()
-  }, [])
+  }, [refreshConnection])
 
   // The channels without a logo — only while really connected: opening
   // Settings never wakes an asleep server.
@@ -846,9 +860,8 @@ export default function SetupPage() {
     setConnecting(profile.id)
     setNotice(null)
     try {
-      await connect(profile)
+      await connect({ ...profile, profile_id: profile.id })
       setConnected(true)
-      setConnectedPortal({ portal: profile.portal, mac: profile.mac })
 
       // Discard any channel list / favorites cached from a previously
       // connected portal, so pages re-fetch this portal's data instead of
@@ -870,11 +883,41 @@ export default function SetupPage() {
     }
   }
 
+  async function handleDump(profile, redacted = true) {
+    const sessionId = connection?.sessionId
+    if (!portalLive || !sessionId || connection.profileId !== profile.id || connecting || dumpingId) return
+    setDumpingId(profile.id)
+    setNotice(null)
+    try {
+      const dump = await getPortalDump({ redacted, sessionId })
+      const blob = new Blob([JSON.stringify(dump, null, 2)], { type: 'application/json' })
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(blob)
+      a.download = `portal-dump-${(profile.name || 'connection').replace(/[^\w.-]+/g, '-')}${redacted ? '' : '-FULL'}.json`
+      a.click()
+      setTimeout(() => URL.revokeObjectURL(a.href), 0)
+      const { channels, genres, channelsInUnlistedGenres } = dump.summary
+      const counts = [
+        channels == null ? 'channel count unavailable' : `${channels} channels`,
+        genres == null ? 'genre count unavailable' : `${genres} genres`,
+        channelsInUnlistedGenres == null
+          ? 'genre comparison unavailable'
+          : `${channelsInUnlistedGenres.length} channel genres missing from the portal list`,
+      ]
+      const label = redacted ? 'redacted portal dump' : 'full portal dump with private account data'
+      setNotice({ type: 'success', msg: `Saved the ${label}. ${counts.join(', ')}.` })
+    } catch (err) {
+      if (err.status === 409) refreshConnection?.()
+      setNotice({ type: 'error', msg: err.message })
+    } finally {
+      setDumpingId(null)
+    }
+  }
+
   async function handleDisconnect() {
     try {
       await disconnect()
       setConnected(false)
-      setConnectedPortal(null)
       await setActiveProfile(null).catch(() => {})
       refreshConnection?.()
       setLastPingAt(null)
@@ -884,11 +927,6 @@ export default function SetupPage() {
     } catch (err) {
       setNotice({ type: 'error', msg: err.message })
     }
-  }
-
-  function isConnectedProfile(p) {
-    return connected && connectedPortal &&
-      p.portal === connectedPortal.portal && p.mac === connectedPortal.mac
   }
 
   // ── Strip word handlers ───────────────────────────────────────────────────
@@ -1171,12 +1209,15 @@ export default function SetupPage() {
             <ProfileCard
               key={p.id}
               profile={p}
-              isConnected={isConnectedProfile(p)}
-              badge={isConnectedProfile(p) ? badge : null}
+              isConnected={connected && connection?.profileId === p.id}
+              badge={connection?.profileId === p.id ? badge : null}
               onConnect={handleConnect}
               onEdit={prof => setSheet(prof)}
               onDuplicate={handleDuplicateProfile}
               onDelete={handleDeleteProfile}
+              onDump={handleDump}
+              canDump={portalLive && !!connection?.sessionId && connection.profileId === p.id && !connecting && !dumpingId}
+              dumping={dumpingId === p.id}
               connecting={connecting}
             />
           ))}

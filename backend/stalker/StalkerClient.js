@@ -348,7 +348,8 @@ class StalkerClient {
 
   // ── Core HTTP call ─────────────────────────────────────────────────────────
   // Mirrors SAPI::StalkerCall()
-  async _stalkerCall(queryParams, isHandshake = false) {
+  async _stalkerCall(queryParams, isHandshake = false, { signal, timeout = this.timeout } = {}) {
+    signal?.throwIfAborted();
     const headers = this._buildHeaders(isHandshake);
 
     // JsHttpRequest=1-xml is required on all calls so the portal returns JSON
@@ -370,7 +371,8 @@ class StalkerClient {
         try {
           const response = await this.http.get(tryUrl, {
             headers,
-            timeout: this.timeout,
+            timeout,
+            signal,
             validateStatus: (status) => status < 500 // Accept 404 so we can inspect it
           });
 
@@ -417,7 +419,8 @@ class StalkerClient {
       try {
         response = await this.http.get(url, {
           headers,
-          timeout: this.timeout,
+          timeout,
+          signal,
           validateStatus: (s) => s < 500,
         });
       } catch (err) {
@@ -432,6 +435,7 @@ class StalkerClient {
       if (response.status >= 400) {
         throw new StalkerError('API', `HTTP ${response.status}`);
       }
+      signal?.throwIfAborted();
       const parsed = this._parseResponse(response.data);
       this._maybeUpdateToken(parsed?.js);
       return parsed;

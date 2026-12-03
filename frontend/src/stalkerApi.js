@@ -72,6 +72,8 @@ export const accessLogout    = () => _post('/access/logout', {})
 
 // ── Auth ──────────────────────────────────────────────────────────────────
 export const connect = (body) => _post('/auth/connect', body)
+export const getPortalDump = ({ sessionId, redacted = true }) =>
+  _get(`/auth/portal-dump?session=${encodeURIComponent(sessionId)}${redacted ? '' : '&redact=0'}`)
 export const getDeviceDefaults = ({ mac = '', serial_number = '' } = {}) =>
   _get(`/auth/device-defaults?mac=${encodeURIComponent(mac)}&serial_number=${encodeURIComponent(serial_number)}`)
 export async function disconnect() {

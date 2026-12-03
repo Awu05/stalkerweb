@@ -280,6 +280,7 @@ data class PortalConnectRequest(
     @param:Json(name = "prehash") val prehash: String = "",
     @param:Json(name = "hw_version_2") val hwVersion2: String = "",
     @param:Json(name = "metrics_random") val metricsRandom: String = "",
+    @param:Json(name = "profile_id") val profileId: String? = null,
 )
 
 @JsonClass(generateAdapter = false)
