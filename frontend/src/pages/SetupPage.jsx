@@ -14,7 +14,7 @@ import { cn } from '@/lib/utils'
 import { copyText } from '@/lib/clipboard'
 import { normalizeMac, DEVICE_ID_SOURCES, deviceIdFrom, deviceIdSourceOf } from '@/lib/macDeviceId'
 import {
-  connect, disconnect, getConfig, saveConfig, getStatus, getSettings, saveSettings,
+  connect, getDeviceDefaults, disconnect, getConfig, saveConfig, getStatus, getSettings, saveSettings,
   getLogos, addLogoOverride, deleteLogoOverride, refreshLogosDb,
   downloadStbEmuBackup, getChannels, getLogoMap, getProxiedLogoUrl,
   getLogoStripWords, addLogoStripWord, deleteLogoStripWord,
@@ -25,7 +25,7 @@ import { useApp } from '@/lib/appContext'
 import { portalUsable, connectionActions } from '@/lib/connection'
 import {
   fetchProfiles, createProfile, updateProfile, deleteProfile,
-  normalizePortal, DEFAULT_FORM,
+  normalizePortal, DEFAULT_FORM, FINGERPRINT_FIELDS,
   setActiveProfile, getActiveProfileId,
 } from '@/lib/profiles'
 import ViewersCard from '@/components/ViewersCard'
@@ -221,6 +221,10 @@ function ProfileSheet({ initial, onSave, onClose }) {
   // The blanks the server fills in anyway, shown as it does (lib/profileRequired.js).
   const [form, setForm]       = useState(() => prepareForm({ ...DEFAULT_FORM, ...initial }))
   const [showAdv, setShowAdv] = useState(false)
+  // The custom-device fields stay folded away until asked for — or until the profile already has a value in one.
+  const [fillingFp, setFillingFp] = useState(false)
+  const [fpError, setFpError] = useState('')
+  const [showFp, setShowFp] = useState(() => FINGERPRINT_FIELDS.some((f) => !!String(initial?.[f] ?? '').trim()))
 
   const set     = k => e => setForm(f => ({ ...f, [k]: e.target.value }))
   const setBool = k => v => setForm(f => ({ ...f, [k]: v }))
@@ -403,26 +407,56 @@ function ProfileSheet({ initial, onSave, onClose }) {
 
               {/* Real-box fingerprint — blank sends the MAG250 defaults */}
               <div className="pt-1 border-t border-[var(--color-border)] space-y-3">
-                <p className="text-xs text-[var(--color-muted)]">
-                  Device fingerprint for a non-MAG250 box. Leave fields blank to use the MAG250 defaults.
-                </p>
-                {[
-                  ['user_agent', 'User-Agent', 'Mozilla/5.0 (...)'],
-                  ['x_user_agent', 'X-User-Agent', 'Model: PI+; Link: Ethernet'],
-                  ['stb_ver', 'Version string (ver)', 'ImageDescription: …; PORTAL version: …'],
-                  ['stb_type', 'STB type / model', 'π+'],
-                  ['hw_version', 'HW version', '1.00.00'],
-                  ['image_version', 'Image version', ''],
-                  ['hw_version_2', 'HW version 2', ''],
-                  ['prehash', 'Prehash', ''],
-                  ['adid', 'Ad ID', ''],
-                  ['metrics_random', 'Metrics random', ''],
-                ].map(([key, label, ph]) => (
-                  <Field key={key} label={label} id={`prof-fp-${key}`}>
-                    <Input id={`prof-fp-${key}`} placeholder={ph} value={form[key] || ''}
-                      onChange={set(key)} className="font-mono text-xs" />
-                  </Field>
-                ))}
+                {!showFp ? (
+                  <Button type="button" variant="outline" onClick={() => setShowFp(true)} className="h-9 px-3 text-xs gap-1.5">
+                    <Plus size={13} /> Use a device that isn't listed
+                  </Button>
+                ) : (
+                  <>
+                    <p className="text-xs text-[var(--color-muted)]">
+                      Device fingerprint for a non-MAG250 box. Leave fields blank to use the MAG250 defaults.
+                    </p>
+                    {[
+                      ['user_agent', 'User-Agent', 'Mozilla/5.0 (...)'],
+                      ['x_user_agent', 'X-User-Agent', 'Model: PI+; Link: Ethernet'],
+                      ['stb_ver', 'Version string (ver)', 'ImageDescription: …; PORTAL version: …'],
+                      ['stb_type', 'STB type / model', 'π+'],
+                      ['hw_version', 'HW version', '1.00.00'],
+                      ['image_version', 'Image version', ''],
+                      ['hw_version_2', 'HW version 2', ''],
+                      ['prehash', 'Prehash', ''],
+                      ['adid', 'Ad ID', ''],
+                      ['metrics_random', 'Metrics random', ''],
+                    ].map(([key, label, ph]) => (
+                      <Field key={key} label={label} id={`prof-fp-${key}`}>
+                        <Input id={`prof-fp-${key}`} placeholder={ph} value={form[key] || ''}
+                          onChange={set(key)} className="font-mono text-xs" />
+                      </Field>
+                    ))}
+                    {/* Puts the MAG250 values the app sends by default into the empty fields, to read and edit. */}
+                    <Button type="button" variant="outline" disabled={fillingFp} className="h-9 px-3 text-xs gap-1.5"
+                      onClick={async () => {
+                        setFillingFp(true); setFpError('')
+                        try {
+                          const d = await getDeviceDefaults({ mac: form.mac, serial_number: form.serial_number })
+                          // Only the empty fields: what's already typed stays.
+                          setForm((f) => ({ ...f, ...Object.fromEntries(FINGERPRINT_FIELDS.filter((k) => !String(f[k] ?? '').trim()).map((k) => [k, d[k] || ''])) }))
+                        } catch (err) { setFpError(err.message || 'Could not load the defaults.') }
+                        finally { setFillingFp(false) }
+                      }}>
+                      {fillingFp ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />} Fill with defaults
+                    </Button>
+                    {fpError && <p className="text-xs text-[var(--color-live)]" role="alert">{fpError}</p>}
+                    {/* Clears every value and folds the section away, back to the MAG250 defaults. */}
+                    <Button type="button" variant="outline" className="h-9 px-3 text-xs"
+                      onClick={() => {
+                        setForm((f) => ({ ...f, ...Object.fromEntries(FINGERPRINT_FIELDS.map((k) => [k, ''])) }))
+                        setShowFp(false)
+                      }}>
+                      Remove custom device
+                    </Button>
+                  </>
+                )}
               </div>
             </div>
           )}
@@ -798,6 +832,8 @@ export default function SetupPage() {
       // Mark this profile active. Channel filters belong to the viewer, not
       // the portal profile, so they stay as they are.
       await setActiveProfile(profile.id).catch(() => {})
+      // The Device Profile card shows this connection's device, not the last one's.
+      getStatus().then((st) => { if (st?.device) setDeviceProfile(st.device) }).catch(() => {})
 
       setNotice({ type: 'success', msg: `Connected to ${profile.name || profile.portal}` })
       setTimeout(() => navigate('/channels', { replace: true }), 900)
