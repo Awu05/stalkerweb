@@ -227,6 +227,7 @@ export const setWatchedEpisode     = (key, watched)  => _put(`/vod/watch/episode
 export const getVodCacheStatus = () => _get('/vod/cache', { background: true })
 export const refreshVodCache   = () => _post('/vod/cache/refresh', {})
 export const retryVodCache     = () => _post('/vod/cache/retry', {})
+export const cancelVodCache    = () => _post('/vod/cache/cancel', {})
 
 // VOD Home: the viewer's rows, one row's items, a Home search, and whether
 // TMDB is set up (backend routes/vodHome.js).

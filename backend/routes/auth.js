@@ -55,10 +55,12 @@ function normalizePortal(url) {
 // profiles' — never logged, never sent back).
 const CONNECTION_FIELDS = ['portal', 'mac', 'timezone', 'lang', 'login', 'password',
   'serial_number', 'device_id', 'device_id2', 'send_device_id', 'send_device_id2',
-  'signature', 'portal_signature', 'connection_timeout', ...FINGERPRINT_FIELDS];
+  'signature', 'portal_signature', 'connection_timeout', 'custom_device', ...FINGERPRINT_FIELDS];
 
 function fingerprintFrom(body) {
   const fingerprint = Object.fromEntries(FINGERPRINT_FIELDS.map((key) => [key, String(body[key] || '').trim()]));
+  // A device that isn't listed sends its blank fields blank, not as the MAG250's (StalkerClient._fp).
+  fingerprint.custom_device = body.custom_device === true || body.custom_device === 'true';
   for (const [header, value] of [
     ['User-Agent', fingerprint.user_agent],
     ['X-User-Agent', fingerprint.x_user_agent],

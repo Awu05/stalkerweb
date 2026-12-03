@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
-import { RefreshCw, RotateCcw } from 'lucide-react'
+import { RefreshCw, RotateCcw, Square } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { getVodCacheStatus, refreshVodCache, retryVodCache } from '@/stalkerApi'
+import { getVodCacheStatus, refreshVodCache, retryVodCache, cancelVodCache } from '@/stalkerApi'
 import { vodCacheError, vodCacheFailed, vodCacheLine } from '@/lib/vodCache'
 
 // Settings → Connection → Movies, series & channels: the server's saved lists,
@@ -44,6 +44,12 @@ export default function VodCacheCard() {
         <Button type="button" variant="outline" onClick={() => run(refreshVodCache, 'refresh')} disabled={!status || status.running}>
           <RefreshCw size={14} className={status?.running && status.mode !== 'retry' ? 'animate-spin' : ''} /> Refresh now
         </Button>
+        {/* Stops after the list being read; lists already read stay saved. */}
+        {status?.running && (
+          <Button type="button" variant="outline" onClick={() => run(cancelVodCache, 'cancel')} disabled={status.cancelling}>
+            <Square size={14} /> {status.cancelling ? 'Stopping after this list…' : 'Cancel'}
+          </Button>
+        )}
         {failedCount > 0 && (
           <Button type="button" variant="outline" onClick={() => run(retryVodCache, 'retry')} disabled={status.running}>
             <RotateCcw size={14} className={status.running && status.mode === 'retry' ? 'animate-spin' : ''} /> Retry failed ({failedCount})

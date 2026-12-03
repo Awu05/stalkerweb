@@ -29,11 +29,13 @@ const DEVICE_PROFILE = {
 // Apply the connection's fingerprint overrides to the display defaults.
 function describeDevice(source) {
   if (!source) return DEVICE_PROFILE;
-  const pick = (v, fallback) => (typeof v === 'string' && v.trim()) || fallback;
+  // A custom device shows what it sends, a blank one blank; any other, the MAG250 default.
+  const custom = source.custom_device === true;
+  const pick = (v, fallback) => (typeof v === 'string' && v.trim()) || (custom ? '' : fallback);
   const version = pick(source.stb_ver, '');
   return {
     ...DEVICE_PROFILE,
-    ...(version ? parseVersionString(version) : {}),
+    ...(custom || version ? parseVersionString(version) : {}),
     stb_type:      pick(source.stb_type, DEVICE_PROFILE.stb_type),
     hw_version:    pick(source.hw_version, DEVICE_PROFILE.hw_version),
     image_version: pick(source.image_version, DEVICE_PROFILE.image_version),

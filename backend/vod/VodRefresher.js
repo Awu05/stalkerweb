@@ -30,6 +30,7 @@ class VodRefresher {
     this.wait = wait;
     this.mode = 'refresh';       // what the pass under way is: a full 'refresh', or a 'retry' of failed lists
     this.pass = null;            // the pass under way
+    this.cancelled = false;      // Cancel was asked for the pass under way: it stops after the list being read
     this.done = 0;
     this.total = 0;
     this.lastAt = null;          // without a store: this process's last pass
@@ -96,13 +97,13 @@ class VodRefresher {
       if (this.appState.asleep || !this.appState.vodManager) await this.appState.ensureSession?.();
       if (!this.appState.vodManager) return;
       await this._passOver(this.appState.vodManager);
-    })().finally(() => { this.pass = null; });
+    })().finally(() => { this.pass = null; this.cancelled = false; });
     return this.pass;
   }
 
   _run() {
     this.mode = 'refresh';
-    this.pass = this._passOver(this.appState.vodManager).finally(() => { this.pass = null; });
+    this.pass = this._passOver(this.appState.vodManager).finally(() => { this.pass = null; this.cancelled = false; });
     return this.pass;
   }
 
@@ -130,8 +131,21 @@ class VodRefresher {
       if (!keys.length) return;
       log.info(TAG, `retrying ${keys.length} lists that failed`);
       await this._readEach(vm, keys);
-    })().finally(() => { this.pass = null; });
+    })().finally(() => { this.pass = null; this.cancelled = false; });
     return this.pass;
+  }
+
+  /**
+   * Cancel: the pass under way (a full refresh or a retry) stops after the list
+   * being read — one list can't be cut short part-way — and no later list is read.
+   * Lists already read stay saved; a stopped pass doesn't count as a refresh,
+   * and the daily check leaves it for an hour before it would start another.
+   * False when nothing is running.
+   */
+  cancel() {
+    if (!this.pass) return false;
+    this.cancelled = true;
+    return true;
   }
 
   // The connection still the one the pass began on (and its channel list's).
@@ -146,7 +160,7 @@ class VodRefresher {
       const ms = Math.min(PAUSE_SLICE_MS, left);
       await this.wait(ms);
       left -= ms;
-      if (!this._same(vm, cm)) return false;
+      if (this.cancelled || !this._same(vm, cm)) return false;
       this.appState.touchActivity?.();
     }
     return true;
@@ -182,13 +196,19 @@ class VodRefresher {
   async _readEach(vm, keys) {
     const tracker = this.appState.listRefresh;
     const cm = this.appState.channelManager;   // 'live' is this connection's channel list
-    const changed = () => { log.info(TAG, 'the connection changed — refresh stopped'); return null; };
+    const changed = () => {
+      if (this.cancelled) {
+        this.retryAt = this.now() + RETRY_AFTER_FAILED_PASS_MS;
+        log.info(TAG, 'refresh cancelled');
+      } else log.info(TAG, 'the connection changed — refresh stopped');
+      return null;
+    };
     this.done = 0;
     this.total = keys.length;
     let read = 0;
     let slow = false;
     for (const key of keys) {
-      if (!this._same(vm, cm)) return changed();
+      if (this.cancelled || !this._same(vm, cm)) return changed();
       if (slow && !(await this._pause(vm, cm))) return changed();
       // A rate-limited first try isn't announced (toast, notification) unless the second fails too.
       tracker?.hold(key);
@@ -289,6 +309,7 @@ class VodRefresher {
     counts.series += shows;
     return {
       running: !!this.pass,
+      cancelling: !!this.pass && this.cancelled,
       done: this.done,
       total: this.total,
       lastRefreshAt: last,

@@ -220,7 +220,7 @@ function LinkRow({ label, url, hint, icon: Icon, filename }) {
 function ProfileSheet({ initial, onSave, onClose }) {
   // The blanks the server fills in anyway, shown as it does (lib/profileRequired.js).
   const [form, setForm]       = useState(() => prepareForm({ ...DEFAULT_FORM, ...initial }))
-  const [showFp, setShowFp] = useState(() => FINGERPRINT_FIELDS.some((field) => String(initial?.[field] ?? '').trim()))
+  const [showFp, setShowFp] = useState(() => initial?.custom_device === true || FINGERPRINT_FIELDS.some((field) => String(initial?.[field] ?? '').trim()))
   const [showAdv, setShowAdv] = useState(showFp)
   const [fillingFp, setFillingFp] = useState(false)
   const [fpError, setFpError] = useState('')
@@ -314,7 +314,7 @@ function ProfileSheet({ initial, onSave, onClose }) {
     e.preventDefault()
     if (missing.length || fillingFp) return
     const fingerprint = Object.fromEntries(FINGERPRINT_FIELDS.map(key => [key, fingerprintValue(key)]))
-    onSave({ ...form, ...fingerprint, portal: normalizePortal(form.portal), mac, device_id_source: idSource })
+    onSave({ ...form, ...fingerprint, custom_device: showFp, portal: normalizePortal(form.portal), mac, device_id_source: idSource })
   }
 
   return (
@@ -457,7 +457,7 @@ function ProfileSheet({ initial, onSave, onClose }) {
                 ) : (
                   <>
                     <p className="text-xs text-[var(--color-muted)]">
-                      Device fingerprint for a non-MAG250 box. Leave fields blank to use the MAG250 defaults.
+                      Device fingerprint for a box that isn&apos;t listed. A field left blank is sent blank — use Fill with defaults for the MAG250 values.
                     </p>
                     {[
                       ['user_agent', 'User-Agent', 'Mozilla/5.0 (...)'],
