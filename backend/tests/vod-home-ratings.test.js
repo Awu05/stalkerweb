@@ -24,13 +24,17 @@ describe('applyTmdbRatings', () => {
     const entries = [entry]
     applyTmdbRatings(entries, { topRatedMovies: [T('Heat', 1995, 8)] })
     expect([entry.rating, entry.alternates[0].rating]).toEqual([8, 8])
-    applyTmdbRatings(entries, null)
+    applyTmdbRatings(entries, null, { strict: false })
     expect([entry.rating, entry.alternates[0].rating]).toEqual([6, 5])
   })
 
-  it('leaves portal ratings alone while TMDB was never used', () => {
+  it('only uses portal scores with an empty cache when strict mode is disabled', () => {
     const entries = [E('1', 'Heat')]
+    applyTmdbRatings(entries, null, { strict: false })
+    expect(entries[0].rating).toBe(9.9)
     applyTmdbRatings(entries, null)
+    expect(entries[0].rating).toBe(0)
+    applyTmdbRatings(entries, null, { strict: false })
     expect(entries[0].rating).toBe(9.9)
   })
 })

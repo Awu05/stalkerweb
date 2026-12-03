@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import {
-  Search, Film, ChevronDown, Clock, X, Loader2, Play, Download, Check, Bookmark, RotateCcw, 
+  Search, Film, ChevronDown, Clock, X, Loader2, Play, Download, Check, Bookmark, RotateCcw,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { isAdult } from '@/lib/adultFilter'

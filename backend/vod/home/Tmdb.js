@@ -339,11 +339,6 @@ class Tmdb {
     return merged;
   }
 
-  /** The rating TMDB gave a title the viewer opened before, from disk (0 or null when unknown). */
-  savedRating(kind, tmdbId) {
-    return tmdbId ? this._savedDetails(kind, tmdbId)?.details.rating ?? null : null;
-  }
-
   // The TMDB id for a catalogue title: a search by name, narrowed by year, taking
   // the first result whose name matches (the portal's names carry tags TMDB's don't).
   async _find(kind, name, year, key) {

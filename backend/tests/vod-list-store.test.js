@@ -96,6 +96,8 @@ describe('VodListStore clean-up', () => {
     expect(fresh.get('vod', '6')).toBeNull()
     expect(fs.readdirSync(store.dir).some((f) => f.includes('vod-6'))).toBe(false)
     expect(fresh.counts()).toEqual({ vod: 1, series: 1, live: 0 })
+    const meta = JSON.parse(fs.readFileSync(path.join(store.dir, 'meta.json'), 'utf8'))
+    expect(meta.titles).toEqual({ 'vod-5.json': 'MOVIES', 'series-9.json': 'DRAMA' })
     expect(fresh.savedCategories().map((c) => `${c.type}:${c.categoryId}`)).toEqual(['vod:5', 'series:9'])
     expect(fresh.get('vod', '5').items).toEqual([{ id: '1' }])
   })

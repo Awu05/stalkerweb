@@ -152,28 +152,15 @@ class VodListStore {
     return out;
   }
 
-  // Clean-up: a category the portal no longer lists is gone from the portal, so
-  // its saved titles (and their counts and name) go too. `files` are the
-  // categories it lists now. Returns the counts that remain — the same object
-  // when nothing was stale.
-  _dropStale(type, files, meta) {
+  _staleCategories(type, files, meta) {
     const listed = new Set(files);
-    const stale = Object.keys(meta.counts).filter((name) => {
+    const saved = new Set([...Object.keys(meta.counts), ...Object.keys(meta.titles)]);
+    return [...saved].filter((name) => {
       if (!name.startsWith(type + '-') || name === fileOf('live', 'channels')) return false;
       let id;
       try { id = decodeURIComponent(name.slice(type.length + 1, -'.json'.length)); } catch { return false; }
       return !listed.has(fileOf(type, id));
     });
-    if (!stale.length) return meta.counts;
-    const counts = { ...meta.counts };
-    for (const name of stale) {
-      delete counts[name];
-      delete meta.titles[name];
-      this._lists.delete(name);
-      try { fs.rmSync(path.join(this.dir, name), { force: true }); } catch (e) { log.warn(TAG, `${name}: couldn't remove (${e.message})`); }
-    }
-    log.info(TAG, `removed ${stale.length} saved ${type} categories the portal no longer lists`);
-    return counts;
   }
 
   rememberCategories(type, categories) {
@@ -181,9 +168,14 @@ class VodListStore {
     const meta = this._meta();
     const titles = { ...meta.titles };
     const files = categories.map((category) => fileOf(type, category.id));
-    const counts = this._dropStale(type, files, meta);
+    const stale = this._staleCategories(type, files, meta);
+    const counts = { ...meta.counts };
+    for (const name of stale) {
+      delete counts[name];
+      delete titles[name];
+    }
     const previous = meta.categoryFiles[type];
-    let changed = counts !== meta.counts || !previous || files.length !== previous.length || files.some((file, i) => previous[i] !== file);
+    let changed = stale.length > 0 || !previous || files.length !== previous.length || files.some((file, i) => previous[i] !== file);
     for (const category of categories) {
       const name = fileOf(type, category.id);
       if (titles[name] === category.title) continue;
@@ -193,7 +185,14 @@ class VodListStore {
     if (!changed) return;
     try {
       this._writeMeta({ ...meta, counts, titles, categoryFiles: { ...meta.categoryFiles, [type]: files } });
-    } catch (e) { log.warn(TAG, e.message); }
+    } catch (e) {
+      log.warn(TAG, e.message);
+      return;
+    }
+    for (const name of stale) {
+      this._lists.delete(name);
+      try { fs.rmSync(path.join(this.dir, name), { force: true }); } catch (e) { log.warn(TAG, `${name}: couldn't remove (${e.message})`); }
+    }
   }
 
   /** The portal address posters and streams are resolved against (meta.json). */

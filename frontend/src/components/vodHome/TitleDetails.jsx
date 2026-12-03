@@ -276,7 +276,7 @@ export default function TitleDetails({ item, onClose, onPlayMovie, onPlayEpisode
             <section aria-label="Episodes">
               <SectionTitle right={selectedSeason && episodes?.length > 0 && (
                 <button type="button" onClick={() => onDownloadSeason(item, selectedSeason, episodes)} className="flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-sm)] text-xs font-medium bg-[var(--color-surface-2)] text-[var(--color-muted)] hover:text-[var(--color-text)] transition-colors">
-                  <Download size={13} />Download season
+                  <Download size={13} />Download whole season
                 </button>
               )}>Episodes</SectionTitle>
               {error && <p className="text-sm text-[var(--color-live)]">{error}</p>}
