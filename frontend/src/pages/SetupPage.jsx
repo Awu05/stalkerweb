@@ -18,6 +18,7 @@ import {
   getLogos, addLogoOverride, deleteLogoOverride, refreshLogosDb,
   downloadStbEmuBackup, getChannels, getLogoMap, getProxiedLogoUrl,
   getLogoStripWords, addLogoStripWord, deleteLogoStripWord,
+  getDevicePresets, saveDevicePreset, deleteDevicePreset,
 } from '../stalkerApi'
 import { invalidateChannelCache } from '../lib/channelCache'
 import { invalidateFavoritesCache } from '../lib/useFavorites'
@@ -25,7 +26,7 @@ import { useApp } from '@/lib/appContext'
 import { connectionActions } from '@/lib/connection'
 import {
   fetchProfiles, createProfile, updateProfile, deleteProfile,
-  normalizePortal, DEFAULT_FORM, FINGERPRINT_FIELDS,
+  normalizePortal, DEFAULT_FORM, FINGERPRINT_FIELDS, DEVICE_PRESETS,
   setActiveProfile, getActiveProfileId,
 } from '@/lib/profiles'
 import ViewersCard from '@/components/ViewersCard'
@@ -48,6 +49,9 @@ import { viewerQuery, viewerPath } from '@/lib/viewer'
 // STBEmu device options — kept in sync with backend routes/settings.js
 const STB_MODELS    = ['MAG200', 'MAG250', 'MAG254', 'MAG256', 'MAG270', 'MAG322', 'MAG352', 'CUSTOM']
 const STB_FIRMWARES = ['0.2.18-r14-pub-250', '0.2.18-r19-pub-250', 'Generic']
+
+// The fingerprint fields kept under "Advanced" in the profile form.
+const HASH_FIELDS = [['hw_version_2', 'HW version 2'], ['prehash', 'Prehash'], ['adid', 'Ad ID'], ['metrics_random', 'Metrics random']]
 
 async function checkLogoName(name) {
   const r = await fetch(`/api/logos/check?name=${encodeURIComponent(name)}`)
@@ -279,6 +283,10 @@ function ProfileSheet({ initial, onSave, onClose }) {
   const missing = missingFields(form)
   const missingAdvanced = missing.some((m) => m.advanced)
 
+  // Opened by a click or a fill, and kept open; closed only while all four are blank.
+  const [showHashes, setShowHashes] = useState(false)
+  const hashesShown = showHashes || HASH_FIELDS.some(([key]) => String(form[key] ?? '').trim())
+
   const fingerprintValue = (key) => String(form[key] ?? '').trim() ? form[key] : fpDefaults[key] ?? form[key] ?? ''
 
   function setFingerprintField(key, value) {
@@ -287,6 +295,7 @@ function ProfileSheet({ initial, onSave, onClose }) {
   }
 
   async function fillFingerprintDefaults() {
+    setShowHashes(true)
     const request = {}
     fpRequest.current = request
     setFillingFp(true)
@@ -301,6 +310,66 @@ function ProfileSheet({ initial, onSave, onClose }) {
         fpRequest.current = null
         setFillingFp(false)
       }
+    }
+  }
+
+  // Saved presets (the server's, shared by every browser) after the built-in ones.
+  const [savedPresets, setSavedPresets] = useState([])
+  const [presetName, setPresetName] = useState('')
+  const [presetBusy, setPresetBusy] = useState(false)
+  const [presetError, setPresetError] = useState('')
+  useEffect(() => {
+    let live = true
+    getDevicePresets().then((r) => { if (live) setSavedPresets(r?.presets ?? []) }).catch(() => {})
+    return () => { live = false }
+  }, [])
+  const allPresets = [
+    ...Object.entries(DEVICE_PRESETS).map(([id, p]) => ({ id, name: p.label, fields: p.fields, builtin: true })),
+    ...savedPresets,
+  ]
+  // The preset the fields match (every fingerprint field the same), else none.
+  const activePreset = allPresets.find((p) =>
+    FINGERPRINT_FIELDS.every((key) => String(form[key] ?? '').trim() === String(p.fields[key] ?? ''))) ?? null
+
+  function choosePreset(e) {
+    const preset = allPresets.find((p) => p.id === e.target.value)
+    resetFingerprintDefaults()
+    setPresetError('')
+    setForm(f => ({ ...f, ...Object.fromEntries(FINGERPRINT_FIELDS.map(key => [key, preset?.fields[key] ?? ''])) }))
+    setPresetName(preset && !preset.builtin ? preset.name : '')
+  }
+
+  function chooseDeviceMode(preset) {
+    if (preset) { setShowFp(true); setShowAdv(true) } else removeCustomDevice()
+  }
+
+  async function savePreset() {
+    const fields = Object.fromEntries(FINGERPRINT_FIELDS.map(key => [key, fingerprintValue(key)]))
+    setPresetBusy(true)
+    setPresetError('')
+    try {
+      const saved = await saveDevicePreset(presetName.trim(), fields)
+      setSavedPresets(saved.presets ?? [])
+      setPresetName(saved.preset?.name ?? presetName.trim())
+    } catch (error) {
+      setPresetError(error.message || 'Could not save the preset.')
+    } finally {
+      setPresetBusy(false)
+    }
+  }
+
+  async function removePreset() {
+    if (!activePreset || activePreset.builtin) return
+    setPresetBusy(true)
+    setPresetError('')
+    try {
+      const gone = await deleteDevicePreset(activePreset.id)
+      setSavedPresets(gone.presets ?? [])
+      setPresetName('')
+    } catch (error) {
+      setPresetError(error.message || 'Could not delete the preset.')
+    } finally {
+      setPresetBusy(false)
     }
   }
 
@@ -427,38 +496,57 @@ function ProfileSheet({ initial, onSave, onClose }) {
                 <Input id="prof-sig" value={form.signature || ''} onChange={set('signature')} className="font-mono text-xs" />
               </Field>
 
-              {/* STBEmu device — used when exporting an STBEmu backup for this profile */}
-              <div className="grid grid-cols-2 gap-3 pt-1 border-t border-[var(--color-border)]">
-                <Field label="STB Model" id="prof-stb-model">
-                  <select id="prof-stb-model" value={form.stb_model || 'MAG250'} onChange={set('stb_model')}
-                    className="flex h-9 w-full rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-surface-2)] px-3 text-sm text-[var(--color-text)] outline-none focus:border-[var(--color-primary-light)]">
-                    {STB_MODELS.map(m => <option key={m} value={m}>{m}</option>)}
-                  </select>
-                </Field>
-                <Field label="Firmware" id="prof-stb-fw">
-                  <select id="prof-stb-fw" value={form.firmware || '0.2.18-r14-pub-250'} onChange={set('firmware')}
-                    className="flex h-9 w-full rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-surface-2)] px-3 text-sm text-[var(--color-text)] outline-none focus:border-[var(--color-primary-light)]">
-                    {STB_FIRMWARES.map(f => <option key={f} value={f}>{f}</option>)}
-                  </select>
-                </Field>
-              </div>
-              {form.stb_model === 'CUSTOM' && (
-                <Field label="Custom Firmware String" id="prof-custom-fw" hint="e.g. mag-custom-2.20.02-pub-000">
-                  <Input id="prof-custom-fw" placeholder="mag-xxx-2.20.02-pub-xxx" value={form.custom_firmware || ''}
-                    onChange={set('custom_firmware')} className="font-mono text-xs" />
-                </Field>
-              )}
-
+              {/* Device: an STBEmu model + firmware, or a device preset — one or the other */}
               <div className="pt-1 border-t border-[var(--color-border)] space-y-3">
+                <div className="space-y-1.5">
+                  <span className="text-sm font-medium text-[var(--color-text)]">Device</span>
+                  <div role="radiogroup" aria-label="Device" className="grid grid-cols-2 gap-2">
+                    {[[false, 'STB model + firmware'], [true, 'Device preset']].map(([preset, label]) => (
+                      <button key={label} type="button" role="radio" aria-checked={showFp === preset}
+                        onClick={() => (preset ? chooseDeviceMode(true) : chooseDeviceMode(false))}
+                        className={`h-9 rounded-[var(--radius-sm)] border px-3 text-xs ${showFp === preset
+                          ? 'border-[var(--color-primary-light)] bg-[var(--color-surface-2)] text-[var(--color-text)]'
+                          : 'border-[var(--color-border)] text-[var(--color-muted)] hover:text-[var(--color-text)]'}`}>
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
                 {!showFp ? (
-                  <Button type="button" variant="outline" onClick={() => setShowFp(true)} className="h-9 px-3 text-xs gap-1.5">
-                    <Plus size={13} /> Use a device that isn&apos;t listed
-                  </Button>
+                  <>
+                    {/* Used when exporting an STBEmu backup for this profile, and as the device sent to the portal */}
+                    <div className="grid grid-cols-2 gap-3">
+                      <Field label="STB Model" id="prof-stb-model">
+                        <select id="prof-stb-model" value={form.stb_model || 'MAG250'} onChange={set('stb_model')}
+                          className="flex h-9 w-full rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-surface-2)] px-3 text-sm text-[var(--color-text)] outline-none focus:border-[var(--color-primary-light)]">
+                          {STB_MODELS.map(m => <option key={m} value={m}>{m}</option>)}
+                        </select>
+                      </Field>
+                      <Field label="Firmware" id="prof-stb-fw">
+                        <select id="prof-stb-fw" value={form.firmware || '0.2.18-r14-pub-250'} onChange={set('firmware')}
+                          className="flex h-9 w-full rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-surface-2)] px-3 text-sm text-[var(--color-text)] outline-none focus:border-[var(--color-primary-light)]">
+                          {STB_FIRMWARES.map(f => <option key={f} value={f}>{f}</option>)}
+                        </select>
+                      </Field>
+                    </div>
+                    {form.stb_model === 'CUSTOM' && (
+                      <Field label="Custom Firmware String" id="prof-custom-fw" hint="e.g. mag-custom-2.20.02-pub-000">
+                        <Input id="prof-custom-fw" placeholder="mag-xxx-2.20.02-pub-xxx" value={form.custom_firmware || ''}
+                          onChange={set('custom_firmware')} className="font-mono text-xs" />
+                      </Field>
+                    )}
+                  </>
                 ) : (
                   <>
-                    <p className="text-xs text-[var(--color-muted)]">
-                      Device fingerprint for a box that isn&apos;t listed. A field left blank is sent blank — use Fill with defaults for the MAG250 values.
-                    </p>
+                    <Field label="Device preset" id="prof-preset"
+                      hint="Fills the fields below with that device's values. A field left blank is sent blank.">
+                      <select id="prof-preset" value={activePreset?.id ?? ''} onChange={choosePreset}
+                        className="flex h-9 w-full rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-surface-2)] px-3 text-sm text-[var(--color-text)] outline-none focus:border-[var(--color-primary-light)]">
+                        <option value="">Custom (not saved)</option>
+                        {allPresets.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                      </select>
+                    </Field>
                     {[
                       ['user_agent', 'User-Agent', 'Mozilla/5.0 (...)'],
                       ['x_user_agent', 'X-User-Agent', 'Model: PI+; Link: Ethernet'],
@@ -466,13 +554,20 @@ function ProfileSheet({ initial, onSave, onClose }) {
                       ['stb_type', 'STB type / model', 'π+'],
                       ['hw_version', 'HW version', '1.00.00'],
                       ['image_version', 'Image version', ''],
-                      ['hw_version_2', 'HW version 2', ''],
-                      ['prehash', 'Prehash', ''],
-                      ['adid', 'Ad ID', ''],
-                      ['metrics_random', 'Metrics random', ''],
                     ].map(([key, label, ph]) => (
                       <Field key={key} label={label} id={`prof-fp-${key}`}>
                         <Input id={`prof-fp-${key}`} placeholder={ph} value={fingerprintValue(key)}
+                          onChange={e => setFingerprintField(key, e.target.value)} className="font-mono text-xs" />
+                      </Field>
+                    ))}
+                    {/* The box's hash fields — rarely checked by a portal, so closed unless one has a value */}
+                    <button type="button" aria-expanded={hashesShown} onClick={() => setShowHashes(v => !v)}
+                      className="flex items-center gap-1 text-xs text-[var(--color-muted)] hover:text-[var(--color-text)]">
+                      {hashesShown ? <ChevronUp size={13} /> : <ChevronDown size={13} />} Advanced (optional)
+                    </button>
+                    {hashesShown && HASH_FIELDS.map(([key, label]) => (
+                      <Field key={key} label={label} id={`prof-fp-${key}`}>
+                        <Input id={`prof-fp-${key}`} value={fingerprintValue(key)}
                           onChange={e => setFingerprintField(key, e.target.value)} className="font-mono text-xs" />
                       </Field>
                     ))}
@@ -482,9 +577,24 @@ function ProfileSheet({ initial, onSave, onClose }) {
                       {fillingFp ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />} Fill with defaults
                     </Button>
                     {fpError && <p className="text-xs text-[var(--color-live)]" role="alert">{fpError}</p>}
-                    <Button type="button" variant="outline" className="h-9 px-3 text-xs" onClick={removeCustomDevice}>
-                      Remove custom device
-                    </Button>
+
+                    <Field label="Preset name" id="prof-preset-name" hint="Save these fields under a name to pick them from the dropdown later.">
+                      <div className="flex gap-2">
+                        <Input id="prof-preset-name" placeholder="e.g. Living room box" value={presetName}
+                          onChange={e => setPresetName(e.target.value)} />
+                        <Button type="button" variant="outline" disabled={!presetName.trim() || presetBusy}
+                          className="h-9 px-3 text-xs shrink-0" onClick={savePreset}>
+                          {presetBusy ? <Loader2 size={13} className="animate-spin" /> : 'Save preset'}
+                        </Button>
+                        {activePreset && !activePreset.builtin && (
+                          <Button type="button" variant="outline" disabled={presetBusy}
+                            className="h-9 px-3 text-xs shrink-0" onClick={removePreset}>
+                            Delete preset
+                          </Button>
+                        )}
+                      </div>
+                    </Field>
+                    {presetError && <p className="text-xs text-[var(--color-live)]" role="alert">{presetError}</p>}
                   </>
                 )}
               </div>

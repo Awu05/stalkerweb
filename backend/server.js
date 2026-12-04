@@ -364,6 +364,7 @@ const profilesRoutes  = require('./routes/profiles')(profilesManager, {
     .some((d) => d && path.resolve(d) === path.resolve(folder)),
 });
 const exportRoutes    = require('./routes/export')(config);
+const devicePresetsRoutes = require('./routes/devicePresets')(config.dataDir);
 const logsRoutes      = require('./routes/logs');
 const XtreamIdStore   = require('./lib/XtreamIdStore');
 const xtreamIdStore   = new XtreamIdStore(path.join(config.dataDir, 'xtream-episodes.json'));
@@ -406,6 +407,7 @@ app.use('/api/settings', settingsRoutes);
 app.use('/api/logos', logosRoutes);
 app.use('/api/favorites', favoritesRoutes);
 app.use('/api/profiles', profilesRoutes);
+app.use('/api/device-presets', devicePresetsRoutes);
 app.use('/api/viewers', viewersRoutes);
 app.use('/api/export', exportRoutes);
 app.use('/api/m3u', m3uRoutes);
