@@ -2,6 +2,7 @@ import { Download, Film, Play } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { isSeriesTitle } from '@/lib/seriesProgress'
 import { openArgs } from '@/lib/vodHome'
+import MyListButton from '@/components/MyListButton'
 
 export default function HomeTile({ item, onOpenItem, onOpenHistory, onDownload }) {
   const args = openArgs(item)
@@ -13,7 +14,7 @@ export default function HomeTile({ item, onOpenItem, onOpenHistory, onDownload }
   const downloadLabel = series ? 'Choose episodes to download' : 'Download to server'
 
   return (
-    <div className="group/tile relative min-w-0 rounded-[var(--radius-md)] transition-all duration-200 hover:scale-[1.03] hover:shadow-[var(--shadow-lg)]">
+    <div className="group group/tile relative min-w-0 rounded-[var(--radius-md)] transition-all duration-200 hover:scale-[1.03] hover:shadow-[var(--shadow-lg)]">
       <button
         type="button"
         onClick={open}
@@ -56,6 +57,11 @@ export default function HomeTile({ item, onOpenItem, onOpenHistory, onDownload }
           )}
         </div>
       </button>
+      <MyListButton
+        item={item}
+        overlay
+        className="absolute top-1.5 left-1.5 z-10 [@media(hover:none)]:opacity-100"
+      />
       {(series || (item.kind === 'movie' && !item.params)) && (
         <button
           type="button"

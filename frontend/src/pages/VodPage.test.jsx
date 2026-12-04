@@ -266,6 +266,35 @@ it('comes back from the player to the details of the title that was playing', as
   expect(dialog.getAttribute('aria-label')).toBe('A Certain Show')
 })
 
+it('adds a Home tile to My List from its top-left corner', async () => {
+  const movie = { id: 'home-1', kind: 'movie', type: 'vod', name: 'Home Movie', cmd: 'movie' }
+  const added = []
+  vi.stubGlobal('fetch', async (url, options) => {
+    if (url === '/api/vod/home') return Response.json({ rows: [{ id: 'recommended', title: 'Recommended for You' }] })
+    if (url === '/api/vod/home/rows/recommended') return Response.json({ items: [movie] })
+    if (url === '/api/vod/watch/list') {
+      added.push(JSON.parse(options.body))
+      return Response.json({ progress: [], history: [], watched: [], list: [{ id: movie.id, item: movie, addedAt: 1, completedAt: null }] })
+    }
+    if (url === `/api/vod/watch/list/${movie.id}`) return Response.json({ progress: [], history: [], watched: [], list: [] })
+    throw new Error('Unexpected request ' + url)
+  })
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  root = createRoot(host)
+  await act(async () => { root.render(<HomeView onOpenItem={() => {}} />) })
+
+  const bookmark = host.querySelector('[aria-label="Add to My List"]')
+  expect(bookmark).not.toBeNull()
+  expect(bookmark.className).toContain('left-1.5')
+  await act(async () => { bookmark.click() })
+  expect(added).toEqual([movie])
+  expect(host.querySelector('[aria-label="Remove from My List"]')).not.toBeNull()
+
+  // Take it off again: later tests share this module's watch state.
+  await act(async () => { host.querySelector('[aria-label="Remove from My List"]').click() })
+})
+
 it('refreshes a completed category and reorders it when metadata changes', async () => {
   let listing = { items: [
     { id: '1', name: 'Low', year: '2010', genres: [], rating: 5, country: 'Japan', isSeries: false, durationMin: 100 },
