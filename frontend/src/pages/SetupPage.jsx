@@ -23,7 +23,6 @@ import {
 import { invalidateChannelCache } from '../lib/channelCache'
 import { invalidateFavoritesCache } from '../lib/useFavorites'
 import { useApp } from '@/lib/appContext'
-import { connectionActions } from '@/lib/connection'
 import {
   fetchProfiles, createProfile, updateProfile, deleteProfile,
   normalizePortal, DEFAULT_FORM, FINGERPRINT_FIELDS, DEVICE_PRESETS,
@@ -31,7 +30,9 @@ import {
 } from '@/lib/profiles'
 import ViewersCard from '@/components/ViewersCard'
 import VodCacheCard from '@/components/VodCacheCard'
+import VodMetaCard from '@/components/VodMetaCard'
 import ActivityPanel from '@/components/ActivityPanel'
+import PackagesPanel from '@/components/PackagesPanel'
 import ChannelFilters from '@/components/ChannelFilters'
 import PlaybackSettings from '@/components/PlaybackSettings'
 import RecordingSettings from '@/components/RecordingSettings'
@@ -41,7 +42,7 @@ import TmdbSettings from '@/components/TmdbSettings'
 import TimezonePicker from '@/components/TimezonePicker'
 import { missingFields, prepareForm } from '@/lib/profileRequired'
 import SettingsTabs from '@/components/SettingsTabs'
-import { chooseTab, rememberedTab, rememberTab } from '@/lib/settingsTabs'
+import { chooseTab } from '@/lib/settingsTabs'
 import { viewerQuery, viewerPath } from '@/lib/viewer'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -679,7 +680,7 @@ function StbImportPicker({ candidates, onImport, onClose }) {
 // ── Profile card ──────────────────────────────────────────────────────────────
 
 // badge: the current connection's (lib/connection.js connectionBadge) — asleep, or why its reconnect failed.
-function ProfileCard({ profile, isConnected, badge, onConnect, onEdit, onDuplicate, onDelete, onDump, canDump, dumping, connecting }) {
+function ProfileCard({ profile, isConnected, badge, onConnect, onDisconnect, onEdit, onDuplicate, onDelete, onDump, canDump, dumping, connecting }) {
   const label = profile.name || new URL(profile.portal).hostname || profile.portal
   const busy  = connecting === profile.id
 
@@ -708,7 +709,20 @@ function ProfileCard({ profile, isConnected, badge, onConnect, onEdit, onDuplica
 
       {/* actions */}
       <div className="flex items-center gap-2">
-        {isConnected ? (
+        {isConnected && badge?.tone !== 'error' ? (
+          // Connected (or asleep): the one action is to disconnect. Connect is for portals that aren't.
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={onDisconnect}
+            disabled={!!connecting}
+            className="h-8 px-3 text-xs gap-1.5"
+          >
+            <WifiOff size={12} />
+            Disconnect
+          </Button>
+        ) : isConnected ? (
+          // The wake failed: the session is gone, so Reconnect is what's left to try.
           <Button
             size="sm"
             variant="outline"
@@ -782,8 +796,6 @@ export default function SetupPage() {
   const location = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
   const { connected, portalLive, badge, setConnected, setEpgEnabled, setLastPingAt, setIdleInfo, viewer, viewers, connection, deviceProfile, refreshConnection } = useApp()
-  // What the connection offers (lib/connection.js): Disconnect while connected or asleep — a failed wake too.
-  const actions = connectionActions({ connected: badge.tone === 'ok', asleep: badge.tone === 'asleep' || badge.tone === 'error', wakeError: badge.tone === 'error' ? badge.text : null })
 
   // ── Profiles ────────────────────────────────────────────────────────────────
   const [profiles, setProfiles]     = useState([])
@@ -948,6 +960,15 @@ export default function SetupPage() {
     try {
       await deleteProfile(id)
       setProfiles(prev => prev.filter(p => p.id !== id))
+      // The server disconnects from a connection that is deleted while in use.
+      if (connection?.profileId === id) {
+        setConnected(false)
+        setLastPingAt(null)
+        setIdleInfo(null)
+        refreshConnection?.()
+        setNotice({ type: 'success', msg: 'Connection deleted and disconnected.' })
+        setTimeout(() => setNotice(null), 2500)
+      }
     } catch (err) {
       setNotice({ type: 'error', msg: err.message })
       return
@@ -1219,15 +1240,14 @@ export default function SetupPage() {
 
   // ── Tabs ──────────────────────────────────────────────────────────────────
   // Without ?tab=, the tab picked when Settings opened stays put: a brief
-  // disconnect never throws you onto Connection mid-edit (and the remembered
-  // tab is read once, not on every keystroke).
-  const [startTab] = useState(() => chooseTab(null, rememberedTab(), connected))
-  const tab = chooseTab(searchParams.get('tab'), startTab, true)
+  // disconnect never throws you onto Connection mid-edit. Opening Settings
+  // always starts at the first tab.
+  const [startTab] = useState(() => chooseTab(null, connected))
+  const tab = searchParams.get('tab') ? chooseTab(searchParams.get('tab'), true) : startTab
   function openTab(id) {
     const next = new URLSearchParams(searchParams)
     next.set('tab', id)
     setSearchParams(next, { replace: true, state: location.state })
-    rememberTab(id)
     document.getElementById('settings-panel')?.closest('[role="dialog"]')?.scrollTo({ top: 0 })
   }
 
@@ -1257,15 +1277,6 @@ export default function SetupPage() {
               </p>
             )}
           </div>
-          {actions.disconnect && (
-            <button
-              onClick={handleDisconnect}
-              className="flex items-center gap-1.5 text-xs text-[var(--color-muted)] hover:text-[var(--color-live)] transition-colors border border-[var(--color-border)] rounded-[var(--radius-sm)] px-3 py-1.5 hover:border-[var(--color-live)]/40 mt-1"
-            >
-              <WifiOff size={13} />
-              Disconnect
-            </button>
-          )}
         </div>
 
         <Notice notice={notice} />
@@ -1322,6 +1333,7 @@ export default function SetupPage() {
               isConnected={connected && connection?.profileId === p.id}
               badge={connection?.profileId === p.id ? badge : null}
               onConnect={handleConnect}
+              onDisconnect={handleDisconnect}
               onEdit={prof => setSheet(prof)}
               onDuplicate={handleDuplicateProfile}
               onDelete={handleDeleteProfile}
@@ -1344,6 +1356,11 @@ export default function SetupPage() {
         {/* ── Movies & series: the server's saved lists ─────────────────────── */}
         <Card title="Movies, series & channels" description="The channel list and each category's titles are saved on the server, so Live TV, Movies and Series open at once. They're read again from the portal every day while connected.">
           <VodCacheCard />
+        </Card>
+
+        {/* ── Title details: genres, ratings, countries from TMDB ───────────── */}
+        <Card title="Title details" description="Movies and series from the portal often come without genres, ratings or a country. This looks them up in the background — anime on AniList, everything else on TMDB once a TMDB key is set — so the filters cover every title. It runs by itself every night at midnight (server time), not when the server starts, and a title you open without details is looked up on its own.">
+          <VodMetaCard />
         </Card>
 
         {/* ── Device Profile ───────────────────────────────────────────────── */}
@@ -1421,6 +1438,14 @@ export default function SetupPage() {
           </div>
         </Card>
           </>
+        )}
+
+        {tab === 'packages' && (
+          <Card title="Packages" description="The optional lists on your plan, the same as Account › Service management on the box. Subscribing can cost money: the price shows first, and nothing changes until you confirm.">
+            {connected
+              ? <PackagesPanel />
+              : <p className="text-sm text-[var(--color-muted)]">Connect to a portal to see its packages.</p>}
+          </Card>
         )}
 
         {tab === 'links' && (

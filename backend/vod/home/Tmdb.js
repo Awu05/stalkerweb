@@ -6,7 +6,21 @@ const fs = require('fs');
 const { createHash } = require('crypto');
 const path = require('path');
 const { writeJsonAtomic } = require('../../lib/jsonFile');
-const { normalizeTitle } = require('./titleMatch');
+const { baseTitle, cleanTitle, compactTitle, normalizeTitle, numeralSpellings } = require('./titleMatch');
+
+const MAX_SPELLINGS = 4;
+
+/** "A Dogs Perfect Christmas" -> ["A Dog's Perfect Christmas"]: each word that could be a possessive, one at a time. */
+function possessiveSpellings(title) {
+  const words = title.split(' ');
+  const out = [];
+  words.forEach((w, i) => {
+    if (out.length < MAX_SPELLINGS && /^[A-Za-z]{2,}s$/.test(w) && !/ss$/i.test(w)) {
+      out.push([...words.slice(0, i), `${w.slice(0, -1)}'s`, ...words.slice(i + 1)].join(' '));
+    }
+  });
+  return out;
+}
 const { IdIndex } = require('./idIndex');
 const log = require('../../logger');
 
@@ -77,6 +91,7 @@ function mapDetails(kind, body) {
     rating: body.vote_count > 0 && body.vote_average > 0 ? Math.round(body.vote_average * 10) / 10 : 0,
     voteCount: body.vote_count || 0,
     genres: (body.genres ?? []).map((g) => g.name).filter(Boolean),
+    countries: (body.production_countries ?? []).map((c) => c.name).filter(Boolean),
     runtime: series ? (body.episode_run_time?.[0] || 0) : (body.runtime || 0),
     status: body.status || '',
     certification: certificationOf(kind, body),
@@ -324,7 +339,7 @@ class Tmdb {
     const append = type === 'series' ? 'credits,videos,similar,content_ratings' : 'credits,videos,similar,release_dates';
     const r = await this._get(`/${type === 'series' ? 'tv' : 'movie'}/${id}?append_to_response=${append}`, key, LIST_TIMEOUT_MS);
     if (r.status === 404) return null;
-    if (!r.ok) throw new Error(`TMDB answered ${r.status} for the details.`);
+    if (!r.ok) throw httpError(r, `TMDB answered ${r.status} for the details.`);
     const details = mapDetails(type, await r.json());
     // The new read updates the saved entry; nothing it lacks is lost.
     const before = this._savedDetails(type, id)?.details;
@@ -342,17 +357,42 @@ class Tmdb {
   // The TMDB id for a catalogue title: a search by name, narrowed by year, taking
   // the first result whose name matches (the portal's names carry tags TMDB's don't).
   async _find(kind, name, year, key) {
-    const wanted = normalizeTitle(name);
+    const wanted = compactTitle(name);
     if (!wanted) return null;
     const tv = kind === 'series';
-    const yearParam = year ? `&${tv ? 'first_air_date_year' : 'year'}=${year}` : '';
-    const r = await this._get(`/search/${tv ? 'tv' : 'movie'}?query=${encodeURIComponent(name)}${yearParam}`, key);
-    if (!r.ok) throw new Error(`TMDB answered ${r.status} for the search.`);
-    const body = await r.json();
-    const hit = (body?.results ?? []).find((x) => {
-      const names = [normalizeTitle(x.title ?? x.name), normalizeTitle(x.original_title ?? x.original_name)];
-      return names.includes(wanted);
-    });
+    // Searched by the clean name (the portal's "(2026)", tags and brackets are not part of the title).
+    // TMDB's search is by whole words, so a portal that dropped an apostrophe ("A Dogs Perfect
+    // Christmas") finds nothing: the spellings with one put back ("A Dog's Perfect Christmas") are tried next,
+    // and the other way of writing a numeral ("Deathgasm 2" / "Deathgasm II").
+    const queries = [cleanTitle(name), ...possessiveSpellings(cleanTitle(name)), ...numeralSpellings(cleanTitle(name))];
+    const search = async (query, withYear) => {
+      const yearParam = withYear ? `&${tv ? 'first_air_date_year' : 'year'}=${year}` : '';
+      const r = await this._get(`/search/${tv ? 'tv' : 'movie'}?query=${encodeURIComponent(query)}${yearParam}`, key);
+      if (!r.ok) throw httpError(r, `TMDB answered ${r.status} for the search.`);
+      const body = await r.json();
+      const results = body?.results ?? [];
+      const exact = results.find((x) => {
+        const names = [compactTitle(x.title ?? x.name), compactTitle(x.original_title ?? x.original_name)];
+        return names.includes(wanted);
+      });
+      if (exact || !year) return exact;
+      // TMDB's name may carry a subtitle the portal's lacks ("How to Talk Australians: The Movie"):
+      // the part before it counts, but only for a title released within a year of the portal's.
+      return results.find((x) => {
+        const released = parseInt(String(x.release_date ?? x.first_air_date ?? '').slice(0, 4), 10);
+        return Number.isFinite(released) && Math.abs(released - year) <= 1
+          && [baseTitle(x.title ?? x.name), baseTitle(x.original_title ?? x.original_name)].includes(wanted);
+      });
+    };
+    let hit = null;
+    // The year narrows the search; a year the portal got wrong falls back to searching without it.
+    for (const withYear of year ? [true, false] : [false]) {
+      for (const query of queries) {
+        hit = await search(query, withYear);
+        if (hit) break;
+      }
+      if (hit) break;
+    }
     return hit?.id ?? null;
   }
 
@@ -363,7 +403,7 @@ class Tmdb {
    *
    * @returns {Promise<object|null>} null with no key or no match; throws when TMDB can't be reached.
    */
-  async details({ kind, name, year = null, tmdbId = null }) {
+  async details({ kind, name, year = null, tmdbId = null, fresh = false }) {
     const key = this._keyValue();
     if (!key) return null;
     const type = kind === 'series' ? 'series' : 'movie';
@@ -371,7 +411,8 @@ class Tmdb {
     let id = tmdbId;
     if (id == null) {
       const indexKey = JSON.stringify([type, normalizeTitle(name), year]);
-      id = this._idIndex.get(indexKey);
+      // fresh: search again whatever an earlier search found (the saved "no match" can be from before a fix).
+      id = fresh ? undefined : this._idIndex.get(indexKey);
       if (id === undefined) {
         id = await this._find(type, String(name ?? ''), year, key);
         this._idIndex.set(indexKey, id);

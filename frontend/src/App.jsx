@@ -404,10 +404,8 @@ function AppInner() {
         if (s.lastActivityAt) updateIdleInfo(s.lastActivityAt, s.idleTimeoutMs)
         else if (!s.connected) setIdleInfo(null)
       } catch {
-        setConnected(false)
-        setBadge(connectionBadge(null))
-        setConnection(null)
-        updateDeviceProfile()
+        // The server did not answer in time (busy, restarting): that is not "disconnected". Leave what
+        // was known as it is, or a stall of half a minute sends the whole app to Settings.
       }
     }
     let cancelled = false
@@ -602,6 +600,8 @@ function AppInner() {
                 </RequireAuth>
               }
             />
+            {/* Packages moved into Settings. */}
+            <Route path="/packages" element={<Navigate to="/settings?tab=packages" replace />} />
             <Route
               path="*"
               element={<Navigate to={connected ? '/channels' : '/settings'} replace />}

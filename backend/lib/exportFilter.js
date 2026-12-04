@@ -12,11 +12,16 @@
 
 const { isLanguageDisabled, toLanguageSet } = require('./languages');
 
-// Mirrors frontend/src/lib/adultFilter.js — keep the two lists in step.
-const ADULT_PATTERNS = ['adult', 'for adults', 'xxx', '18+', 'erotic', 'erotica', 'hentai', 'porn', 'sexy', 'nsfw'];
+// Mirrors frontend/src/lib/adultFilter.js — keep the two lists in step
+// (tests/adult-filter-parity.test.js checks they match).
+const ADULT_PATTERNS = ['adult', 'for adults', 'xxx', '18+', '18 plus', 'r-18', 'r18', 'erotic', 'erotica',
+  'hentai', 'porn', 'sexy', 'nsfw', 'onlyfans', 'playboy'];
+// Names that contain "adult" but are not adult content (music formats, a kids' network's night block).
+const NOT_ADULT = ['adult swim', 'adult alternative', 'adult contemporary', 'adult standards', 'adult hits', 'adult pop', 'young adult'];
 
 function isAdult(name) {
-  const lower = String(name ?? '').toLowerCase();
+  let lower = String(name ?? '').toLowerCase();
+  for (const phrase of NOT_ADULT) lower = lower.split(phrase).join(' ');
   return ADULT_PATTERNS.some((p) => lower.includes(p));
 }
 
@@ -53,4 +58,4 @@ function exportFilterFor(req, appState) {
   return appState?.getExportFilter?.() ?? KEEP_ALL;
 }
 
-module.exports = { buildExportFilter, exportFilterFor, isAdult };
+module.exports = { buildExportFilter, exportFilterFor, isAdult, ADULT_PATTERNS, NOT_ADULT };

@@ -19,13 +19,13 @@ describe('first start', () => {
   it('creates a Default viewer from the shared favorites and filters', () => {
     const created = viewers.ensureInitialized({
       favorites: { channels: ['1', '2'], groups: [{ id: 'g1', name: 'News', channels: ['1'] }] },
-      showAdult: true,
+      showAdult: true,   // an old shared setting: ignored, it always starts off
       disabledGenres: ['Sports'],
       disabledLanguages: ['FR'],
     })
     expect(created).toBe(true)
     const v = viewers.getDefault()
-    expect(v).toMatchObject({ name: 'Default', showAdult: true, disabledGenres: ['Sports'], disabledLanguages: ['FR'] })
+    expect(v).toMatchObject({ name: 'Default', showAdult: false, disabledGenres: ['Sports'], disabledLanguages: ['FR'] })
     expect(v.favorites.channels).toEqual(['1', '2'])
     expect(v.favorites.groups[0]).toMatchObject({ id: 'g1', name: 'News', channels: ['1'] })
   })

@@ -212,3 +212,94 @@ it.each(['3', 'inline'])('queues a movie and downloads from season %s', async (s
   const secondEpisode = { ...pilot, series: '2', episodeId: '5', title: 'Episode 2' }
   expect(queued.slice(1)).toEqual([[secondEpisode], [pilot, secondEpisode]])
 })
+
+it('lists the categories A-Z with All on top', async () => {
+  const fetch = vi.fn(async (url) => {
+    if (url.startsWith('/api/vod/categories')) return Response.json({ categories: [
+      { id: '3', title: 'ZEE5 HINDI MOVIES' },
+      { id: '1', title: 'NETFLIX ENGLISH MOVIES' },
+      { id: '*', title: 'All' },
+      { id: '2', title: 'ENGLISH LATEST MOVIES' },
+    ] })
+    if (url === '/api/vod/home') return Response.json({ rows: [] })
+    return Response.json({ items: [], total: 0, categories: [] })
+  })
+  vi.stubGlobal('fetch', fetch)
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  root = createRoot(host)
+  await act(async () => {
+    root.render(
+      <AppContext.Provider value={{ viewer: { id: 'v' }, disabledLanguages: new Set(), showAdult: false }}>
+        <MemoryRouter><VodPage /></MemoryRouter>
+      </AppContext.Provider>,
+    )
+  })
+  await act(async () => { [...host.querySelectorAll('button')].find(el => el.textContent.trim() === 'Movies').click() })
+  await act(async () => { await new Promise(r => setTimeout(r, 0)) })
+  const names = [...host.querySelectorAll('button')].map(el => el.textContent.trim())
+    .filter(t => ['All', 'ZEE5 HINDI MOVIES', 'NETFLIX ENGLISH MOVIES', 'ENGLISH LATEST MOVIES'].includes(t))
+  expect([...new Set(names)]).toEqual(['All', 'ENGLISH LATEST MOVIES', 'NETFLIX ENGLISH MOVIES', 'ZEE5 HINDI MOVIES'])
+})
+
+it('comes back from the player to the details of the title that was playing', async () => {
+  const fetch = vi.fn(async (url) => {
+    if (url.startsWith('/api/vod/categories')) return Response.json({ categories: [{ id: '*', title: 'All' }, { id: '5', title: 'ANIME' }] })
+    if (url === '/api/vod/home') return Response.json({ rows: [] })
+    return Response.json({ items: [], total: 0, categories: [], details: null })
+  })
+  vi.stubGlobal('fetch', fetch)
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  root = createRoot(host)
+  const show = { id: '77', name: 'A Certain Show', cmd: '', screenshotUrl: '', genres: [], isSeries: true }
+  await act(async () => {
+    root.render(
+      <AppContext.Provider value={{ viewer: { id: 'v' }, disabledLanguages: new Set(), showAdult: false }}>
+        <MemoryRouter initialEntries={[{ pathname: '/vod', state: { vodPlace: { item: show, categoryId: '5' } } }]}><VodPage /></MemoryRouter>
+      </AppContext.Provider>,
+    )
+  })
+  await act(async () => { await new Promise(r => setTimeout(r, 0)) })
+  const dialog = host.querySelector('[role="dialog"]')
+  expect(dialog).not.toBeNull()
+  expect(dialog.getAttribute('aria-label')).toBe('A Certain Show')
+})
+
+it('sorting by rating reads the whole category and orders it, filters from TMDB-filled fields included', async () => {
+  const listing = { items: [
+    { id: '1', name: 'Low', year: '2010', genres: [], rating: 5, country: 'Japan', isSeries: false, durationMin: 100 },
+    { id: '2', name: 'High', year: '2012', genres: ['Animation'], rating: 9, country: 'Japan', isSeries: false, durationMin: 90 },
+  ], loaded: 2, total: 2, complete: true }
+  const fetch = vi.fn(async (url) => {
+    if (url.startsWith('/api/vod/categories')) return Response.json({ categories: [{ id: '5', title: 'ANIME' }] })
+    if (url.startsWith('/api/vod/listing')) return Response.json(listing)
+    if (url.startsWith('/api/vod/meta/status')) return Response.json({ configured: false, running: false, total: 0, done: 0 })
+    if (url === '/api/vod/home') return Response.json({ rows: [] })
+    return Response.json({ items: [], totalItems: 0, totalPages: 1 })
+  })
+  vi.stubGlobal('fetch', fetch)
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  root = createRoot(host)
+  await act(async () => {
+    root.render(
+      <AppContext.Provider value={{ viewer: { id: 'v' }, disabledLanguages: new Set(), showAdult: false }}>
+        <MemoryRouter><VodPage /></MemoryRouter>
+      </AppContext.Provider>,
+    )
+  })
+  await act(async () => { [...host.querySelectorAll('button')].find(el => el.textContent.trim() === 'Movies').click() })
+  await act(async () => { await new Promise(r => setTimeout(r, 0)) })
+  expect(fetch.mock.calls.some(([url]) => url.startsWith('/api/vod/listing'))).toBe(false)
+
+  const sort = host.querySelector('select[aria-label="Sort titles"]')
+  const setValue = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set
+  await act(async () => { setValue.call(sort, 'rating'); sort.dispatchEvent(new Event('change', { bubbles: true })) })
+  await act(async () => { await new Promise(r => setTimeout(r, 0)) })
+  expect(fetch.mock.calls.some(([url]) => url.startsWith('/api/vod/listing'))).toBe(true)
+  const names = [...host.querySelectorAll('p')].map(el => el.textContent.trim()).filter(t => t === 'High' || t === 'Low')
+  expect(names).toEqual(['High', 'Low'])
+  // The new filters are offered from what the titles carry.
+  for (const label of ['Country', 'Genre', 'Length']) expect(host.querySelector(`select[aria-label="${label}"]`)).not.toBeNull()
+})

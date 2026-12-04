@@ -1,0 +1,198 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Loader2, Search, Check, Lock, AlertCircle } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { cn } from '@/lib/utils'
+import { useApp } from '@/lib/appContext'
+import { isAdult } from '@/lib/adultFilter'
+import { getPackages, getPackagePrice, setPackageSubscribed } from '../stalkerApi'
+
+const GROUPS = [
+  { type: 'tv', title: 'Live TV' },
+  { type: 'video', title: 'Video on demand' },
+  { type: 'radio', title: 'Radio' },
+  { type: 'other', title: 'Plan' },
+]
+const FILTERS = [
+  { id: 'all', label: 'All' },
+  { id: 'on', label: 'Subscribed' },
+  { id: 'off', label: 'Not subscribed' },
+]
+
+const groupOf = (pkg) => (['tv', 'video', 'radio'].includes(pkg.type) ? pkg.type : 'other')
+
+function priceText(price, message) {
+  if (message) return message
+  if (price === null || price === undefined || price === '') return 'The portal did not give a price.'
+  if (Number(price) === 0) return 'No charge listed.'
+  return `The portal lists a price of ${price}.`
+}
+
+function PackageRow({ pkg, pending, onAsk, onCancel, onConfirm, busy }) {
+  const action = pkg.subscribed ? 'Unsubscribe' : 'Subscribe'
+  return (
+    <div className="rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] px-4 py-3">
+      <div className="flex items-center gap-3">
+        <div className="flex-1 min-w-0">
+          <p className="text-sm font-medium text-[var(--color-text)] truncate">{pkg.name || `Package ${pkg.id}`}</p>
+          <p className={cn('text-xs mt-0.5 flex items-center gap-1', pkg.subscribed ? 'text-[var(--color-success)]' : 'text-[var(--color-muted)]')}>
+            {pkg.subscribed ? <Check size={12} /> : null}
+            {pkg.subscribed ? 'Subscribed' : 'Not subscribed'}
+          </p>
+        </div>
+        {pkg.optional ? (
+          <Button
+            size="sm"
+            variant={pkg.subscribed ? 'outline' : 'default'}
+            disabled={busy || !!pending}
+            onClick={() => onAsk(pkg)}
+          >
+            {action}
+          </Button>
+        ) : (
+          <span className="flex items-center gap-1 text-xs text-[var(--color-muted)]" title="Part of the plan; it can't be changed here">
+            <Lock size={12} /> Included
+          </span>
+        )}
+      </div>
+      {pending && (
+        <div className="mt-3 border-t border-[var(--color-border)] pt-3 flex flex-col gap-2" role="group" aria-label={`Confirm ${action.toLowerCase()}`}>
+          <p className="text-sm text-[var(--color-text)]">
+            {pkg.subscribed ? 'Unsubscribe from' : 'Subscribe to'} <strong>{pkg.name}</strong>?
+          </p>
+          <p className="text-xs text-[var(--color-muted)]">
+            {pending.loading ? 'Asking the portal for the price…' : priceText(pending.price, pending.message)}
+            {' '}This changes your account with the provider, and the channel list reloads afterward.
+          </p>
+          <div className="flex gap-2">
+            <Button size="sm" variant={pkg.subscribed ? 'danger' : 'default'} disabled={pending.loading || busy} onClick={() => onConfirm(pkg)}>
+              {busy ? <Loader2 size={13} className="animate-spin" /> : null}
+              Confirm {action.toLowerCase()}
+            </Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export default function PackagesPanel() {
+  const { showAdult } = useApp()
+  const [packages, setPackages] = useState(null)
+  const [error, setError] = useState('')
+  const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState('all')
+  const [pending, setPending] = useState(null)   // { id, loading, price }
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState('')
+
+  const load = useCallback(() => {
+    setError('')
+    return getPackages()
+      .then((r) => setPackages(r.packages || []))
+      .catch((e) => setError(e.message || "Couldn't read the package list."))
+  }, [])
+  useEffect(() => { load() }, [load])
+
+  const ask = (pkg) => {
+    setNotice('')
+    setPending({ id: pkg.id, loading: true, price: null })
+    getPackagePrice(pkg.id)
+      .then((r) => setPending((p) => (p?.id === pkg.id ? { id: pkg.id, loading: false, price: r.price, message: r.message } : p)))
+      .catch(() => setPending((p) => (p?.id === pkg.id ? { id: pkg.id, loading: false, price: null } : p)))
+  }
+
+  const confirm = async (pkg) => {
+    setBusy(true)
+    setError('')
+    try {
+      const r = await setPackageSubscribed(pkg.id, !pkg.subscribed)
+      setPackages(r.packages || [])
+      setNotice(r.changed
+        ? `${pkg.subscribed ? 'Unsubscribed from' : 'Subscribed to'} ${pkg.name}. The channel list is reloading.`
+        : `The portal accepted the request but ${pkg.name} did not change.`)
+      setPending(null)
+    } catch (e) {
+      setError(e.message || "Couldn't change the subscription.")
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // With Show Adult Content off the adult packages are not offered at all.
+  const visible = useMemo(() => (showAdult ? packages : packages?.filter((p) => !isAdult(p.name))), [packages, showAdult])
+
+  const grouped = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    const shown = (visible || [])
+      .filter((p) => (!q || p.name.toLowerCase().includes(q)) && (filter === 'all' || (filter === 'on') === p.subscribed))
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }))
+    return GROUPS.map((g) => ({ ...g, items: shown.filter((p) => groupOf(p) === g.type) })).filter((g) => g.items.length)
+  }, [visible, query, filter])
+
+  const counts = useMemo(() => {
+    const list = visible || []
+    return { on: list.filter((p) => p.subscribed).length, total: list.length }
+  }, [visible])
+
+  return (
+    <div>
+      <p className="mb-4 text-sm text-[var(--color-muted)]">
+        {packages ? `${counts.on} of ${counts.total} subscribed.` : 'Reading the list from the portal…'}
+      </p>
+
+      {error && (
+        <div className="mb-4 flex items-center gap-2 rounded-[var(--radius-md)] border border-[var(--color-live)]/40 bg-[var(--color-live)]/10 px-3 py-2 text-sm text-[var(--color-live)]" role="alert">
+          <AlertCircle size={15} className="shrink-0" /> {error}
+        </div>
+      )}
+      {notice && <p className="mb-4 text-sm text-[var(--color-success)]" role="status">{notice}</p>}
+
+      {!packages && !error && (
+        <div className="flex justify-center py-16"><Loader2 size={24} className="animate-spin text-[var(--color-primary-light)]" /></div>
+      )}
+
+      {packages && (
+        <>
+          <div className="mb-5 flex flex-wrap items-center gap-2">
+            <div className="relative flex-1 min-w-[12rem]">
+              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--color-muted)]" />
+              <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search packages" aria-label="Search packages" className="pl-8" />
+            </div>
+            <div className="flex gap-1" role="radiogroup" aria-label="Show">
+              {FILTERS.map((f) => (
+                <Button key={f.id} size="sm" role="radio" aria-checked={filter === f.id} variant={filter === f.id ? 'default' : 'outline'} onClick={() => setFilter(f.id)}>
+                  {f.label}
+                </Button>
+              ))}
+            </div>
+          </div>
+
+          {grouped.length === 0 ? (
+            <p className="py-12 text-center text-sm text-[var(--color-muted)]">
+              {visible.length ? 'No packages match.' : 'The portal lists no packages for this plan.'}
+            </p>
+          ) : grouped.map((g) => (
+            <section key={g.type} className="mb-6">
+              <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)]">{g.title}</h2>
+              <div className="flex flex-col gap-2">
+                {g.items.map((pkg) => (
+                  <PackageRow
+                    key={pkg.id}
+                    pkg={pkg}
+                    pending={pending?.id === pkg.id ? pending : null}
+                    busy={busy}
+                    onAsk={ask}
+                    onCancel={() => setPending(null)}
+                    onConfirm={confirm}
+                  />
+                ))}
+              </div>
+            </section>
+          ))}
+        </>
+      )}
+    </div>
+  )
+}

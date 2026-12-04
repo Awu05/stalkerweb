@@ -102,7 +102,7 @@ if (savedVodConnection) {
 
 // Viewers: each person's favorites and channel filters (viewers/ViewersManager.js).
 // On the first start after the upgrade, the Default viewer takes over what was
-// shared: the favorites, Show Adult, and the active profile's hidden genres and
+// shared: the favorites and the active profile's hidden genres and
 // languages. The old files and fields are left in place.
 const ViewersManager = require('./viewers/ViewersManager');
 const viewersManager = new ViewersManager(config.dataDir);
@@ -110,7 +110,6 @@ const viewersManager = new ViewersManager(config.dataDir);
   const legacy = profilesManager.getActive();
   viewersManager.ensureInitialized({
     favorites:         favoritesManager.getRaw(),
-    showAdult:         exportSettingsCache.load()?.show_adult === true,
     disabledGenres:    legacy?.disabledGenres,
     disabledLanguages: legacy?.disabledLanguages,
   });
@@ -134,7 +133,7 @@ require('./lib/viewerFilters').installViewerFilters(appState, { viewers: viewers
 // players on live channels, 0 = off. Saved in Settings, else LIVE_BUFFER_SECONDS.
 appState.getLiveBufferSeconds = () => exportSettingsCache.load()?.live_buffer_seconds ?? config.liveBufferSeconds;
 
-const { authRoutes, connectPortal } = require('./routes/auth')(appState, config);
+const { authRoutes, connectPortal, disconnectSession, currentProfileId } = require('./routes/auth')(appState, config);
 
 // ── Idle auto-disconnect ───────────────────────────────────────────────────
 // Tear down the session after the idle timeout of no stream/proxy activity.
@@ -292,6 +291,9 @@ const tmdb = new Tmdb({
 });
 const { Anilist } = require('./vod/home/Anilist');
 const anilist = new Anilist({ file: path.join(config.dataDir, 'cache', 'anilist.json') });
+// Genres, ratings and countries the portal leaves out, from AniList (anime) and TMDB (vod/MetaEnricher.js).
+appState.vodMeta = new (require('./vod/MetaEnricher').MetaEnricher)({ appState, tmdb, anilist, file: path.join(config.dataDir, 'cache', 'vod-meta.json') });
+appState.vodMeta.start();
 const newEpisodes = new (require('./vod/home/NewEpisodes').NewEpisodes)({ appState, watchStore });
 const vodHomeRoutes = require('./routes/vodHome')(appState, { watchStore, tmdb, newEpisodes, anilist });
 
@@ -360,6 +362,8 @@ const viewersRoutes   = require('./routes/viewers')(viewersManager);
 // store, or the last connection's (the tracker's scope), which a wake goes back to.
 const profilesRoutes  = require('./routes/profiles')(profilesManager, {
   savedListsDir: path.join(config.dataDir, 'cache', 'vod'),
+  // Deleting the connection you are on disconnects you from it.
+  onDeleted: (gone) => { if (gone?.id && currentProfileId() === gone.id) disconnectSession(); },
   inUse: (folder) => [appState.vodManager?.store?.dir, appState.listRefresh?.scope]
     .some((d) => d && path.resolve(d) === path.resolve(folder)),
 });
@@ -408,6 +412,7 @@ app.use('/api/logos', logosRoutes);
 app.use('/api/favorites', favoritesRoutes);
 app.use('/api/profiles', profilesRoutes);
 app.use('/api/device-presets', devicePresetsRoutes);
+app.use('/api/packages', require('./routes/packages')(appState));
 app.use('/api/viewers', viewersRoutes);
 app.use('/api/export', exportRoutes);
 app.use('/api/m3u', m3uRoutes);

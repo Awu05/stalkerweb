@@ -1,0 +1,107 @@
+// @vitest-environment jsdom
+import { afterEach, expect, it, vi } from 'vitest'
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { AppContext } from '@/lib/appContext'
+import PackagesPanel from './PackagesPanel'
+
+globalThis.IS_REACT_ACT_ENVIRONMENT = true
+
+let host, root
+const button = (text) => [...host.querySelectorAll('button')].find((el) => el.textContent.trim() === text)
+const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)) })
+
+const list = (uk = false) => ({ packages: [
+  { id: '1', name: 'RADIO', type: 'radio', optional: false, subscribed: true },
+  { id: '2', name: 'ENGLISH | UK', type: 'tv', optional: true, subscribed: uk },
+  { id: '3', name: 'VOD - Hindi', type: 'video', optional: true, subscribed: false },
+] })
+
+async function mount() {
+  const posts = []
+  vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+    if (url === '/api/packages' && !options?.method) return Response.json(list())
+    if (url === '/api/packages/2/price') return Response.json({ id: '2', price: '5.00' })
+    if (url === '/api/packages/2' && options?.method === 'POST') {
+      posts.push(JSON.parse(options.body))
+      return Response.json({ packages: list(true).packages, changed: true })
+    }
+    return Response.json({})
+  }))
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  root = createRoot(host)
+  await act(async () => { root.render(<AppContext.Provider value={{ showAdult: false }}><PackagesPanel /></AppContext.Provider>) })
+  await settle()
+  return posts
+}
+
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+  vi.unstubAllGlobals()
+})
+
+it('groups packages and locks the ones the plan includes', async () => {
+  await mount()
+  expect(host.textContent).toContain('Live TV')
+  expect(host.textContent).toContain('Video on demand')
+  expect(host.textContent).toContain('Included')
+  expect(host.textContent).toContain('1 of 3 subscribed')
+})
+
+it('shows the price and subscribes only after Confirm', async () => {
+  const posts = await mount()
+  await act(async () => { button('Subscribe')?.click() })
+  await settle()
+  expect(host.textContent).toContain('price of 5.00')
+  expect(posts).toEqual([])
+  await act(async () => { button('Confirm subscribe').click() })
+  await settle()
+  expect(posts).toEqual([{ subscribe: true, confirm: true }])
+  expect(host.textContent).toContain('Subscribed to ENGLISH | UK')
+})
+
+it('cancel leaves the account alone', async () => {
+  const posts = await mount()
+  await act(async () => { button('Subscribe').click() })
+  await settle()
+  await act(async () => { button('Cancel').click() })
+  expect(posts).toEqual([])
+  expect(host.textContent).not.toContain('Confirm subscribe')
+})
+
+it('lists each group alphabetically', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ packages: [
+    { id: '1', name: 'Zulu', type: 'tv', optional: true, subscribed: false },
+    { id: '2', name: 'alpha', type: 'tv', optional: true, subscribed: false },
+    { id: '3', name: 'Mid', type: 'tv', optional: true, subscribed: false },
+  ] })))
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  root = createRoot(host)
+  await act(async () => { root.render(<AppContext.Provider value={{ showAdult: false }}><PackagesPanel /></AppContext.Provider>) })
+  await settle()
+  const names = [...host.querySelectorAll('p.font-medium')].map((el) => el.textContent)
+  expect(names).toEqual(['alpha', 'Mid', 'Zulu'])
+})
+
+it('leaves adult packages out unless Show Adult Content is on', async () => {
+  const adult = [
+    { id: '1', name: 'ENGLISH | USA', type: 'tv', optional: true, subscribed: true },
+    { id: '2', name: 'LIVE- ADULT', type: 'tv', optional: true, subscribed: true },
+    { id: '3', name: 'VOD- ADULT', type: 'video', optional: true, subscribed: false },
+  ]
+  for (const on of [false, true]) {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ packages: adult })))
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    await act(async () => { root.render(<AppContext.Provider value={{ showAdult: on }}><PackagesPanel /></AppContext.Provider>) })
+    await settle()
+    expect(host.textContent.includes('LIVE- ADULT')).toBe(on)
+    expect(host.textContent.includes('VOD- ADULT')).toBe(on)
+    expect(host.textContent).toContain(on ? '2 of 3 subscribed' : '1 of 1 subscribed')
+    if (!on) { act(() => root.unmount()); host.remove() }
+  }
+})

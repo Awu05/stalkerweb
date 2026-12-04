@@ -333,13 +333,16 @@ export default function ChannelsPage() {
   // Recently watched, as the channels themselves once they're loaded — the
   // saved entry has no channel number and may have an old name.
   const channelsById = useMemo(() => new Map((rawData?.channels ?? []).map(c => [String(c.uniqueId), c])), [rawData])
+  // Adult channels are left out of it unless Show Adult Content is on (the saved
+  // history keeps them, so they return when it is turned back on).
   const recentChannels = useMemo(() =>
     recentlyWatched.map(r => ({
       ...r,
       channel: channelsById.get(String(r.uniqueId)) ?? { uniqueId: r.uniqueId, name: r.name, number: r.number },
       logoUrl: logoMap[r.uniqueId] || r.logo,
-    })).slice(0, 10),
-    [recentlyWatched, logoMap, channelsById]
+    })).filter(r => showAdult || (!isAdult(r.channel.genre) && !isAdult(r.channel.name)))
+      .slice(0, 10),
+    [recentlyWatched, logoMap, channelsById, showAdult]
   )
 
   // ── Virtualized grid ──────────────────────────────────────────────────────

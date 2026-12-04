@@ -1,7 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
-import { createPortal } from 'react-dom'
 import {
-  Play, Star, ShieldCheck, PlaySquare, User, ArrowLeft, Download, Check, CheckCircle2, Circle, Loader2, Film, X,
+  Play, Star, ShieldCheck, PlaySquare, User, ArrowLeft, Download, Check, CheckCircle2, Circle, Loader2, Film,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { getVodSeasons, getVodEpisodes, getVodDetails } from '../../stalkerApi'
@@ -196,8 +195,9 @@ export default function TitleDetails({ item, onClose, onPlayMovie, onPlayEpisode
   const resumable = !!point && point.position >= VOD_RESUME_MIN_SECS && !(point.duration > 0 && point.position / point.duration >= VOD_DONE_FRACTION)
   const continueLabel = next && episodeLabel({ season: seasonNoOf(next.season), episode: next.episode.seriesNumber, name: next.episode.name })
 
-  return createPortal(
-    <div className="fixed inset-0 z-50 overflow-y-auto overscroll-contain bg-[var(--color-bg)]" role="dialog" aria-modal="true" aria-label={title}>
+  // Inline, not a portal on <body>: it fills the titles area it is placed in (pages/VodPage.jsx).
+  return (
+    <div className="absolute inset-0 z-20 overflow-y-auto overscroll-contain bg-[var(--color-bg)]" role="dialog" aria-modal="true" aria-label={title}>
       <div className="relative">
         {/* Hero */}
         {d?.backdropUrl && (
@@ -207,8 +207,8 @@ export default function TitleDetails({ item, onClose, onPlayMovie, onPlayEpisode
             <div className="absolute inset-0 bg-gradient-to-t from-[var(--color-bg)] via-transparent to-[var(--color-bg)]/40" />
           </div>
         )}
-        <button type="button" onClick={onClose} aria-label="Close" className="absolute top-4 right-4 z-10 p-2 rounded-full bg-black/50 text-white/80 hover:bg-black/70 hover:text-white transition-colors">
-          <X size={18} />
+        <button type="button" onClick={onClose} aria-label="Back to the list" className="absolute top-3 left-4 z-10 flex items-center gap-1.5 rounded-full bg-black/50 py-1.5 pl-2.5 pr-3.5 text-sm font-medium text-white/80 transition-colors hover:bg-black/70 hover:text-white">
+          <ArrowLeft size={16} /> Back
         </button>
 
         <div className="relative px-4 sm:px-8 lg:px-12 pt-12 sm:pt-14 pb-10 flex flex-col sm:flex-row gap-6 sm:gap-8">
@@ -266,7 +266,6 @@ export default function TitleDetails({ item, onClose, onPlayMovie, onPlayEpisode
               {!series && (
                 <button type="button" className={ghost} onClick={() => onDownloadMovie(item)}><Download size={15} />Download</button>
               )}
-              <button type="button" className={ghost} onClick={onClose}><ArrowLeft size={15} />Back</button>
             </div>
           </div>
         </div>
@@ -354,7 +353,6 @@ export default function TitleDetails({ item, onClose, onPlayMovie, onPlayEpisode
           )}
         </div>
       </div>
-    </div>,
-    document.body,
+    </div>
   )
 }

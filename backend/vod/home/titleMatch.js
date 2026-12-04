@@ -12,6 +12,8 @@ const { stripAccents } = require('../../lib/text');
 const LEADING_TAG = /^\s*(?:\|[A-Za-z]{2,3}\||\[[A-Za-z]{2,3}\]|[A-Z]{2,3}\s*[-:|])\s*/;
 const BRACKETED_TAG = /\[[^\]]*\]/g;
 const TRAILING_TAG = /(?:\s|-)+(?:4K|UHD|FHD|HD|SD|HEVC|H265|MULTI|MULTISUB|SUB|DUB|VOSTFR)\s*$/i;
+// A release tag in brackets at the end of a name: "Josephine (PREDVD)", "Heat (1080p)".
+const PAREN_TAG = /\s*\(\s*(?:PRE-?DVD|CAM|HDCAM|TS|HDTS|TC|SCR|DVDSCR|WEB|WEB-?RIP|WEB-?DL|HDRIP|DVDRIP|BLU-?RAY|BDRIP|BRRIP|HDTV|\d{3,4}p|x26[45]|HEVC|HDR|REMUX|4K|UHD|FHD|HD|SD|MULTI|SUB|DUB|VOSTFR|EXTENDED|UNRATED|THEATRICAL|IMAX)\s*\)\s*$/i;
 const YEAR_IN_NAME = /\(\s*(\d{4})\s*\)\s*$/;
 const fold = (name) => stripAccents(name).toLowerCase();
 const identities = new WeakMap();
@@ -22,16 +24,56 @@ function stripTrailingTags(name) {
   let previous;
   do {
     previous = s;
-    s = s.replace(TRAILING_TAG, '');
+    s = s.replace(TRAILING_TAG, '').replace(PAREN_TAG, '');
   } while (s !== previous);
   return s;
 }
 
-function normalizeTitle(name) {
+/** The name as TMDB / AniList would spell it, for searching: no portal tags, brackets or "(2026)", punctuation kept. */
+function cleanTitle(name) {
   const decorated = String(name ?? '').replace(LEADING_TAG, '').replace(BRACKETED_TAG, '');
-  const s = stripTrailingTags(stripTrailingTags(decorated).replace(YEAR_IN_NAME, ''));
+  return stripTrailingTags(stripTrailingTags(decorated).replace(YEAR_IN_NAME, '')).replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * A name reduced to letters and digits only, for deciding two spellings are the
+ * same title whatever the punctuation or spacing ("A Dog's Perfect Christmas",
+ * "A Dogs Perfect Christmas", "Spider-Man", "Spiderman"). Both sides are
+ * cleaned the same way, TMDB's and AniList's names as well as the portal's.
+ */
+function compactTitle(name) {
+  // Roman numerals count as the digits they stand for ("Deathgasm II" is "Deathgasm 2"); I, V and X stay letters.
+  return normalizeTitle(name).split(' ').map((word) => ROMAN_TO_DIGIT[word] ?? word).join('');
+}
+
+const ROMAN_TO_DIGIT = { ii: '2', iii: '3', iv: '4', vi: '6', vii: '7', viii: '8', ix: '9' };
+const DIGIT_TO_ROMAN = { 2: 'II', 3: 'III', 4: 'IV', 5: 'V', 6: 'VI', 7: 'VII', 8: 'VIII', 9: 'IX' };
+
+/**
+ * The title spelled the other way round, for searching: "Deathgasm 2: Goremageddon" ->
+ * ["Deathgasm II: Goremageddon"] and back. A search matches whole words, so one spelling never
+ * finds the other. [] when there is no numeral to swap.
+ */
+function numeralSpellings(title) {
+  const swapped = String(title ?? '').replace(/\b(?:II|III|IV|VI|VII|VIII|IX|[2-9])\b/gi, (word) => (/^\d$/.test(word) ? DIGIT_TO_ROMAN[word] : ROMAN_TO_DIGIT[word.toLowerCase()]));
+  return swapped !== title ? [swapped] : [];
+}
+
+/**
+ * The name before a subtitle, compacted, or '' when it has none: "How to Talk Australians: The Movie"
+ * -> "howtotalkaustralians". Only a colon or a spaced dash starts a subtitle, so "Scream 2" is not "Scream".
+ */
+function baseTitle(name) {
+  const m = String(name ?? '').match(/^(.+?)(?::|\s[-–—]\s)/);
+  return m ? compactTitle(m[1]) : '';
+}
+
+function normalizeTitle(name) {
+  const s = cleanTitle(name);
   // Explicit kana and kanji ranges also work on Solo's Node build without ICU.
+  // Apostrophes go without leaving a gap, so "Betty's" and "Bettys" are the same name.
   return fold(s)
+    .replace(/['`´ʹʻʼʽ‘’‛′‵]/g, '')
     .replace(/&/g, ' and ')
     .replace(/[^a-z0-9\u3005\u3041-\u309f\u30a1-\u30fa\u30fc-\u30ff\u3400-\u4dbf\u4e00-\u9fff]+/g, ' ')
     .trim();
@@ -126,4 +168,4 @@ function matchToCatalog(tmdbItems, entries, kind) {
   return matched;
 }
 
-module.exports = { fold, normalizeTitle, yearOf, titleIdentity, uniqueTitles, matchToCatalog };
+module.exports = { fold, cleanTitle, compactTitle, baseTitle, numeralSpellings, normalizeTitle, yearOf, titleIdentity, uniqueTitles, matchToCatalog };

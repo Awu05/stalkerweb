@@ -61,3 +61,29 @@ describe('DELETE /api/profiles/:id — the connection in use (review)', () => {
     expect(fs.existsSync(folder)).toBe(true)
   })
 })
+
+describe('DELETE /api/profiles/:id — tells the server which connection went', () => {
+  it('calls onDeleted with the deleted profile', async () => {
+    const seen = []
+    const app = express()
+    app.use(express.json())
+    app.use('/api/profiles', profilesModule(pm, { onDeleted: (gone) => seen.push(gone.id) }))
+    const s = await new Promise((r) => { const x = app.listen(0, () => r(x)) })
+    const p = pm.create({ portal: 'http://other.example.com', mac: '00:1a:79:00:00:09' })
+    await fetch(`http://127.0.0.1:${s.address().port}/api/profiles/${p.id}`, { method: 'DELETE' })
+    s.closeAllConnections(); s.close()
+    expect(seen).toEqual([p.id])
+  })
+
+  it('still deletes when the hook throws', async () => {
+    const app = express()
+    app.use(express.json())
+    app.use('/api/profiles', profilesModule(pm, { onDeleted: () => { throw new Error('boom') } }))
+    const s = await new Promise((r) => { const x = app.listen(0, () => r(x)) })
+    const p = pm.create({ portal: 'http://third.example.com', mac: '00:1a:79:00:00:08' })
+    const res = await fetch(`http://127.0.0.1:${s.address().port}/api/profiles/${p.id}`, { method: 'DELETE' })
+    s.closeAllConnections(); s.close()
+    expect(res.status).toBe(200)
+    expect(pm.get(p.id)).toBeFalsy()
+  })
+})

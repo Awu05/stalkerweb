@@ -154,3 +154,19 @@ it('opens Advanced at once for a profile that has a hash value', async () => {
   expect(host.querySelector('#prof-fp-prehash').value).toBe('abc123')
 })
 
+
+it('the connected card offers Disconnect, not Reconnect; other cards offer Connect', async () => {
+  const copy = { ...profile, id: 'p2', name: 'Copy' }
+  const { fetch, render } = await mount(null, { profiles: [profile, copy] })
+  await render(null, { connected: true, portalLive: true, badge: { tone: 'ok' }, connection: { profileId: 'p2', sessionId: 's' }, setConnected: () => {}, refreshConnection: () => {}, setLastPingAt: () => {}, setIdleInfo: () => {} })
+  const labels = [...host.querySelectorAll('button')].map(el => el.textContent.trim())
+  expect(labels).not.toContain('Reconnect')
+  expect(labels.filter(text => text === 'Connect')).toHaveLength(1)
+  // Exactly one Disconnect: on the connected card (the page header has none).
+  expect(labels.filter(text => text === 'Disconnect')).toHaveLength(1)
+
+  // A wake that failed leaves nothing to disconnect from: Reconnect comes back.
+  await render(null, { connected: true, portalLive: false, badge: { tone: 'error', text: 'x' }, connection: { profileId: 'p2' } })
+  expect([...host.querySelectorAll('button')].map(el => el.textContent.trim())).toContain('Reconnect')
+  expect(fetch).toBeDefined()
+})

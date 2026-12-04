@@ -27,6 +27,7 @@ function entryOf(item, type, category, basePath) {
     year: item.year ?? '',
     genres: Array.isArray(item.genres) ? item.genres : [],
     director: item.director ?? '',
+    country: item.country ?? '',
     actors: item.actors ?? '',
     rating: Number(item.rating) || 0,
     added: item.added ?? '',
@@ -49,6 +50,12 @@ function entryOf(item, type, category, basePath) {
  * Keep alternate real categories for viewer filters. Only use "All" for
  * titles missing from the real categories.
  */
+/** The catalogue index if it is already built and current, else null: never builds it (building reads every saved list). */
+function peekCatalogIndex(store) {
+  const cached = store ? cache.get(store) : null;
+  return cached && cached.meta === store._meta() ? cached : null;
+}
+
 function catalogIndex(store) {
   if (!store) return emptyCatalog;
   const meta = store._meta();
@@ -164,4 +171,4 @@ function viewerCatalog(appState, store) {
   };
 }
 
-module.exports = { catalogIndex, visibleCatalog, viewerCatalog, visibleTo, searchCatalog, titleKeyOf };
+module.exports = { catalogIndex, peekCatalogIndex, visibleCatalog, viewerCatalog, visibleTo, searchCatalog, titleKeyOf };

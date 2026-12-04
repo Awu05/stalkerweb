@@ -99,4 +99,12 @@ describe('Anilist details', () => {
   it('strips AniList markup from a description', () => {
     expect(plainText('One<br><br><br>Two &amp; <b>three</b>')).toBe('One\n\nTwo & three')
   })
+
+  it('matches a name with a subtitle the portal lacks, only with the years close', () => {
+    const a = make()
+    const media = [{ id: 1, format: 'TV', seasonYear: 2021, title: { english: 'Fate: Stay Night', romaji: 'Fate/stay night' }, synonyms: [] }]
+    expect(a._pick(media, 'series', 'Fate', 2021)?.id).toBe(1)
+    expect(a._pick(media, 'series', 'Fate', 2015)).toBeNull()
+    expect(a._pick(media, 'series', 'Fate', null)).toBeNull()
+  })
 })

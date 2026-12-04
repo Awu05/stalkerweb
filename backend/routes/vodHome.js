@@ -163,6 +163,7 @@ module.exports = function vodHomeRoutes(appState, { watchStore, tmdb = null, new
       }
       if (failure && !details) throw failure;
       if (!details) return res.json(none);
+      appState.vodMeta?.learn(entry, details);
       // This title's own rating beats the list's.
       if (details.rating > 0) {
         for (const e of [entry, ...(entry.alternates ?? [])]) { e.detailRating = details.rating; e.rating = details.rating; }

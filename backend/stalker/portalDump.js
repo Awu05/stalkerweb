@@ -153,4 +153,4 @@ async function portalDump({ sessionManager, channelManager }, { redacted = true,
   };
 }
 
-module.exports = { portalDump };
+module.exports = { portalDump, allPackages };

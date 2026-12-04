@@ -449,11 +449,11 @@ module.exports = function authModule(appState, config, { connectOnce } = {}) {
   });
 
   // ── DELETE /api/auth/disconnect ────────────────────────────────────────────
-  router.delete('/disconnect', (req, res) => {
+  // Turned off on purpose: a connect still running is cancelled, it is not
+  // asleep (no request wakes it) — and saved, so a restart doesn't either.
+  // The next successful connect clears it.
+  function disconnectSession() {
     if (appState.sessionManager) log.info(TAG, 'disconnecting session');
-    // Turned off on purpose: a connect still running is cancelled, it is not
-    // asleep (no request wakes it) — and saved, so a restart doesn't either.
-    // The next successful connect clears it.
     cancelPending();
     dropSession(appState, { asleep: false });
     clearTimeout(appState._idleTimer);
@@ -461,6 +461,17 @@ module.exports = function authModule(appState, config, { connectOnce } = {}) {
     appState.lastActivityAt = null;
     const saved = cache.load();
     if (saved) cache.save({ ...saved, user_disconnected: true });
+  }
+
+  // The profile the server is on — connected, or asleep and waking to it.
+  function currentProfileId() {
+    if (appState.sessionManager?.isAuthenticated()) return appState.sessionManager.profileId ?? null;
+    if (appState.asleep) return cache.load()?.last_good?.profile_id ?? null;
+    return null;
+  }
+
+  router.delete('/disconnect', (req, res) => {
+    disconnectSession();
     res.json({ success: true });
   });
 
@@ -482,5 +493,5 @@ module.exports = function authModule(appState, config, { connectOnce } = {}) {
     }
   });
 
-  return { authRoutes: router, connectPortal };
+  return { authRoutes: router, connectPortal, disconnectSession, currentProfileId };
 };

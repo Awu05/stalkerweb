@@ -16,7 +16,7 @@ const { VodListStore } = require('../vod/VodListStore');
 // [savedListsDir]: where each connection's saved lists are (vod/VodListStore) —
 // a deleted connection's go with it, unless another one has the same portal and
 // MAC, or [inUse](folder): the connection the server is on (or wakes to) reads them.
-module.exports = function profilesModule(profilesManager, { savedListsDir = null, inUse = () => false } = {}) {
+module.exports = function profilesModule(profilesManager, { savedListsDir = null, inUse = () => false, onDeleted = () => {} } = {}) {
   const router = express.Router();
 
   const sameConnection = (a, b) =>
@@ -84,6 +84,8 @@ module.exports = function profilesModule(profilesManager, { savedListsDir = null
     const gone = profilesManager.get(req.params.id);
     const ok = profilesManager.remove(req.params.id);
     if (!ok) return res.status(404).json({ error: 'profile not found' });
+    // The server is told first, so deleting the connection it is on disconnects it.
+    try { onDeleted(gone); } catch (e) { log.warn('profiles', `disconnect after delete failed: ${e.message}`); }
     forgetSavedLists(gone);
     res.json({ success: true });
   });

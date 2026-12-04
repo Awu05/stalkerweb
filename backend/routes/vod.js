@@ -223,8 +223,9 @@ module.exports = function vodRoutes(appState, config, { watchStore = null, skipS
     let type = req.query.type === 'series' ? 'series' : 'vod';
     if (type === 'series') type = (await vodLayout(vodManager)).seriesType;
     const from = Math.max(0, parseInt(req.query.from, 10) || 0);
+    // Genres, rating and country TMDB supplied for what the portal left blank (vod/MetaEnricher.js).
     const withImages = (items) => items.map((item) => ({
-      ...item,
+      ...(appState.vodMeta?.enrich(item) ?? item),
       screenshotUrl: item.screenshotUri ? vodManager.resolveScreenshot(item.screenshotUri) : null,
     }));
 
@@ -262,6 +263,41 @@ module.exports = function vodRoutes(appState, config, { watchStore = null, skipS
     const items = walk ? walk.items.slice(0) : [];
     appState.touchActivity?.();
     res.json({ items: withImages(items.slice(from)), loaded: items.length, total: walk?.total ?? 0, complete: false });
+  });
+
+  // GET /api/vod/meta/status — { configured, running, total, done }: the background
+  // fill-in of genres, ratings and countries from TMDB (the filters say so while it runs).
+  router.get('/meta/status', (req, res) => {
+    res.json(appState.vodMeta?.status() ?? { configured: false, running: false, total: 0, done: 0 });
+  });
+
+  // POST /api/vod/meta/start — begins a pass now; POST /api/vod/meta/cancel — stops it
+  // after the title it is on. Both answer with the status.
+  router.post('/meta/start', (req, res) => {
+    const meta = appState.vodMeta;
+    if (!meta?.configured()) return res.status(400).json({ error: 'Nothing to look titles up with yet.' });
+    res.json(meta.begin());
+  });
+  router.post('/meta/retry', (req, res) => {
+    const meta = appState.vodMeta;
+    if (!meta?.configured()) return res.status(400).json({ error: 'Nothing to look titles up with yet.' });
+    res.json(meta.begin({ onlyMissed: true }));
+  });
+  // GET /api/vod/meta/missed — the titles not found. POST { key, input } points one at the right
+  // TMDB / AniList entry (link, id, or another title) and looks it up now: { found, title }.
+  router.get('/meta/missed', (req, res) => {
+    res.json({ titles: (appState.vodMeta?.missed() ?? []).map(({ entry, ...m }) => m) });
+  });
+  router.post('/meta/missed', async (req, res) => {
+    try {
+      res.json(await appState.vodMeta.resolve(String(req.body?.key ?? ''), req.body?.input));
+    } catch (e) {
+      res.status(e.status ?? 502).json({ error: e.status ? e.message : `Could not reach the lookup service: ${e.message}` });
+    }
+  });
+  router.post('/meta/cancel', (req, res) => {
+    appState.vodMeta?.cancel();
+    res.json(appState.vodMeta?.liveStatus() ?? { configured: false, running: false });
   });
 
   // GET /api/vod/seasons/:movieId
