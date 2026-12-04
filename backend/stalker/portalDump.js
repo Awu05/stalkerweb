@@ -13,7 +13,7 @@ const SHARE_ACCOUNT_FIELDS = ['tariff_plan', 'end_date'];
 const SHARE_MODULE_FIELDS = ['all_modules', 'switchable_modules', 'disabled_modules', 'restricted_modules'];
 const SHARE_CATEGORY_FIELDS = ['id', 'title', 'number', 'censored'];
 // A package's public label: name, kind, whether it's on, and its portal id.
-const SHARE_PACKAGE_FIELDS = ['package_id', 'name', 'type', 'subscribed'];
+const SHARE_PACKAGE_FIELDS = ['package_id', 'name', 'type', 'optional', 'subscribed'];
 
 const plainFields = (obj, keys) => Object.fromEntries(keys
   .filter((k) => ['string', 'number', 'boolean'].includes(typeof obj?.[k])
@@ -38,7 +38,7 @@ function shareableCall(name, result) {
     return items ? { ok: true, items: items.length, categories: items } : { ok: true };
   }
   if (name === 'service_packages') {
-    const rows = rowsOf(result);
+    const rows = rowsOf(Array.isArray(result?.data) ? result.data : result);
     return rows.length ? { ok: true, items: rows.length, packages: rows.map((row) => plainFields(row, SHARE_PACKAGE_FIELDS)) } : { ok: true };
   }
   return { ok: true, ...(Array.isArray(result) ? { items: result.length } : {}) };
@@ -70,6 +70,25 @@ const CALLS = [
   // The STB's Account > Service management list (packages a user can subscribe to).
   ['service_packages', { type: 'account_info', action: 'get_user_packages' }],
 ];
+
+// The package list comes a page at a time (total_items, max_page_items, data); read the rest.
+async function allPackages(client, params, first, { signal, timeout }) {
+  if (!Array.isArray(first?.data)) return first;
+  const rows = [...first.data];
+  const total = Number(first.total_items) || rows.length;
+  for (let page = 2; rows.length < total && page <= 20 && !signal?.aborted; page++) {
+    let more;
+    try {
+      const body = await client._stalkerCall({ ...params, p: page }, false, { signal, timeout });
+      more = (body?.js ?? body)?.data;
+    } catch { break; }
+    const seen = new Set(rows.map((row) => row?.id));
+    const fresh = Array.isArray(more) ? more.filter((row) => !seen.has(row?.id)) : [];
+    if (!fresh.length) break;
+    rows.push(...fresh);
+  }
+  return { ...first, data: rows };
+}
 
 function genreIds(value) {
   if (!value || typeof value !== 'object') return null;
@@ -108,7 +127,8 @@ async function portalDump({ sessionManager, channelManager }, { redacted = true,
     }
     try {
       const body = await client._stalkerCall(params, false, { signal, timeout });
-      const result = body?.js ?? body;
+      let result = body?.js ?? body;
+      if (name === 'service_packages') result = await allPackages(client, params, result, { signal, timeout });
       if (name === 'itv_genres') { genres = genreIds(body?.js); genreRows = genres ? rowsOf(result) : null; }
       calls[name] = redacted ? shareableCall(name, result) : result;
     } catch (error) {

@@ -151,3 +151,23 @@ describe('portal dump route', () => {
     expect(session.client._stalkerCall).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('service packages', () => {
+  const pkg = (id, optional, subscribed) => ({ id, package_id: id, name: `Pkg ${id}`, type: 'tv', optional, subscribed, description: 'private' });
+  it('reads every page and shares only the package labels', async () => {
+    const pages = { 1: [pkg('1', false, true), pkg('2', true, false)], 2: [pkg('3', true, false)] };
+    const call = vi.fn(async (p) => (p.action === 'get_user_packages'
+      ? { js: { total_items: 3, max_page_items: 2, data: pages[p.p || 1] } } : { js: {} }));
+    const session = new SessionManager({ _stalkerCall: call, stbGetProfile: async () => ({ js: rawProfile }) });
+    await session._getProfile();
+    session.authenticated = true;
+    const full = await portalDump({ sessionManager: session }, { redacted: false });
+    const safe = await portalDump({ sessionManager: session });
+    expect(full.calls.service_packages.data.map((r) => r.id)).toEqual(['1', '2', '3']);
+    expect(safe.calls.service_packages).toEqual({ ok: true, items: 3, packages: [
+      { package_id: '1', name: 'Pkg 1', type: 'tv', optional: false, subscribed: true },
+      { package_id: '2', name: 'Pkg 2', type: 'tv', optional: true, subscribed: false },
+      { package_id: '3', name: 'Pkg 3', type: 'tv', optional: true, subscribed: false },
+    ] });
+  });
+});
