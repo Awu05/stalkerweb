@@ -12,6 +12,8 @@ const SHARE_PROFILE_FIELDS = ['stb_type', 'hw_version', 'image_version', 'versio
 const SHARE_ACCOUNT_FIELDS = ['tariff_plan', 'end_date'];
 const SHARE_MODULE_FIELDS = ['all_modules', 'switchable_modules', 'disabled_modules', 'restricted_modules'];
 const SHARE_CATEGORY_FIELDS = ['id', 'title', 'number', 'censored'];
+// A package's public label: name, kind, whether it's on, and its portal id.
+const SHARE_PACKAGE_FIELDS = ['package_id', 'name', 'type', 'subscribed'];
 
 const plainFields = (obj, keys) => Object.fromEntries(keys
   .filter((k) => ['string', 'number', 'boolean'].includes(typeof obj?.[k])
@@ -34,6 +36,10 @@ function shareableCall(name, result) {
   if (name === 'itv_genres' || name === 'vod_categories') {
     const items = shareableCategories(result);
     return items ? { ok: true, items: items.length, categories: items } : { ok: true };
+  }
+  if (name === 'service_packages') {
+    const rows = rowsOf(result);
+    return rows.length ? { ok: true, items: rows.length, packages: rows.map((row) => plainFields(row, SHARE_PACKAGE_FIELDS)) } : { ok: true };
   }
   return { ok: true, ...(Array.isArray(result) ? { items: result.length } : {}) };
 }
@@ -62,7 +68,7 @@ const CALLS = [
   ['vod_categories',   { type: 'vod', action: 'get_categories' }],
   ['series_categories', { type: 'series', action: 'get_categories' }],
   // The STB's Account > Service management list (packages a user can subscribe to).
-  ['service_packages', { type: 'services_package', action: 'get_packages' }],
+  ['service_packages', { type: 'account_info', action: 'get_user_packages' }],
 ];
 
 function genreIds(value) {
