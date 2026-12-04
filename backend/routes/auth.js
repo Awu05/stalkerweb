@@ -209,6 +209,7 @@ module.exports = function authModule(appState, config, { connectOnce } = {}) {
       signature: signature || '',
       connection_timeout: connection_timeout || 10,
       token: resolvedToken,
+      ...fingerprint,   // a reconnect from this saved config keeps the profile's device
     };
     cache.save(configToSave);
 
