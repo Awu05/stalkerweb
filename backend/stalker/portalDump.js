@@ -61,6 +61,8 @@ const CALLS = [
   ['itv_genres',       { type: 'itv', action: 'get_genres' }],
   ['vod_categories',   { type: 'vod', action: 'get_categories' }],
   ['series_categories', { type: 'series', action: 'get_categories' }],
+  // The STB's Account > Service management list (packages a user can subscribe to).
+  ['service_packages', { type: 'services_package', action: 'get_packages' }],
 ];
 
 function genreIds(value) {
