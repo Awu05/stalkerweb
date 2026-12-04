@@ -138,3 +138,19 @@ it('saves the custom device under a name and offers it in the preset dropdown', 
   expect(options).toContain('Living room box')
   expect(host.querySelector('#prof-preset').selectedOptions[0].textContent).toBe('Living room box')
 })
+
+it('keeps the four hash fields under Advanced, closed until one has a value or is asked for', async () => {
+  await mount(() => Response.json({}), { profiles: [{ ...profile, adid: '' }] })
+  await act(async () => host.querySelector('button[title="Edit"]').click())
+  expect(host.querySelector('#prof-fp-stb_type')).not.toBeNull()
+  expect(host.querySelector('#prof-fp-adid')).toBeNull()
+  await act(async () => button('Advanced (optional)').click())
+  for (const key of ['hw_version_2', 'prehash', 'adid', 'metrics_random']) expect(host.querySelector(`#prof-fp-${key}`)).not.toBeNull()
+})
+
+it('opens Advanced at once for a profile that has a hash value', async () => {
+  await mount(() => Response.json({}), { profiles: [{ ...profile, prehash: 'abc123' }] })
+  await act(async () => host.querySelector('button[title="Edit"]').click())
+  expect(host.querySelector('#prof-fp-prehash').value).toBe('abc123')
+})
+

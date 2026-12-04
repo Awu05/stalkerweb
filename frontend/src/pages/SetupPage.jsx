@@ -50,6 +50,9 @@ import { viewerQuery, viewerPath } from '@/lib/viewer'
 const STB_MODELS    = ['MAG200', 'MAG250', 'MAG254', 'MAG256', 'MAG270', 'MAG322', 'MAG352', 'CUSTOM']
 const STB_FIRMWARES = ['0.2.18-r14-pub-250', '0.2.18-r19-pub-250', 'Generic']
 
+// The fingerprint fields kept under "Advanced" in the profile form.
+const HASH_FIELDS = [['hw_version_2', 'HW version 2'], ['prehash', 'Prehash'], ['adid', 'Ad ID'], ['metrics_random', 'Metrics random']]
+
 async function checkLogoName(name) {
   const r = await fetch(`/api/logos/check?name=${encodeURIComponent(name)}`)
   return r.ok ? r.json() : null
@@ -280,6 +283,10 @@ function ProfileSheet({ initial, onSave, onClose }) {
   const missing = missingFields(form)
   const missingAdvanced = missing.some((m) => m.advanced)
 
+  // Opened by a click or a fill, and kept open; closed only while all four are blank.
+  const [showHashes, setShowHashes] = useState(false)
+  const hashesShown = showHashes || HASH_FIELDS.some(([key]) => String(form[key] ?? '').trim())
+
   const fingerprintValue = (key) => String(form[key] ?? '').trim() ? form[key] : fpDefaults[key] ?? form[key] ?? ''
 
   function setFingerprintField(key, value) {
@@ -288,6 +295,7 @@ function ProfileSheet({ initial, onSave, onClose }) {
   }
 
   async function fillFingerprintDefaults() {
+    setShowHashes(true)
     const request = {}
     fpRequest.current = request
     setFillingFp(true)
@@ -546,13 +554,20 @@ function ProfileSheet({ initial, onSave, onClose }) {
                       ['stb_type', 'STB type / model', 'π+'],
                       ['hw_version', 'HW version', '1.00.00'],
                       ['image_version', 'Image version', ''],
-                      ['hw_version_2', 'HW version 2', ''],
-                      ['prehash', 'Prehash', ''],
-                      ['adid', 'Ad ID', ''],
-                      ['metrics_random', 'Metrics random', ''],
                     ].map(([key, label, ph]) => (
                       <Field key={key} label={label} id={`prof-fp-${key}`}>
                         <Input id={`prof-fp-${key}`} placeholder={ph} value={fingerprintValue(key)}
+                          onChange={e => setFingerprintField(key, e.target.value)} className="font-mono text-xs" />
+                      </Field>
+                    ))}
+                    {/* The box's hash fields — rarely checked by a portal, so closed unless one has a value */}
+                    <button type="button" aria-expanded={hashesShown} onClick={() => setShowHashes(v => !v)}
+                      className="flex items-center gap-1 text-xs text-[var(--color-muted)] hover:text-[var(--color-text)]">
+                      {hashesShown ? <ChevronUp size={13} /> : <ChevronDown size={13} />} Advanced (optional)
+                    </button>
+                    {hashesShown && HASH_FIELDS.map(([key, label]) => (
+                      <Field key={key} label={label} id={`prof-fp-${key}`}>
+                        <Input id={`prof-fp-${key}`} value={fingerprintValue(key)}
                           onChange={e => setFingerprintField(key, e.target.value)} className="font-mono text-xs" />
                       </Field>
                     ))}
