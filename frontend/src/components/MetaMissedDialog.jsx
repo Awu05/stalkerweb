@@ -76,7 +76,7 @@ export default function MetaMissedDialog({ onClose, onChanged = () => {} }) {
           <div>
             <h2 className="text-base font-semibold text-[var(--color-text)]">Titles not found</h2>
             <p className="text-xs text-[var(--color-muted)]">
-              Find one on TMDB and paste its link (or its id, or a better title) to look it up now. If it still isn't found, what you entered is used on the next pass.
+              Find one on TMDB and paste its link, ID or a better title. If the lookup still misses, the next pass will use your input.
             </p>
           </div>
           <button aria-label="Close" onClick={onClose} className="shrink-0 rounded p-1 text-[var(--color-muted)] transition-colors hover:bg-[var(--color-surface-2)] hover:text-[var(--color-text)]">
@@ -101,7 +101,7 @@ export default function MetaMissedDialog({ onClose, onChanged = () => {} }) {
               ))}
             </ul>
             {shown.length > LIMIT && <p className="pt-2 text-xs text-[var(--color-muted)]">Showing the first {LIMIT}. Filter to narrow the list.</p>}
-            {titles.length === 0 && <p className="text-sm text-[var(--color-text)]">Nothing is left that wasn't found.</p>}
+            {titles.length === 0 && <p className="text-sm text-[var(--color-text)]">No unmatched titles.</p>}
           </>
         )}
       </div>

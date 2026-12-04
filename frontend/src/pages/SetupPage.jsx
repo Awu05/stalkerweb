@@ -1277,6 +1277,11 @@ export default function SetupPage() {
               </p>
             )}
           </div>
+          {connected && (tab !== 'connection' || badge.tone === 'error' || !profiles.some((profile) => profile.id === connection?.profileId)) && (
+            <Button type="button" variant="outline" size="sm" onClick={handleDisconnect} disabled={!!connecting}>
+              <WifiOff size={12} /> Disconnect
+            </Button>
+          )}
         </div>
 
         <Notice notice={notice} />

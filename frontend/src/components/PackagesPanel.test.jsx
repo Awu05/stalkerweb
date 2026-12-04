@@ -17,14 +17,14 @@ const list = (uk = false) => ({ packages: [
   { id: '3', name: 'VOD - Hindi', type: 'video', optional: true, subscribed: false },
 ] })
 
-async function mount() {
+async function mount(changeResponse = () => Response.json({ packages: list(true).packages, changed: true })) {
   const posts = []
   vi.stubGlobal('fetch', vi.fn(async (url, options) => {
-    if (url === '/api/packages' && !options?.method) return Response.json(list())
-    if (url === '/api/packages/2/price') return Response.json({ id: '2', price: '5.00' })
+    if (url === '/api/packages' && !options?.method) return Response.json({ ...list(), scope: 'current-session' })
+    if (url === '/api/packages/2/price?scope=current-session') return Response.json({ id: '2', price: '5.00', subscribe: true, quote: 'current-quote' })
     if (url === '/api/packages/2' && options?.method === 'POST') {
       posts.push(JSON.parse(options.body))
-      return Response.json({ packages: list(true).packages, changed: true })
+      return changeResponse()
     }
     return Response.json({})
   }))
@@ -58,8 +58,19 @@ it('shows the price and subscribes only after Confirm', async () => {
   expect(posts).toEqual([])
   await act(async () => { button('Confirm subscribe').click() })
   await settle()
-  expect(posts).toEqual([{ subscribe: true, confirm: true }])
+  expect(posts).toEqual([{ subscribe: true, confirm: true, quote: 'current-quote' }])
   expect(host.textContent).toContain('Subscribed to ENGLISH | UK')
+})
+
+it('clears stale confirmations and reloads the package list', async () => {
+  await mount(() => Response.json({ error: 'The connection changed.', staleQuote: true }, { status: 409 }))
+  await act(async () => { button('Subscribe').click() })
+  await settle()
+  await act(async () => { button('Confirm subscribe').click() })
+  await settle()
+  expect(host.textContent).toContain('The connection changed.')
+  expect(button('Confirm subscribe')).toBeUndefined()
+  expect(fetch.mock.calls.filter(([url]) => url === '/api/packages')).toHaveLength(2)
 })
 
 it('cancel leaves the account alone', async () => {

@@ -449,7 +449,8 @@ export default function VodPage() {
   const wideSearch = search.trim().length >= 3
   // Whole-listing mode: a filter is on, a sort the portal can't do, a search, or an added "All".
   const filtering = tab !== 'home' && (((filtersActive(filters) || needsListing(activeSort) || wideSearch) && !!selectedCategory && !isAllCategory) || isCombinedAll)
-  const listing = useCategoryListing(vodType, selectedCategory?.id, filtering)
+  const [meta, setMeta] = useState(null)
+  const listing = useCategoryListing(vodType, selectedCategory?.id, filtering, meta?.revision ?? 0)
   // eslint-disable-next-line react-hooks/exhaustive-deps -- read again per category, and when filtering starts
   const watched = useMemo(() => getWatchedVodIds(), [filtering, selectedCategory?.id])
   const filtered = useMemo(
@@ -458,17 +459,16 @@ export default function VodPage() {
   )
   const options = useMemo(() => filterOptions(filtering ? listing.items : items), [filtering, listing.items, items])
   useEffect(() => { setVisibleCount(SHOW_STEP) }, [filters, selectedCategory?.id, sort, search])
-  // While TMDB is filling in the genres, ratings and countries the portal left out.
-  const [meta, setMeta] = useState(null)
   useEffect(() => {
     if (!filtering) return
     let cancelled = false
     let timer = null
-    const poll = () => getVodMetaStatus().then((s) => {
+    const poll = async () => {
+      const status = await getVodMetaStatus().catch(() => null)
       if (cancelled) return
-      setMeta(s)
-      if (s?.running) timer = setTimeout(poll, 15000)
-    }).catch(() => {})
+      if (status) setMeta(status)
+      timer = setTimeout(poll, status?.running ? 15_000 : 60_000)
+    }
     poll()
     return () => { cancelled = true; clearTimeout(timer) }
   }, [filtering])

@@ -6,6 +6,7 @@ const fs = require('fs');
 const { createHash } = require('crypto');
 const path = require('path');
 const { writeJsonAtomic } = require('../../lib/jsonFile');
+const { httpError } = require('./httpError');
 const { baseTitle, cleanTitle, compactTitle, normalizeTitle, numeralSpellings } = require('./titleMatch');
 
 const MAX_SPELLINGS = 4;

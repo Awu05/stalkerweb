@@ -17,7 +17,7 @@ it('turns every action off until the server answers, so a second click does noth
   let status = { configured: true, tmdb: true, anilist: true, running: false, saved: { found: 1, missed: 3, retried: 0 }, pending: 2 }
   let answer
   const slow = new Promise((resolve) => { answer = resolve })
-  const fetch = vi.fn(async (url, options) => {
+  const fetch = vi.fn(async (url) => {
     if (url === '/api/vod/meta/retry') return slow
     return Response.json(status)
   })

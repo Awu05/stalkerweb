@@ -81,9 +81,10 @@ export const resolveVodMeta = (key, input) => _post('/vod/meta/missed', { key, i
 export const retryVodMeta = () => _post('/vod/meta/retry', {})
 export const cancelVodMeta = () => _post('/vod/meta/cancel', {})
 export const getPackages = () => _get('/packages')
-export const getPackagePrice = (id) => _get(`/packages/${encodeURIComponent(id)}/price`)
-export const setPackageSubscribed = (id, subscribe) =>
-  _post(`/packages/${encodeURIComponent(id)}`, { subscribe, confirm: true })
+export const getPackagePrice = (id, scope) =>
+  _get(`/packages/${encodeURIComponent(id)}/price?scope=${encodeURIComponent(scope)}`)
+export const setPackageSubscribed = (id, subscribe, quote) =>
+  _post(`/packages/${encodeURIComponent(id)}`, { subscribe, confirm: true, quote })
 export const getDevicePresets = () => _get('/device-presets')
 export const saveDevicePreset = (name, fields) => _post('/device-presets', { name, fields })
 export const deleteDevicePreset = (id) => _delete(`/device-presets/${encodeURIComponent(id)}`)

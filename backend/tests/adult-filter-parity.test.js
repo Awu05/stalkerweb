@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest'
 import fs from 'fs'
-import path from 'path'
 import { createRequire } from 'module'
 
 const require = createRequire(import.meta.url)
@@ -11,7 +10,7 @@ const listIn = (src, name) => {
   const body = src.slice(start, src.indexOf(']', start))
   return [...body.matchAll(/'([^']+)'/g)].map((m) => m[1])
 }
-const frontend = fs.readFileSync(path.resolve(__dirname, '../../frontend/src/lib/adultFilter.js'), 'utf8')
+const frontend = fs.readFileSync(new URL('../../frontend/src/lib/adultFilter.js', import.meta.url), 'utf8')
 
 describe('adult filter', () => {
   it('uses the same word lists in the web app and the server', () => {

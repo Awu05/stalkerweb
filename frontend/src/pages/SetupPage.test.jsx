@@ -165,8 +165,13 @@ it('the connected card offers Disconnect, not Reconnect; other cards offer Conne
   // Exactly one Disconnect: on the connected card (the page header has none).
   expect(labels.filter(text => text === 'Disconnect')).toHaveLength(1)
 
-  // A wake that failed leaves nothing to disconnect from: Reconnect comes back.
   await render(null, { connected: true, portalLive: false, badge: { tone: 'error', text: 'x' }, connection: { profileId: 'p2' } })
-  expect([...host.querySelectorAll('button')].map(el => el.textContent.trim())).toContain('Reconnect')
-  expect(fetch).toBeDefined()
+  expect(button('Reconnect')).toBeDefined()
+  expect(button('Disconnect')).toBeDefined()
+
+  const setConnected = vi.fn()
+  await render(null, { connected: true, portalLive: true, badge: { tone: 'ok' }, connection: { profileId: null }, setConnected, setLastPingAt: vi.fn(), setIdleInfo: vi.fn() })
+  await act(async () => button('Disconnect').click())
+  expect(fetch).toHaveBeenCalledWith('/api/auth/disconnect', expect.objectContaining({ method: 'DELETE' }))
+  expect(setConnected).toHaveBeenCalledWith(false)
 })

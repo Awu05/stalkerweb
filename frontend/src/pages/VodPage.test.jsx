@@ -266,15 +266,16 @@ it('comes back from the player to the details of the title that was playing', as
   expect(dialog.getAttribute('aria-label')).toBe('A Certain Show')
 })
 
-it('sorting by rating reads the whole category and orders it, filters from TMDB-filled fields included', async () => {
-  const listing = { items: [
+it('refreshes a completed category and reorders it when metadata changes', async () => {
+  let listing = { items: [
     { id: '1', name: 'Low', year: '2010', genres: [], rating: 5, country: 'Japan', isSeries: false, durationMin: 100 },
     { id: '2', name: 'High', year: '2012', genres: ['Animation'], rating: 9, country: 'Japan', isSeries: false, durationMin: 90 },
   ], loaded: 2, total: 2, complete: true }
+  let status = { configured: true, running: true, total: 1, done: 0, revision: 0 }
   const fetch = vi.fn(async (url) => {
     if (url.startsWith('/api/vod/categories')) return Response.json({ categories: [{ id: '5', title: 'ANIME' }] })
     if (url.startsWith('/api/vod/listing')) return Response.json(listing)
-    if (url.startsWith('/api/vod/meta/status')) return Response.json({ configured: false, running: false, total: 0, done: 0 })
+    if (url.startsWith('/api/vod/meta/status')) return Response.json(status)
     if (url === '/api/vod/home') return Response.json({ rows: [] })
     return Response.json({ items: [], totalItems: 0, totalPages: 1 })
   })
@@ -295,11 +296,17 @@ it('sorting by rating reads the whole category and orders it, filters from TMDB-
 
   const sort = host.querySelector('select[aria-label="Sort titles"]')
   const setValue = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set
+  vi.useFakeTimers()
   await act(async () => { setValue.call(sort, 'rating'); sort.dispatchEvent(new Event('change', { bubbles: true })) })
-  await act(async () => { await new Promise(r => setTimeout(r, 0)) })
+  const names = () => [...host.querySelectorAll('p')].map(el => el.textContent.trim()).filter(t => t === 'High' || t === 'Low')
   expect(fetch.mock.calls.some(([url]) => url.startsWith('/api/vod/listing'))).toBe(true)
-  const names = [...host.querySelectorAll('p')].map(el => el.textContent.trim()).filter(t => t === 'High' || t === 'Low')
-  expect(names).toEqual(['High', 'Low'])
-  // The new filters are offered from what the titles carry.
+  expect(names()).toEqual(['High', 'Low'])
   for (const label of ['Country', 'Genre', 'Length']) expect(host.querySelector(`select[aria-label="${label}"]`)).not.toBeNull()
+
+  status = { ...status, running: false, done: 1, revision: 1 }
+  listing = { ...listing, items: [{ ...listing.items[0], rating: 9.5, genres: ['Action'], country: 'Canada' }, listing.items[1]] }
+  await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
+  expect(names()).toEqual(['Low', 'High'])
+  expect(host.querySelector('select[aria-label="Country"]').textContent).toContain('Canada')
+  expect(host.querySelector('select[aria-label="Genre"]').textContent).toContain('Action')
 })

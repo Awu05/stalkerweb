@@ -38,6 +38,15 @@ const make = (key = 'abc1234') => new Tmdb({ file: path.join(dir, 'tmdb.json'), 
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tmdb-')); calls = []; clock = 1_000_000; fail = false })
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }))
 
+it.each([{ name: 'Dark' }, { tmdbId: 77 }])('preserves rate-limit status and delay for %o', async (lookup) => {
+  const t = new Tmdb({
+    file: path.join(dir, 'tmdb.json'),
+    key: () => 'k',
+    fetch: async () => ({ status: 429, headers: new Map([['retry-after', '30']]) }),
+  })
+  await expect(t.details({ kind: 'series', ...lookup })).rejects.toMatchObject({ status: 429, retryAfterMs: 30_000 })
+})
+
 describe('Tmdb ratings', () => {
   it('keeps the TMDB average (one decimal) once voted, and reads from the saved lists without asking', async () => {
     const t = make()
@@ -141,7 +150,7 @@ describe('Tmdb details', () => {
 
   it('matches a TMDB name with a subtitle the portal lacks, only for a title released within a year', async () => {
     const find = (results) => {
-      const t = new Tmdb({ file: path.join(dir, 'tmdb.json'), key: () => 'k', now: () => clock, fetch: (url) => Promise.resolve(page(results)) })
+      const t = new Tmdb({ file: path.join(dir, 'tmdb.json'), key: () => 'k', now: () => clock, fetch: () => Promise.resolve(page(results)) })
       return t._find('movie', 'How To Talk Australians', 2026, 'k')
     }
     expect(await find([{ id: 9, title: 'How to Talk Australians: The Movie', release_date: '2026-06-11' }])).toBe(9)

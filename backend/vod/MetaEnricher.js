@@ -12,6 +12,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { setImmediate } = require('node:timers');
 const { writeJsonAtomic } = require('../lib/jsonFile');
 const { catalogIndex, peekCatalogIndex } = require('./home/catalog');
 const { normalizeTitle, yearOf } = require('./home/titleMatch');
@@ -89,11 +90,12 @@ class MetaEnricher {
     this._anilist = anilist;
     this._anilistDelayMs = anilistDelayMs;
     this._sleep = sleep;
-    this._pace = 0;
     this._file = file;
     this._delayMs = delayMs;
     this._now = now;
     this._map = null;
+    this._resolving = new Set();
+    this._revision = 0;
     this._unsaved = 0;
     this._progress = { running: false, total: 0, done: 0, found: 0, foundBy: {}, missed: 0, skipped: 0, skipReason: '', mode: 'fill', current: '', source: '', waitingUntil: 0, startedAt: 0, finishedAt: 0, error: '' };
     this._cancel = false;
@@ -109,10 +111,10 @@ class MetaEnricher {
   }
 
   _save() {
-    this._unsaved = 0;
     try {
       fs.mkdirSync(path.dirname(this._file), { recursive: true });
       writeJsonAtomic(this._file, this._map);
+      this._unsaved = 0;
     } catch (e) {
       log.warn(TAG, `could not save the details: ${e.message}`);
     }
@@ -159,43 +161,48 @@ class MetaEnricher {
   }
 
   /** One lookup, waiting out a rate limit (HTTP 429, for as long as the service asks) and trying the same title again. */
-  async _withBackoff(read) {
+  async _withBackoff(entry, hint, progress = null) {
+    const lookup = { source: '', pace: 0 };
     for (let attempt = 1; ; attempt++) {
       try {
-        return await read();
+        const details = await this._lookup(entry, hint, lookup, progress);
+        return { details, pace: lookup.pace };
       } catch (e) {
         const limited = e.status === 429;
         const flaky = isTransient(e);
-        if ((!limited && !flaky) || this._cancel) throw e;
-        if (attempt >= RATE_LIMIT_TRIES) throw Object.assign(new Error(describeFailure(e, this._progress.source)), { transient: true });
+        if ((!limited && !flaky) || (progress && this._cancel)) throw e;
+        if (attempt >= RATE_LIMIT_TRIES) {
+          throw Object.assign(new Error(describeFailure(e, lookup.source), { cause: e }), { transient: true });
+        }
         const wait = limited ? Math.min(e.retryAfterMs ?? RATE_LIMIT_WAIT_MS, RATE_LIMIT_MAX_WAIT_MS) : FLAKY_WAIT_MS;
-        log.warn(TAG, `${this._progress.source}: ${limited ? 'too many requests' : describeFailure(e, this._progress.source)}; waiting ${Math.round(wait / 1000)} s`);
-        this._progress.waitingUntil = this._now() + wait;
+        log.warn(TAG, `${lookup.source}: ${limited ? 'too many requests' : describeFailure(e, lookup.source)}; waiting ${Math.round(wait / 1000)} s`);
+        if (progress) progress.waitingUntil = this._now() + wait;
         await this._sleep(wait);
-        this._progress.waitingUntil = 0;
+        if (progress) progress.waitingUntil = 0;
+        if (progress && this._cancel) throw e;
       }
     }
   }
 
   /** Anime go to AniList first; TMDB covers the rest (and an anime AniList lacks) while its key is set. */
-  async _lookup(e) {
-    // A hint someone gave for this title (see resolve) points the lookup: an id, or another name to search for.
-    const hint = this._load()[keyOf(e)]?.hint;
+  async _lookup(e, hint, lookup, progress) {
     const query = {
       kind: hint?.kind ?? kindOf(e),
       name: hint?.query ?? e.name,
       year: hint?.query ? null : yearOf(e),
     };
-    this._pace = 0;   // how long to wait before the next title: the slowest service this one asked
+    const use = (source, delay) => {
+      if (progress) progress.source = source;
+      lookup.source = source;
+      lookup.pace = Math.max(lookup.pace, delay);
+    };
     if (this._anilist && (hint?.anilistId || (isAnime(e) && !hint?.tmdbId))) {
-      this._progress.source = 'AniList';
-      this._pace = this._anilistDelayMs;
+      use('AniList', this._anilistDelayMs);
       const d = await this._anilist.details({ ...query, anilistId: hint?.anilistId ?? null, fresh: true });
       if (d) return { ...d, countries: d.countries?.length ? d.countries : ['Japan'], via: 'AniList' };
     }
     if (!this._tmdb.configured()) return null;
-    this._progress.source = 'TMDB';
-    this._pace = Math.max(this._pace, this._delayMs);
+    use('TMDB', this._delayMs);
     // fresh: a pass someone started searches again; it does not trust an old "no match" saved from opening the title.
     const d = await this._tmdb.details({ ...query, tmdbId: hint?.tmdbId ?? null, fresh: true });
     return d ? { ...d, via: 'TMDB' } : null;
@@ -228,19 +235,27 @@ class MetaEnricher {
    * title that still isn't found is tried with it on the next pass. { found }.
    */
   async resolve(key, input) {
+    if (this._resolving.has(key)) throw Object.assign(new Error('A correction is already in progress for this title.'), { status: 409 });
     const target = this.missed().find((m) => m.key === key);
     if (!target) throw Object.assign(new Error('That title is not in the not-found list.'), { status: 404 });
     const hint = parseHint(input);
     if (!hint) throw Object.assign(new Error('Paste a TMDB or AniList link, a TMDB id, or another title to search for.'), { status: 400 });
     if (!this._enabled()) throw Object.assign(new Error('Nothing to look titles up with yet.'), { status: 400 });
     const map = this._load();
-    map[key] = { at: this._now(), miss: true, hint };   // not marked retried: the next retry takes it too
-    const details = await this._withBackoff(() => this._lookup(target.entry));
-    map[key] = this._entry(details, hint);
-    this._staleCount();
-    this._lastAt = this._now();
-    this._save();
-    return { found: !!details, title: details?.title ?? '' };
+    this._resolving.add(key);
+    try {
+      const { details } = await this._withBackoff(target.entry, hint);
+      if (details || !this.lookup(target.entry)) {
+        map[key] = this._entry(details, hint);
+        if (details) this._revision++;
+        this._staleCount();
+        this._lastAt = this._now();
+        this._save();
+      }
+      return { found: !!details, title: details?.title ?? '' };
+    } finally {
+      this._resolving.delete(key);
+    }
   }
 
   status() {
@@ -249,6 +264,7 @@ class MetaEnricher {
       configured: this._enabled(),
       tmdb: this._tmdb.configured(),
       anilist: !!this._anilist,
+      revision: this._revision,
       ...this._progress,
       cancelling: running && this._cancel,
       saved: this._saved(),
@@ -317,44 +333,54 @@ class MetaEnricher {
 
   /** One pass over the titles still missing details. Resolves when it is done or TMDB can't be reached. */
   async run({ onlyMissed = false, begun = false } = {}) {
-    if ((this._progress.running && !begun) || !this._enabled()) return;
-    const pending = await this._pending(onlyMissed);
-    if (!begun) this._cancel = false;   // a Stop pressed while a begun pass was still starting stays
-    this._progress = { mode: onlyMissed ? 'retry' : 'fill', running: pending.length > 0, total: pending.length, done: 0, found: 0, foundBy: {}, missed: 0, skipped: 0, skipReason: '', current: '', startedAt: this._now(), finishedAt: 0, error: '' };
-    if (!pending.length) return;
-    log.info(TAG, `filling in details for ${pending.length} title(s)`);
+    if (!begun) {
+      if (this._progress.running || !this._enabled()) return;
+      this._startProgress(onlyMissed);
+    }
     const map = this._load();
     let completed = false;
     let skipsInARow = 0;
     try {
+      const pending = await this._pending(onlyMissed);
+      delete this._progress.starting;
+      this._progress.total = pending.length;
+      if (pending.length) log.info(TAG, `filling in details for ${pending.length} title(s)`);
       for (const e of pending) {
         if (this._cancel || !this._enabled()) break;
+        const key = keyOf(e);
+        const previous = map[key];
+        if (this._resolving.has(key) || (previous && !previous.miss)) continue;
         this._progress.current = e.name;
-        let details;
+        let result;
         try {
-          details = await this._withBackoff(() => this._lookup(e));
+          result = await this._withBackoff(e, previous?.hint, this._progress);
           skipsInARow = 0;
         } catch (err) {
+          if (this._cancel) break;
           if (!err.transient && err.status !== 429) throw err;
           // The service is struggling, not the title's fault: leave this one for the next pass and go on,
           // unless it keeps happening (then the service is down and the pass stops).
           this._progress.skipped++;
           this._progress.skipReason = err.message;
           log.warn(TAG, `skipped "${e.name}": ${err.message}`);
-          if (++skipsInARow >= MAX_SKIPS_IN_A_ROW) throw new Error(`${err.message} (${MAX_SKIPS_IN_A_ROW} titles in a row)`);
+          if (++skipsInARow >= MAX_SKIPS_IN_A_ROW) throw new Error(`${err.message} (${MAX_SKIPS_IN_A_ROW} titles in a row)`, { cause: err });
           continue;
         }
-        const entry = this._entry(details, map[keyOf(e)]?.hint);
-        if (!details && onlyMissed) entry.retried = true;
-        map[keyOf(e)] = entry;
-        this._lastAt = this._now();
         this._progress.done++;
-        if (details) {
-          this._progress.found++;
-          this._progress.foundBy[entry.via] = (this._progress.foundBy[entry.via] ?? 0) + 1;
-        } else this._progress.missed++;
-        if (++this._unsaved >= SAVE_EVERY) this._save();
-        if (this._pace) await this._sleep(this._pace);
+        if (!this._resolving.has(key) && map[key] === previous) {
+          const { details } = result;
+          const entry = this._entry(details, previous?.hint);
+          if (!details && onlyMissed) entry.retried = true;
+          map[key] = entry;
+          this._lastAt = this._now();
+          if (details) {
+            this._revision++;
+            this._progress.found++;
+            this._progress.foundBy[entry.via] = (this._progress.foundBy[entry.via] ?? 0) + 1;
+          } else this._progress.missed++;
+          if (++this._unsaved >= SAVE_EVERY) this._save();
+        }
+        if (result.pace && !this._cancel) await this._sleep(result.pace);
       }
       completed = !this._cancel && this._enabled();
     } catch (e) {
@@ -363,9 +389,16 @@ class MetaEnricher {
     } finally {
       // A retry that went through every not-found title is over: the next one starts afresh.
       // One that was stopped keeps what it did, and the next carries on from there.
-      if (onlyMissed && completed) for (const v of Object.values(map)) delete v.retried;
+      if (onlyMissed && completed) {
+        for (const entry of Object.values(map)) {
+          if (!entry.retried) continue;
+          delete entry.retried;
+          this._unsaved++;
+        }
+      }
       this._staleCount();
       this._progress.running = false;
+      delete this._progress.starting;
       this._progress.current = '';
       this._progress.source = '';
       this._progress.finishedAt = this._now();
@@ -381,13 +414,17 @@ class MetaEnricher {
    */
   begin({ onlyMissed = false } = {}) {
     if (this._progress.running || !this._enabled()) return this.liveStatus();
-    this._cancel = false;
-    this._progress = { ...this._progress, mode: onlyMissed ? 'retry' : 'fill', running: true, starting: true, total: 0, done: 0, found: 0, foundBy: {}, missed: 0, skipped: 0, skipReason: '', current: '', startedAt: this._now(), finishedAt: 0, error: '' };
+    this._startProgress(onlyMissed);
     setImmediate(() => this.run({ onlyMissed, begun: true }).catch((e) => {
       log.warn(TAG, e.message);
       this._progress = { ...this._progress, running: false, starting: false, error: e.message, finishedAt: this._now() };
     }));
     return this.liveStatus();
+  }
+
+  _startProgress(onlyMissed) {
+    this._cancel = false;
+    this._progress = { mode: onlyMissed ? 'retry' : 'fill', running: true, starting: true, total: 0, done: 0, found: 0, foundBy: {}, missed: 0, skipped: 0, skipReason: '', current: '', startedAt: this._now(), finishedAt: 0, error: '' };
   }
 
   /** The pass's own numbers, without the walks over the catalogue and the saved file that status makes. */
@@ -410,6 +447,7 @@ class MetaEnricher {
     if (this.lookup(item)) return;
     const countries = details.countries?.length ? details.countries : details.source === 'anilist' ? ['Japan'] : [];
     this._load()[keyOf(item)] = { at: this._now(), genres: details.genres ?? [], rating: details.rating || 0, countries };
+    this._revision++;
     this._lastAt = this._now();
     this._staleCount();
     this._save();

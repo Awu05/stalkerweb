@@ -207,6 +207,38 @@ describe('MetaEnricher', () => {
     await expect(meta.resolve('movie|nope|', '603')).rejects.toMatchObject({ status: 404 })
   })
 
+  it('keeps a manual correction when an older lookup finishes afterward', async () => {
+    let startLookup
+    let finishLookup
+    const started = new Promise((resolve) => { startLookup = resolve })
+    const background = new Promise((resolve) => { finishLookup = resolve })
+    const { meta } = setup({
+      details: async ({ tmdbId }) => {
+        if (tmdbId) return { title: 'Corrected title', genres: ['Action'], rating: 8 }
+        startLookup()
+        return background
+      },
+    })
+    const item = { id: '1', name: 'Portal title' }
+    const key = keyOf(item)
+    meta._appState.vodManager = { store: {
+      savedCategories: () => [{ type: 'vod', categoryId: '1' }],
+      basePath: () => '', _meta: () => 1, get: () => ({ items: [item] }),
+    } }
+    meta._load()[key] = { miss: true, at: 1 }
+    const retry = meta.retryMissed()
+    await started
+    try {
+      expect(await meta.resolve(key, '42')).toEqual({ found: true, title: 'Corrected title' })
+    } finally {
+      finishLookup(null)
+      await retry
+    }
+    expect(meta.missed()).toEqual([])
+    expect(meta.lookup(item)).toMatchObject({ rating: 8, hint: { tmdbId: 42 } })
+    expect(meta.status().revision).toBe(1)
+  })
+
   it('counts what each service found, this pass and in all', async () => {
     const { meta } = setup({ details: async () => ({ genres: ['X'], rating: 5, countries: [] }) })
     meta._anilist = { details: async ({ name }) => (name === 'Naruto' ? { genres: ['Action'], rating: 8, countries: [] } : null) }

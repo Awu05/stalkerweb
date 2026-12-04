@@ -74,8 +74,8 @@ export default function VodFilters({ filters, onChange, options, disabled, note,
       )}
       {note && <span className="text-xs text-[var(--color-muted)]">{note}</span>}
       {!note && meta?.running && (
-        <span className="text-xs text-[var(--color-muted)]" title="Genres, ratings and countries the portal leaves out are being looked up on TMDB; filters cover more titles as it goes.">
-          Filling in missing details from TMDB… {meta.done.toLocaleString()} of {meta.total.toLocaleString()}
+        <span className="text-xs text-[var(--color-muted)]">
+          Looking up genres, ratings and countries… {meta.done.toLocaleString()} of {meta.total.toLocaleString()}
         </span>
       )}
     </div>

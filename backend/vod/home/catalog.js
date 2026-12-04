@@ -27,7 +27,6 @@ function entryOf(item, type, category, basePath) {
     year: item.year ?? '',
     genres: Array.isArray(item.genres) ? item.genres : [],
     director: item.director ?? '',
-    country: item.country ?? '',
     actors: item.actors ?? '',
     rating: Number(item.rating) || 0,
     added: item.added ?? '',

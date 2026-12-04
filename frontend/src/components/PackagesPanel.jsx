@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Loader2, Search, Check, Lock, AlertCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -65,7 +65,7 @@ function PackageRow({ pkg, pending, onAsk, onCancel, onConfirm, busy }) {
             {' '}This changes your account with the provider, and the channel list reloads afterward.
           </p>
           <div className="flex gap-2">
-            <Button size="sm" variant={pkg.subscribed ? 'danger' : 'default'} disabled={pending.loading || busy} onClick={() => onConfirm(pkg)}>
+            <Button size="sm" variant={pkg.subscribed ? 'danger' : 'default'} disabled={!pending.quote || busy} onClick={() => onConfirm(pkg)}>
               {busy ? <Loader2 size={13} className="animate-spin" /> : null}
               Confirm {action.toLowerCase()}
             </Button>
@@ -80,42 +80,68 @@ function PackageRow({ pkg, pending, onAsk, onCancel, onConfirm, busy }) {
 export default function PackagesPanel() {
   const { showAdult } = useApp()
   const [packages, setPackages] = useState(null)
+  const scope = useRef(null)
   const [error, setError] = useState('')
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('all')
-  const [pending, setPending] = useState(null)   // { id, loading, price }
+  const [pending, setPending] = useState(null)
   const [busy, setBusy] = useState(false)
+  const confirming = useRef(false)
+  const priceRequest = useRef(null)
   const [notice, setNotice] = useState('')
 
   const load = useCallback(() => {
-    setError('')
     return getPackages()
-      .then((r) => setPackages(r.packages || []))
+      .then((r) => { scope.current = r.scope; setPackages(r.packages || []) })
       .catch((e) => setError(e.message || "Couldn't read the package list."))
   }, [])
   useEffect(() => { load() }, [load])
 
-  const ask = (pkg) => {
-    setNotice('')
-    setPending({ id: pkg.id, loading: true, price: null })
-    getPackagePrice(pkg.id)
-      .then((r) => setPending((p) => (p?.id === pkg.id ? { id: pkg.id, loading: false, price: r.price, message: r.message } : p)))
-      .catch(() => setPending((p) => (p?.id === pkg.id ? { id: pkg.id, loading: false, price: null } : p)))
+  function cancel() {
+    priceRequest.current = null
+    setPending(null)
   }
 
-  const confirm = async (pkg) => {
+  async function ask(pkg) {
+    setError('')
+    setNotice('')
+    const request = {}
+    priceRequest.current = request
+    setPending({ id: pkg.id, loading: true, price: null })
+    try {
+      const r = await getPackagePrice(pkg.id, scope.current)
+      if (priceRequest.current !== request) return
+      if (r.subscribe !== !pkg.subscribed) {
+        cancel()
+        setError('The subscription changed. Review the current package before confirming.')
+        await load()
+        return
+      }
+      setPending({ id: pkg.id, price: r.price, message: r.message, quote: r.quote })
+    } catch (e) {
+      if (priceRequest.current !== request) return
+      cancel()
+      setError(e.message || "Couldn't get a price quote.")
+      if (e.body?.staleQuote) await load()
+    }
+  }
+
+  async function confirm(pkg) {
+    if (confirming.current || pending?.id !== pkg.id || !pending.quote) return
+    confirming.current = true
     setBusy(true)
     setError('')
     try {
-      const r = await setPackageSubscribed(pkg.id, !pkg.subscribed)
+      const r = await setPackageSubscribed(pkg.id, !pkg.subscribed, pending.quote)
       setPackages(r.packages || [])
-      setNotice(r.changed
-        ? `${pkg.subscribed ? 'Unsubscribed from' : 'Subscribed to'} ${pkg.name}. The channel list is reloading.`
-        : `The portal accepted the request but ${pkg.name} did not change.`)
-      setPending(null)
+      setNotice(`${pkg.subscribed ? 'Unsubscribed from' : 'Subscribed to'} ${pkg.name}. The channel list is reloading.`)
+      cancel()
     } catch (e) {
+      cancel()
       setError(e.message || "Couldn't change the subscription.")
+      await load()
     } finally {
+      confirming.current = false
       setBusy(false)
     }
   }
@@ -184,7 +210,7 @@ export default function PackagesPanel() {
                     pending={pending?.id === pkg.id ? pending : null}
                     busy={busy}
                     onAsk={ask}
-                    onCancel={() => setPending(null)}
+                    onCancel={cancel}
                     onConfirm={confirm}
                   />
                 ))}
