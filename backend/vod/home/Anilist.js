@@ -8,8 +8,9 @@
 const fs = require('fs');
 const path = require('path');
 const { writeJsonAtomic } = require('../../lib/jsonFile');
-const { normalizeTitle } = require('./titleMatch');
+const { baseTitle, cleanTitle, compactTitle, normalizeTitle } = require('./titleMatch');
 const { IdIndex } = require('./idIndex');
+const { httpError } = require('./httpError');
 const log = require('../../logger');
 
 const TAG = 'anilist';
@@ -125,7 +126,7 @@ class Anilist {
       body: JSON.stringify({ query, variables }),
       signal: globalThis.AbortSignal.timeout(TIMEOUT_MS),
     });
-    if (!r.ok) throw new Error(`AniList answered ${r.status}.`);
+    if (!r.ok) throw httpError(r, `AniList answered ${r.status}.`);
     const body = await r.json();
     if (body?.errors?.length && !body.data) throw new Error(body.errors[0]?.message || 'AniList returned an error.');
     return body?.data ?? {};
@@ -273,17 +274,29 @@ class Anilist {
 
   _namesOf(m) {
     const t = m.title ?? {};
-    return new Set([t.english, t.romaji, t.native, ...(m.synonyms ?? [])].map(normalizeTitle).filter(Boolean));
+    return new Set([t.english, t.romaji, t.native, ...(m.synonyms ?? [])].map(compactTitle).filter(Boolean));
   }
 
   /** Match the catalogue's kind and name, allowing a one-year date difference. */
+  // The names an anime goes by with their subtitles cut off ("Title: Season 2" -> "Title").
+  _baseNamesOf(m) {
+    const t = m.title ?? {};
+    return new Set([t.english, t.romaji, t.native, ...(m.synonyms ?? [])].map(baseTitle).filter(Boolean));
+  }
+
   _pick(results, kind, name, year) {
-    const wanted = normalizeTitle(name);
+    const wanted = compactTitle(name);
     if (!wanted) return null;
-    return results.find((m) => {
+    const exact = results.find((m) => {
       if (kindOf(m) !== kind || !this._namesOf(m).has(wanted)) return false;
       const y = yearOfMedia(m);
       return year == null || y == null || Math.abs(year - y) <= 1;
+    });
+    if (exact || year == null) return exact ?? null;
+    // A name that only has a subtitle the portal's lacks counts, but only with both years known and close.
+    return results.find((m) => {
+      const y = yearOfMedia(m);
+      return kindOf(m) === kind && y != null && Math.abs(year - y) <= 1 && this._baseNamesOf(m).has(wanted);
     }) ?? null;
   }
 
@@ -293,10 +306,10 @@ class Anilist {
    * any age, and read again behind once a month.
    * @returns {Promise<object|null>} null when AniList has no such anime; throws when it can't be reached.
    */
-  async details({ kind, name, year = null, anilistId = null }) {
+  async details({ kind, name, year = null, anilistId = null, fresh = false }) {
     const entry = { name: String(name ?? ''), year: Number.isFinite(year) ? year : null };
     const key = JSON.stringify([kind, normalizeTitle(entry.name), entry.year]);
-    let id = anilistId ?? this._ids.get(key);
+    let id = anilistId ?? (fresh ? undefined : this._ids.get(key));   // fresh: ignore a saved "no match"
     if (id === null) return null;                       // looked for lately, nothing
     if (id !== undefined) {
       const saved = this._savedDetails(id);
@@ -307,7 +320,7 @@ class Anilist {
       const data = await this._query(BY_ID_QUERY, { id });
       return data.Media && kindOf(data.Media) === kind ? this._store(data.Media) : null;
     }
-    const data = await this._query(SEARCH_QUERY, { q: entry.name });
+    const data = await this._query(SEARCH_QUERY, { q: cleanTitle(entry.name) || entry.name });
     const media = this._pick(data.Page?.media ?? [], kind, entry.name, entry.year);
     this._ids.set(key, media?.id ?? null);
     return media ? this._store(media) : null;

@@ -90,11 +90,11 @@ class ViewersManager {
    * First start after the upgrade: one "Default" viewer made from what used to
    * be shared. Does nothing once viewers.json exists. Returns whether it ran.
    */
-  ensureInitialized({ favorites = null, showAdult = false, disabledGenres = [], disabledLanguages = [] } = {}) {
+  ensureInitialized({ favorites = null, disabledGenres = [], disabledLanguages = [] } = {}) {
     if (fs.existsSync(this._file)) return false;
     const v = blankViewer('Default', COLORS[0]);
     v.favorites = normalFavorites(favorites);
-    v.showAdult = showAdult === true;
+    // Show Adult Content always starts off: an old shared setting is not carried over.
     v.disabledGenres = strings(disabledGenres);
     v.disabledLanguages = strings(disabledLanguages);
     this._save({ defaultViewerId: v.id, adminViewerId: v.id, viewers: [v] });

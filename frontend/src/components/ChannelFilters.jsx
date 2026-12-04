@@ -9,6 +9,7 @@ import { getActiveProfileId } from '@/lib/profiles'
 import { serialSaves } from '@/lib/serialSaves'
 import { showToast } from '@/lib/toast'
 import { languageOf, toLanguageSet } from '@/lib/languages'
+import { isAdult } from '@/lib/adultFilter'
 import { groupGenres, releaseLanguages, titleKey, vodCategoryList } from '@/lib/channelFilters'
 
 // Settings → My channels: what the current viewer sees. Show Adult, the Live TV
@@ -65,8 +66,8 @@ export default function ChannelFilters() {
     connected, portalLive, viewer, showAdult, setShowAdult, disabledGenres, setDisabledGenres,
     disabledLanguages, setDisabledLanguages, applyViewer, updateViewerFields,
   } = useApp()
-  const [genres, setGenres]       = useState(null)   // live categories, null while loading
-  const [vodTitles, setVodTitles] = useState(null)   // movie & series category names
+  const [allGenres, setGenres]       = useState(null)   // live categories, null while loading
+  const [allVodTitles, setVodTitles] = useState(null)   // movie & series category names
   // Hidden movie & series categories, titleKey() → name. Names no longer on the
   // portal stay saved, in case they come back.
   const [hiddenVod, setHiddenVod] = useState(() => toHiddenMap(viewer?.disabledVodCategories))
@@ -99,6 +100,11 @@ export default function ChannelFilters() {
     load()
     return () => { cancelled = true; clearTimeout(timer) }
   }, [portalLive])
+
+  // With Show Adult Content off the adult categories aren't offered at all: they
+  // stay hidden, and aren't counted, until it is turned on.
+  const genres = useMemo(() => (showAdult || !allGenres ? allGenres : allGenres.filter((g) => !isAdult(g.name))), [allGenres, showAdult])
+  const vodTitles = useMemo(() => (showAdult || !allVodTitles ? allVodTitles : allVodTitles.filter((t) => !isAdult(t))), [allVodTitles, showAdult])
 
   // ── What's hidden ────────────────────────────────────────────────────────
   const oldLanguages = useMemo(() => toLanguageSet([...disabledLanguages]), [disabledLanguages])

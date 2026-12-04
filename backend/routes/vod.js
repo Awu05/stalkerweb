@@ -39,6 +39,15 @@ const TAG = 'vod';
 module.exports = function vodRoutes(appState, config, { watchStore = null, skipSegments = null, subtitles = null } = {}) {
   const guard = sessionMiddleware(appState);
 
+  function withDetails(item, type, vodManager) {
+    const isSeries = type === 'series' || item.isSeries || item.episodes?.length > 0;
+    const title = isSeries && !item.isSeries ? { ...item, isSeries: true } : item;
+    return {
+      ...(appState.vodMeta?.enrich(title) ?? title),
+      screenshotUrl: item.screenshotUri ? vodManager.resolveScreenshot(item.screenshotUri) : null,
+    };
+  }
+
   function inlineEpisodes(req, showId) {
     const cached = catalogIndex(vodStoreOf(appState)).byTitle.get(titleKeyOf('series', showId));
     const recent = appState.vodManager?.inlineEpisodeNumbers?.(showId);
@@ -167,11 +176,7 @@ module.exports = function vodRoutes(appState, config, { watchStore = null, skipS
       fav:        fav === '1' ? 1 : 0,
     });
 
-    // Resolve screenshot URIs to absolute URLs server-side
-    result.items = result.items.map(item => ({
-      ...item,
-      screenshotUrl: item.screenshotUri ? vodManager.resolveScreenshot(item.screenshotUri) : null,
-    }));
+    result.items = result.items.map((item) => withDetails(item, type, vodManager));
 
     appState.touchActivity?.();
     res.json(result);
@@ -193,10 +198,7 @@ module.exports = function vodRoutes(appState, config, { watchStore = null, skipS
     const totalPages = Math.max(1, Math.ceil(items.length / COMBINED_PAGE)) + (c.complete ? 0 : 1);
     appState.touchActivity?.();
     return {
-      items: items.slice((n - 1) * COMBINED_PAGE, n * COMBINED_PAGE).map((item) => ({
-        ...item,
-        screenshotUrl: item.screenshotUri ? vodManager.resolveScreenshot(item.screenshotUri) : null,
-      })),
+      items: items.slice((n - 1) * COMBINED_PAGE, n * COMBINED_PAGE).map((item) => withDetails(item, type, vodManager)),
       totalItems: items.length,
       totalPages,
       page: n,
@@ -223,10 +225,7 @@ module.exports = function vodRoutes(appState, config, { watchStore = null, skipS
     let type = req.query.type === 'series' ? 'series' : 'vod';
     if (type === 'series') type = (await vodLayout(vodManager)).seriesType;
     const from = Math.max(0, parseInt(req.query.from, 10) || 0);
-    const withImages = (items) => items.map((item) => ({
-      ...item,
-      screenshotUrl: item.screenshotUri ? vodManager.resolveScreenshot(item.screenshotUri) : null,
-    }));
+    const withImages = (items) => items.map((item) => withDetails(item, type, vodManager));
 
     // refreshing: the category (or one of an added "All") is being read again
     // behind its saved list — the page says "Updating…" and asks again.
@@ -262,6 +261,41 @@ module.exports = function vodRoutes(appState, config, { watchStore = null, skipS
     const items = walk ? walk.items.slice(0) : [];
     appState.touchActivity?.();
     res.json({ items: withImages(items.slice(from)), loaded: items.length, total: walk?.total ?? 0, complete: false });
+  });
+
+  // GET /api/vod/meta/status — { configured, running, total, done }: the background
+  // fill-in of genres, ratings and countries from TMDB (the filters say so while it runs).
+  router.get('/meta/status', (req, res) => {
+    res.json(appState.vodMeta?.status() ?? { configured: false, running: false, total: 0, done: 0 });
+  });
+
+  // POST /api/vod/meta/start — begins a pass now; POST /api/vod/meta/cancel — stops it
+  // after the title it is on. Both answer with the status.
+  router.post('/meta/start', (req, res) => {
+    const meta = appState.vodMeta;
+    if (!meta?.configured()) return res.status(400).json({ error: 'Nothing to look titles up with yet.' });
+    res.json(meta.begin());
+  });
+  router.post('/meta/retry', (req, res) => {
+    const meta = appState.vodMeta;
+    if (!meta?.configured()) return res.status(400).json({ error: 'Nothing to look titles up with yet.' });
+    res.json(meta.begin({ onlyMissed: true }));
+  });
+  // GET /api/vod/meta/missed — the titles not found. POST { key, input } points one at the right
+  // TMDB / AniList entry (link, id, or another title) and looks it up now: { found, title }.
+  router.get('/meta/missed', (req, res) => {
+    res.json({ titles: (appState.vodMeta?.missed() ?? []).map(({ key, name, year, kind, hint }) => ({ key, name, year, kind, hint })) });
+  });
+  router.post('/meta/missed', async (req, res) => {
+    try {
+      res.json(await appState.vodMeta.resolve(String(req.body?.key ?? ''), req.body?.input));
+    } catch (e) {
+      res.status(e.status ?? 502).json({ error: e.status ? e.message : `Could not reach the lookup service: ${e.message}` });
+    }
+  });
+  router.post('/meta/cancel', (req, res) => {
+    appState.vodMeta?.cancel();
+    res.json(appState.vodMeta?.liveStatus() ?? { configured: false, running: false });
   });
 
   // GET /api/vod/seasons/:movieId

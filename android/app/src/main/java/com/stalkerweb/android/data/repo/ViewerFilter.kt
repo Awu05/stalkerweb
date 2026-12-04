@@ -4,10 +4,12 @@ import com.stalkerweb.android.data.api.Channel
 import com.stalkerweb.android.data.api.ViewerDetails
 
 // Mirrors frontend/src/lib/adultFilter.js.
-private val ADULT_PATTERNS = listOf("adult", "for adults", "xxx", "18+", "erotic", "erotica", "hentai", "porn", "sexy", "nsfw")
+private val ADULT_PATTERNS = listOf("adult", "for adults", "xxx", "18+", "18 plus", "r-18", "r18", "erotic", "erotica", "hentai", "porn", "sexy", "nsfw", "onlyfans", "playboy")
+private val NOT_ADULT = listOf("adult swim", "adult alternative", "adult contemporary", "adult standards", "adult hits", "adult pop", "young adult")
 
 fun isAdult(name: String?): Boolean {
-    val lower = name?.lowercase() ?: return false
+    var lower = name?.lowercase() ?: return false
+    for (phrase in NOT_ADULT) lower = lower.replace(phrase, " ")
     return ADULT_PATTERNS.any { it in lower }
 }
 

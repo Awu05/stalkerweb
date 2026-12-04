@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import express from 'express'
 import VodManager from '../stalker/VodManager.js'
 import vodModule from '../routes/vod.js'
+import metaModule from '../vod/MetaEnricher.js'
 
 // A portal category of 30 titles, 14 to a page.
 const all = Array.from({ length: 30 }, (_, i) => ({
@@ -70,5 +71,25 @@ describe('GET /api/vod/listing', () => {
     expect((await (await fetch(url)).json()).refreshing).toBe(true)
     appState.listRefresh.done('vod:5')
     expect((await (await fetch(url)).json()).refreshing).toBe(false)
+  })
+
+  it('enriches native series whose portal entries lack a series flag', async () => {
+    const { MetaEnricher } = metaModule
+    const vm = appState.vodManager
+    const getCategories = vm.getCategories
+    appState.vodMeta = new MetaEnricher({ appState, tmdb: { configured: () => true }, file: '' })
+    appState.vodMeta._map = { 'series|title 1|2000': { rating: 8, genres: ['Drama'], countries: ['Canada'] } }
+    vm.getCategories = async () => [{ id: '5', title: 'Shows' }]
+    try {
+      await vm.getAllItems('series', '5')
+      const series = base.replace('type=vod', 'type=series')
+      for (const url of [series, series.replace('/listing?', '/items?')]) {
+        const result = await (await fetch(url)).json()
+        expect(result.items[0]).toMatchObject({ isSeries: true, rating: 8, genres: ['Drama'], country: 'Canada' })
+      }
+    } finally {
+      delete appState.vodMeta
+      vm.getCategories = getCategories
+    }
   })
 })

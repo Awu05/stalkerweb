@@ -74,6 +74,17 @@ export const accessLogout    = () => _post('/access/logout', {})
 export const connect = (body) => _post('/auth/connect', body)
 export const getPortalDump = ({ sessionId, redacted = true }) =>
   _get(`/auth/portal-dump?session=${encodeURIComponent(sessionId)}${redacted ? '' : '&redact=0'}`)
+export const getVodMetaStatus = () => _get('/vod/meta/status', { background: true })
+export const startVodMeta = () => _post('/vod/meta/start', {})
+export const getVodMetaMissed = () => _get('/vod/meta/missed')
+export const resolveVodMeta = (key, input) => _post('/vod/meta/missed', { key, input })
+export const retryVodMeta = () => _post('/vod/meta/retry', {})
+export const cancelVodMeta = () => _post('/vod/meta/cancel', {})
+export const getPackages = () => _get('/packages')
+export const getPackagePrice = (id, scope) =>
+  _get(`/packages/${encodeURIComponent(id)}/price?scope=${encodeURIComponent(scope)}`)
+export const setPackageSubscribed = (id, subscribe, quote) =>
+  _post(`/packages/${encodeURIComponent(id)}`, { subscribe, confirm: true, quote })
 export const getDevicePresets = () => _get('/device-presets')
 export const saveDevicePreset = (name, fields) => _post('/device-presets', { name, fields })
 export const deleteDevicePreset = (id) => _delete(`/device-presets/${encodeURIComponent(id)}`)

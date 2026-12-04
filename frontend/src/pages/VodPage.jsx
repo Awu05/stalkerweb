@@ -1,13 +1,13 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { createPortal } from 'react-dom'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useLocation } from 'react-router-dom'
 import {
   Search, Film, ChevronDown, Clock, X, Loader2, Play, Download, Check, Bookmark, RotateCcw,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { isAdult } from '@/lib/adultFilter'
 import { useApp } from '@/lib/appContext'
-import { getVodCategories, getVodItems } from '../stalkerApi'
+import { getVodCategories, getVodItems, getVodMetaStatus } from '../stalkerApi'
 import { loadWatch, onWatchChange, getWatchedVodIds, setMyListCompleted } from '@/lib/vodProgress'
 import { isSeriesTitle, seasonNoOf } from '@/lib/seriesProgress'
 import { VOD_TABS, lastVodTab, rememberVodTab } from '@/lib/vodHome'
@@ -18,7 +18,7 @@ import CompletedButton from '@/components/CompletedButton'
 import VodFilters from '@/components/VodFilters'
 import { ClearSearch } from '@/components/ui/clear-search'
 import { useCategoryListing } from '@/lib/useCategoryListing'
-import { NO_FILTERS, filtersActive, applyVodFilters, sortVodItems, filterOptions } from '@/lib/vodFilters'
+import { NO_FILTERS, filtersActive, applyVodFilters, sortVodItems, filterOptions, SORTS, isSortId, portalSort, needsListing } from '@/lib/vodFilters'
 import { queueDownload } from '@/lib/downloads'
 import { showToast } from '@/lib/toast'
 
@@ -201,6 +201,13 @@ function VodTabs({ tab, onChange, className }) {
   )
 }
 
+// A-Z by title, with the "All" entries (the portal's and StalkerWeb's) kept on top.
+const isAllCategory = c => c.id === '*' || isCombinedAllId(c.id) || c.title?.trim().toLowerCase() === 'all'
+function sortCategories(cats) {
+  const byTitle = (a, b) => (a.title || '').localeCompare(b.title || '', undefined, { sensitivity: 'base', numeric: true })
+  return [...cats.filter(isAllCategory), ...cats.filter(c => !isAllCategory(c)).sort(byTitle)]
+}
+
 function CategoryList({ categories, loading, error, selectedId, onPick }) {
   return (
     <>
@@ -288,6 +295,9 @@ function buildPlayerParams(item, extra = {}) {
 // ── Main VOD page ─────────────────────────────────────────────────────────
 export default function VodPage() {
   const navigate  = useNavigate()
+  const location  = useLocation()
+  // Back from the player: the title and category it was started from (rememberPlace).
+  const restored = useRef(location.state?.vodPlace ?? null)
   const { showAdult, viewer, disabledLanguages } = useApp()
   // The viewer's hidden movie & series categories (Settings → My channels): a
   // change while this page stays open behind Settings reloads the categories.
@@ -314,7 +324,11 @@ export default function VodPage() {
   const [homeSearch, setHomeSearch]   = useState('')
   const [catsOpen, setCatsOpen]       = useState(false)   // phones: the category sheet
   const closeCats = useCallback(() => setCatsOpen(false), [])
-  const [detailsItem, setDetailsItem] = useState(null) // the title whose details are open
+  const [detailsItem, setDetailsItem] = useState(() => restored.current?.item ?? null) // the title whose details are open
+  // Taken up once: a reload, or a later visit to this entry, starts clean.
+  useEffect(() => {
+    if (location.state?.vodPlace) navigate(`${location.pathname}${location.search}`, { replace: true, state: null })
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const closeDetails = useCallback(() => setDetailsItem(null), [])
   const watchScope = vodFilterKey + showAdult
   const [savedList, setSavedList] = useState(null)
@@ -370,9 +384,10 @@ export default function VodPage() {
     else navigate(`/vod-player?${entry.params}`)
   }
 
-  // Title order: A–Z (the default) or newest first, remembered on this device.
+  // Title order (lib/vodFilters.js SORTS), remembered on this device. A–Z and
+  // Newest are the portal's own; the others read the category's whole listing.
   // A ref too, so a change reloads with the new order straight away.
-  const [sort, setSort] = useState(() => { try { return localStorage.getItem('sw:vodSort') === 'added' ? 'added' : 'name' } catch { return 'name' } })
+  const [sort, setSort] = useState(() => { try { const s = localStorage.getItem('sw:vodSort'); return isSortId(s) ? s : 'name' } catch { return 'name' } })
   const sortRef = useRef(sort)
 
   // The combined All uses the full listing rather than portal paging.
@@ -386,7 +401,7 @@ export default function VodPage() {
     setItemsLoading(true)
     setItemsError('')
     try {
-      const r = await getVodItems({ type: vodType, category: catId, page, search: q, sort: sortRef.current })
+      const r = await getVodItems({ type: vodType, category: catId, page, search: q, sort: portalSort(sortRef.current) })
       if (itemsTokenRef.current !== token) return // superseded by a newer category/search change
       if (page === 1) {
         setItems(r.items)
@@ -427,17 +442,36 @@ export default function VodPage() {
   // unlike the portal's own "All", which is the whole catalog.
   const isCombinedAll = isCombinedAllId(selectedCategory?.id)
   const isAllCategory = !!selectedCategory && !isCombinedAll && (String(selectedCategory.id) === '*' || selectedCategory.title?.trim().toLowerCase() === 'all')
-  // Whole-listing mode: a filter is on, or an added "All".
-  const filtering = tab !== 'home' && ((filtersActive(filters) && !!selectedCategory && !isAllCategory) || isCombinedAll)
-  const listing = useCategoryListing(vodType, selectedCategory?.id, filtering)
+  // The whole "All" can't be sorted by year, rating or length (the portal sorts it).
+  const activeSort = isAllCategory && needsListing(sort) ? 'name' : sort
+  // A search of three letters or more also looks at cast and directors, which the
+  // portal's search doesn't: it reads the whole listing too.
+  const wideSearch = search.trim().length >= 3
+  // Whole-listing mode: a filter is on, a sort the portal can't do, a search, or an added "All".
+  const filtering = tab !== 'home' && (((filtersActive(filters) || needsListing(activeSort) || wideSearch) && !!selectedCategory && !isAllCategory) || isCombinedAll)
+  const [meta, setMeta] = useState(null)
+  const listing = useCategoryListing(vodType, selectedCategory?.id, filtering, meta?.revision ?? 0)
   // eslint-disable-next-line react-hooks/exhaustive-deps -- read again per category, and when filtering starts
   const watched = useMemo(() => getWatchedVodIds(), [filtering, selectedCategory?.id])
   const filtered = useMemo(
-    () => (filtering ? sortVodItems(applyVodFilters(listing.items, filters, { watched, search }), sort) : []),
-    [filtering, listing.items, filters, watched, search, sort],
+    () => (filtering ? sortVodItems(applyVodFilters(listing.items, filters, { watched, search }), activeSort) : []),
+    [filtering, listing.items, filters, watched, search, activeSort],
   )
   const options = useMemo(() => filterOptions(filtering ? listing.items : items), [filtering, listing.items, items])
   useEffect(() => { setVisibleCount(SHOW_STEP) }, [filters, selectedCategory?.id, sort, search])
+  useEffect(() => {
+    if (!filtering) return
+    let cancelled = false
+    let timer = null
+    const poll = async () => {
+      const status = await getVodMetaStatus().catch(() => null)
+      if (cancelled) return
+      if (status) setMeta(status)
+      timer = setTimeout(poll, status?.running ? 15_000 : 60_000)
+    }
+    poll()
+    return () => { cancelled = true; clearTimeout(timer) }
+  }, [filtering])
   const shownItems = filtering ? filtered.slice(0, visibleCount) : items
   // Back from filtering: the page-by-page list catches up with any search
   // typed meanwhile.
@@ -480,6 +514,7 @@ export default function VodPage() {
         if (!active) return
         let cats = r.categories || []
         if (!showAdult) cats = cats.filter(c => !isAdult(c.title))
+        cats = sortCategories(cats)
         setCategories(cats)
         setCatsLoading(false)
         // Default to the portal's "All" category so titles load immediately
@@ -488,7 +523,10 @@ export default function VodPage() {
         // waits to be picked; the first real category opens instead.
         if (cats.length > 0) {
           const real = cats.filter(c => !isCombinedAllId(c.id))
-          const allCat = real.find(c => c.id === '*') ||
+          // Coming back from the player: the category it was started from, once.
+          const back = restored.current?.categoryId != null ? cats.find(c => String(c.id) === String(restored.current.categoryId)) : null
+          restored.current = null
+          const allCat = back || real.find(c => c.id === '*') ||
                          real.find(c => c.title?.trim().toLowerCase() === 'all') ||
                          real[0] || cats[0]
           selectCategory(allCat)
@@ -503,6 +541,7 @@ export default function VodPage() {
     searchRef.current = q
     clearTimeout(searchTimer.current)
     if (filtering) return   // the whole listing is here: searched as it's typed
+    if (q.trim().length >= 3 && selectedCategory && !isAllCategory) return   // …it is about to be
     searchTimer.current = setTimeout(() => {
       if (selectedCategory) {
         setItems([])
@@ -543,13 +582,21 @@ export default function VodPage() {
     setDetailsItem(item)
   }
 
+  // Playing leaves this page; the history entry keeps which title (and category)
+  // was open, so exiting the player comes back to that title's details.
+  function rememberPlace(item) {
+    navigate(`${location.pathname}${location.search}`, { replace: true, state: { vodPlace: { item, categoryId: selectedCategory?.id ?? null } } })
+  }
+
   function handlePlayMovie(item) {
+    rememberPlace(item)
     setDetailsItem(null)
     navigate(`/vod-player?${buildPlayerParams(item)}`)
   }
 
   // show: the show item; season: { id, name }; ep: { episodeId, seriesNumber, name }
   function handlePlayEpisode(show, season, ep) {
+    rememberPlace(show)
     setDetailsItem(null)
     navigate(`/vod-player?${buildPlayerParams(show, {
       seriesNo:     ep.seriesNumber,
@@ -647,7 +694,7 @@ export default function VodPage() {
       )}
 
       {/* ── Main area ── */}
-      <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
+      <div className="relative flex-1 min-w-0 flex flex-col overflow-hidden">
 
         {tab === 'home' ? (
           <>
@@ -701,7 +748,7 @@ export default function VodPage() {
           <div className="relative flex-1 max-w-sm">
             <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--color-muted)] pointer-events-none" />
             <input
-              placeholder={selectedCategory ? `Search in ${selectedCategory.title}…` : 'Select a category first'}
+              placeholder={selectedCategory ? `Search ${selectedCategory.title} — titles, cast…` : 'Select a category first'}
               value={search}
               onChange={e => handleSearchChange(e.target.value)}
               onKeyDown={e => { if (e.key === 'Escape' && search) handleSearchChange('') }}
@@ -717,28 +764,26 @@ export default function VodPage() {
                 : totalItems > 0 ? `${totalItems.toLocaleString()} titles` : ''}
             </span>
           )}
-          <div role="group" aria-label="Sort titles" className="ml-auto flex shrink-0 rounded-[var(--radius-sm)] bg-[var(--color-surface-2)] p-0.5">
-            {[['name', 'A–Z'], ['added', 'Newest']].map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                aria-pressed={sort === id}
-                onClick={() => changeSort(id)}
-                className={cn(
-                  'px-2.5 py-1 rounded-[calc(var(--radius-sm)-2px)] text-xs font-medium transition-colors',
-                  sort === id ? 'fill-primary' : 'text-[var(--color-muted)] hover:text-[var(--color-text)]'
-                )}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+          <label className="ml-auto flex shrink-0 items-center gap-1.5 text-xs text-[var(--color-muted)]">
+            Sort
+            <select
+              aria-label="Sort titles"
+              value={activeSort}
+              onChange={(e) => changeSort(e.target.value)}
+              className="rounded-[var(--radius-sm)] bg-[var(--color-surface-2)] border border-[var(--color-border)] px-2 py-1 text-xs text-[var(--color-text)] outline-none focus:border-[var(--color-primary-light)]"
+            >
+              {SORTS.map((o) => (
+                <option key={o.id} value={o.id} disabled={isAllCategory && needsListing(o.id)}>{o.label}</option>
+              ))}
+            </select>
+          </label>
         </div>
 
         <VodFilters
           filters={filters}
           onChange={setFilters}
           options={options}
+          meta={meta}
           disabled={!selectedCategory || isAllCategory}
           note={isAllCategory ? 'Pick a category to filter — "All" is the whole catalog.'
             : listing.error ? listing.error
@@ -821,22 +866,22 @@ export default function VodPage() {
         </div>
           </>
         )}
-      </div>
 
-      {/* A title's details: TMDB's information, then what to play */}
-      {detailsItem && (
-        <TitleDetails
-          key={detailsItem.key ?? detailsItem.id}
-          item={detailsItem}
-          onClose={closeDetails}
-          onPlayMovie={handlePlayMovie}
-          onPlayEpisode={handlePlayEpisode}
-          onDownloadMovie={downloadMovie}
-          onDownloadEpisode={downloadEpisode}
-          onDownloadSeason={downloadSeason}
-          onOpenItem={setDetailsItem}
-        />
-      )}
+        {/* A title's details fill this window — the titles area, not the whole screen. */}
+        {detailsItem && (
+          <TitleDetails
+            key={detailsItem.key ?? detailsItem.id}
+            item={detailsItem}
+            onClose={closeDetails}
+            onPlayMovie={handlePlayMovie}
+            onPlayEpisode={handlePlayEpisode}
+            onDownloadMovie={downloadMovie}
+            onDownloadEpisode={downloadEpisode}
+            onDownloadSeason={downloadSeason}
+            onOpenItem={setDetailsItem}
+          />
+        )}
+      </div>
     </div>
   )
 }

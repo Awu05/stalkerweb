@@ -38,6 +38,15 @@ const make = (key = 'abc1234') => new Tmdb({ file: path.join(dir, 'tmdb.json'), 
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tmdb-')); calls = []; clock = 1_000_000; fail = false })
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }))
 
+it.each([{ name: 'Dark' }, { tmdbId: 77 }])('preserves rate-limit status and delay for %o', async (lookup) => {
+  const t = new Tmdb({
+    file: path.join(dir, 'tmdb.json'),
+    key: () => 'k',
+    fetch: async () => ({ status: 429, headers: new Map([['retry-after', '30']]) }),
+  })
+  await expect(t.details({ kind: 'series', ...lookup })).rejects.toMatchObject({ status: 429, retryAfterMs: 30_000 })
+})
+
 describe('Tmdb ratings', () => {
   it('keeps the TMDB average (one decimal) once voted, and reads from the saved lists without asking', async () => {
     const t = make()
@@ -96,6 +105,75 @@ describe('Tmdb details', () => {
     expect(searches()).toBe(1)
     await make().details({ kind: 'series', name: 'Dark', year: 2017 })
     expect(searches()).toBe(1)
+  })
+
+  it('searches by the clean name, and again without the year when that finds nothing', async () => {
+    await make().details({ kind: 'series', name: 'EN - Dark (2017) [MULTI]', year: 2017 })
+    const first = new URL(calls.find((c) => c.url.includes('/search/')).url)
+    expect(first.searchParams.get('query')).toBe('Dark')
+    expect(first.searchParams.get('first_air_date_year')).toBe('2017')
+    calls.length = 0
+    expect(await make().details({ kind: 'series', name: 'Nobody Heard Of It', year: 2020 })).toBeNull()
+    const searches = calls.filter((c) => c.url.includes('/search/')).map((c) => new URL(c.url).searchParams.has('first_air_date_year'))
+    expect(searches).toEqual([true, false])
+  })
+
+  it('tries the apostrophe spelling when the portal dropped it', async () => {
+    const original = fakeFetch
+    const asked = []
+    const t = new Tmdb({
+      file: path.join(dir, 'tmdb.json'), key: () => 'k', now: () => clock,
+      fetch: (url, init) => {
+        const q = new URL(url).searchParams.get('query')
+        if (url.includes('/search/')) {
+          asked.push(q)
+          return Promise.resolve(page(q === "A Dog's Perfect Christmas" ? [{ id: 88, title: "A Dog's Perfect Christmas" }] : []))
+        }
+        return original(url, init)
+      },
+    })
+    expect(await t._find('movie', 'A Dogs Perfect Christmas (2026)', 2026, 'k')).toBe(88)
+    expect(asked).toEqual(['A Dogs Perfect Christmas', "A Dog's Perfect Christmas"])
+  })
+
+  it('fresh searches again even when an earlier search saved "no match"', async () => {
+    expect(await make().details({ kind: 'series', name: 'Dark', year: 2017, tmdbId: null })).not.toBeNull()
+    const t = make()
+    t._idIndex.set(JSON.stringify(['series', 'ghost show', null]), null)
+    expect(await t.details({ kind: 'series', name: 'Ghost Show' })).toBeNull()
+    const before = calls.filter((c) => c.url.includes('/search/')).length
+    await t.details({ kind: 'series', name: 'Ghost Show' })
+    expect(calls.filter((c) => c.url.includes('/search/')).length).toBe(before)       // the saved miss answers
+    await t.details({ kind: 'series', name: 'Ghost Show', fresh: true })
+    expect(calls.filter((c) => c.url.includes('/search/')).length).toBeGreaterThan(before)   // fresh looks again
+  })
+
+  it('matches a TMDB name with a subtitle the portal lacks, only for a title released within a year', async () => {
+    const find = (results) => {
+      const t = new Tmdb({ file: path.join(dir, 'tmdb.json'), key: () => 'k', now: () => clock, fetch: () => Promise.resolve(page(results)) })
+      return t._find('movie', 'How To Talk Australians', 2026, 'k')
+    }
+    expect(await find([{ id: 9, title: 'How to Talk Australians: The Movie', release_date: '2026-06-11' }])).toBe(9)
+    expect(await find([{ id: 9, title: 'How to Talk Australians: The Movie', release_date: '2019-06-11' }])).toBeNull()
+    // The exact name wins over a subtitle one.
+    expect(await find([{ id: 9, title: 'How to Talk Australians: The Movie', release_date: '2026-06-11' }, { id: 4, title: 'How to Talk Australians', release_date: '2026-01-01' }])).toBe(4)
+    // Without a year the portal's name must be the whole name.
+    const t = new Tmdb({ file: path.join(dir, 'tmdb.json'), key: () => 'k', now: () => clock, fetch: () => Promise.resolve(page([{ id: 9, title: 'Star Wars: The Force Awakens', release_date: '2015-12-18' }])) })
+    expect(await t._find('movie', 'Star Wars', null, 'k')).toBeNull()
+  })
+
+  it('tries the other way of writing a numeral when the first search finds nothing', async () => {
+    const asked = []
+    const t = new Tmdb({
+      file: path.join(dir, 'tmdb.json'), key: () => 'k', now: () => clock,
+      fetch: (url) => {
+        const q = new URL(url).searchParams.get('query')
+        asked.push(q)
+        return Promise.resolve(page(q === 'Deathgasm II: Goremageddon' ? [{ id: 55, title: 'Deathgasm II: Goremageddon', release_date: '2025-09-29' }] : []))
+      },
+    })
+    expect(await t._find('movie', 'Deathgasm 2: Goremageddon (2025)', 2025, 'k')).toBe(55)
+    expect(asked).toEqual(['Deathgasm 2: Goremageddon', 'Deathgasm II: Goremageddon'])
   })
 
   it('has nothing without a key or a name match', async () => {

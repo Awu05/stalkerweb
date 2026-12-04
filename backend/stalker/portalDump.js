@@ -13,7 +13,7 @@ const SHARE_ACCOUNT_FIELDS = ['tariff_plan', 'end_date'];
 const SHARE_MODULE_FIELDS = ['all_modules', 'switchable_modules', 'disabled_modules', 'restricted_modules'];
 const SHARE_CATEGORY_FIELDS = ['id', 'title', 'number', 'censored'];
 // A package's public label: name, kind, whether it's on, and its portal id.
-const SHARE_PACKAGE_FIELDS = ['package_id', 'name', 'type', 'optional', 'subscribed'];
+const SHARE_PACKAGE_FIELDS = ['package_id', 'services_package_id', 'name', 'type', 'optional', 'subscribed'];
 
 const plainFields = (obj, keys) => Object.fromEntries(keys
   .filter((k) => ['string', 'number', 'boolean'].includes(typeof obj?.[k])
@@ -71,22 +71,33 @@ const CALLS = [
   ['service_packages', { type: 'account_info', action: 'get_user_packages' }],
 ];
 
-// The package list comes a page at a time (total_items, max_page_items, data); read the rest.
-async function allPackages(client, params, first, { signal, timeout }) {
+function packageId(row) {
+  const id = row?.package_id ?? row?.services_package_id ?? row?.id;
+  return typeof id === 'string' || typeof id === 'number' ? String(id) : '';
+}
+
+async function allPackages(client, params, first, { signal, timeout, strict = false }) {
   if (!Array.isArray(first?.data)) return first;
   const rows = [...first.data];
+  const seen = new Set(rows.map(packageId).filter(Boolean));
   const total = Number(first.total_items) || rows.length;
   for (let page = 2; rows.length < total && page <= 20 && !signal?.aborted; page++) {
     let more;
     try {
       const body = await client._stalkerCall({ ...params, p: page }, false, { signal, timeout });
       more = (body?.js ?? body)?.data;
-    } catch { break; }
-    const seen = new Set(rows.map((row) => row?.id));
-    const fresh = Array.isArray(more) ? more.filter((row) => !seen.has(row?.id)) : [];
-    if (!fresh.length) break;
-    rows.push(...fresh);
+    } catch (e) { if (strict) throw e; break; }
+    if (!Array.isArray(more) || !more.length) break;
+    const before = rows.length;
+    for (const row of more) {
+      const id = packageId(row);
+      if (id && seen.has(id)) continue;
+      if (id) seen.add(id);
+      rows.push(row);
+    }
+    if (rows.length === before) break;
   }
+  if (strict && rows.length < total) throw new Error('The portal returned an incomplete package list.');
   return { ...first, data: rows };
 }
 
@@ -153,4 +164,4 @@ async function portalDump({ sessionManager, channelManager }, { redacted = true,
   };
 }
 
-module.exports = { portalDump };
+module.exports = { portalDump, allPackages, packageId };
