@@ -25,7 +25,7 @@ import { useApp } from '@/lib/appContext'
 import { connectionActions } from '@/lib/connection'
 import {
   fetchProfiles, createProfile, updateProfile, deleteProfile,
-  normalizePortal, DEFAULT_FORM, FINGERPRINT_FIELDS,
+  normalizePortal, DEFAULT_FORM, FINGERPRINT_FIELDS, DEVICE_PRESETS,
   setActiveProfile, getActiveProfileId,
 } from '@/lib/profiles'
 import ViewersCard from '@/components/ViewersCard'
@@ -304,6 +304,19 @@ function ProfileSheet({ initial, onSave, onClose }) {
     }
   }
 
+  // The preset a profile's fingerprint matches (every preset field the same), else none.
+  const activePreset = Object.keys(DEVICE_PRESETS).find((id) =>
+    Object.entries(DEVICE_PRESETS[id].fields).every(([key, value]) => String(form[key] ?? '').trim() === value)) || ''
+
+  function choosePreset(e) {
+    const preset = DEVICE_PRESETS[e.target.value]
+    if (!preset) return removeCustomDevice()
+    resetFingerprintDefaults()
+    setForm(f => ({ ...f, ...Object.fromEntries(FINGERPRINT_FIELDS.map(key => [key, ''])), ...preset.fields }))
+    setShowFp(true)
+    setShowAdv(true)
+  }
+
   function removeCustomDevice() {
     resetFingerprintDefaults()
     setForm(f => ({ ...f, ...Object.fromEntries(FINGERPRINT_FIELDS.map(key => [key, ''])) }))
@@ -442,6 +455,13 @@ function ProfileSheet({ initial, onSave, onClose }) {
                   </select>
                 </Field>
               </div>
+              <Field label="Device preset" id="prof-preset" hint="Fills the device fingerprint below with that box's values. Pick None to go back to the model above.">
+                <select id="prof-preset" value={activePreset} onChange={choosePreset}
+                  className="flex h-9 w-full rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-surface-2)] px-3 text-sm text-[var(--color-text)] outline-none focus:border-[var(--color-primary-light)]">
+                  <option value="">{showFp ? 'Custom (edited below)' : 'None'}</option>
+                  {Object.entries(DEVICE_PRESETS).map(([id, p]) => <option key={id} value={id}>{p.label}</option>)}
+                </select>
+              </Field>
               {form.stb_model === 'CUSTOM' && (
                 <Field label="Custom Firmware String" id="prof-custom-fw" hint="e.g. mag-custom-2.20.02-pub-000">
                   <Input id="prof-custom-fw" placeholder="mag-xxx-2.20.02-pub-xxx" value={form.custom_firmware || ''}

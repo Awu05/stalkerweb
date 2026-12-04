@@ -29,6 +29,22 @@ const LEGACY_GENRES_MIGRATED_KEY = 'stalkerweb_genres_migrated'
 export const FINGERPRINT_FIELDS = ['user_agent', 'x_user_agent', 'stb_ver', 'stb_type',
   'hw_version', 'image_version', 'adid', 'prehash', 'hw_version_2', 'metrics_random']
 
+// Ready-made devices for the profile form's "Device preset" dropdown. Aceecon π+: the values the
+// box itself registered with the portal (read back from a portal dump); the hash fields stay blank.
+export const DEVICE_PRESETS = {
+  pi_plus: {
+    label: 'Aceecon π+',
+    fields: {
+      user_agent: 'Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG200 stbapp ver: 2 rev: 250 Safari/533.3',
+      x_user_agent: 'Model: Pi+; Link: WiFi',
+      stb_ver: 'ImageDescription: 0.2.18-r11-250; ImageDate: Wed Mar 18 17:54:59 EET 2015; PORTAL version: 5.6.10; API Version: JS API version: 331; STB API version: 141; Player Engine version: 0x572',
+      stb_type: 'Pi+',
+      hw_version: '1.11-BD-00',
+      image_version: '2142',
+    },
+  },
+}
+
 export const DEFAULT_FORM = {
   name: '',
   portal: '', mac: '', timezone: 'Europe/London', lang: 'en',
