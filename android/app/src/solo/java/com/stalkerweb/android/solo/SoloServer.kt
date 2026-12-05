@@ -11,6 +11,7 @@ import android.os.Binder
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.util.Base64
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.core.content.ContextCompat
@@ -38,7 +39,6 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
 import java.security.SecureRandom
-import java.util.Base64
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -359,7 +359,7 @@ object SoloServer {
     /** 24 random bytes, Base64url (32 characters): a health check's nonce. */
     private fun newNonce(): String {
         val bytes = ByteArray(24).also { SecureRandom().nextBytes(it) }
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+        return Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
     }
 
     private const val PREFS = "solo"
@@ -368,6 +368,6 @@ object SoloServer {
     /** 32 random bytes, Base64url: the server's ACCESS_KEY. */
     private fun newKey(): String {
         val bytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+        return Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
     }
 }

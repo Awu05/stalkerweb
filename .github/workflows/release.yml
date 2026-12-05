@@ -351,8 +351,10 @@ jobs:
             | APK | Target |
             |-----|--------|
             | `stalkerweb-mobile-${{ needs.version.outputs.tag }}.apk` | Phone / tablet (Android 8.0+) |
-            | `stalkerweb-tv-${{ needs.version.outputs.tag }}.apk` | FireTV / Android TV / Google TV |
-            | `stalkerweb-solo_mobile-${{ needs.version.outputs.tag }}.apk` | Phone / tablet, all-in-one (no server) |
-            | `stalkerweb-solo_tv-${{ needs.version.outputs.tag }}.apk` | TV, all-in-one (no server) |
+            | `stalkerweb-tv-${{ needs.version.outputs.tag }}.apk` | Phone / tablet / TV (Android 7.1+) or Fire TV (Fire OS 6+) |
+            | `stalkerweb-solo_mobile-${{ needs.version.outputs.tag }}.apk` | Phone / tablet (Android 8.0+), all-in-one |
+            | `stalkerweb-solo_tv-${{ needs.version.outputs.tag }}.apk` | Phone / tablet / TV (Android 7.1+) or Fire TV (Fire OS 6+), all-in-one |
+
+            Fire TV devices running Vega OS cannot install Android APKs.
 
             Enable **Install from unknown sources** before sideloading.

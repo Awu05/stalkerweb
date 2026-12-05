@@ -47,7 +47,7 @@ fun publicFileName(name: String): String =
  * can't be swapped for a link between the check and the copy.
  */
 fun openedInside(dir: String, realPath: String, isRegular: Boolean): Boolean =
-    isRegular && realPath.length > dir.length && realPath.startsWith(dir) && realPath[dir.length] == File.separatorChar
+    isRegular && realPath.length > dir.length && realPath.startsWith(dir) && realPath[dir.length] == '/'
 
 private fun fileNameOf(path: String): String = path.substringAfterLast('/').substringAfterLast('\\')
 

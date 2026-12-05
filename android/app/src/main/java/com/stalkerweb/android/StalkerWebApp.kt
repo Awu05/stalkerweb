@@ -1,6 +1,8 @@
 package com.stalkerweb.android
 
 import android.app.Application
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.os.Build
 import coil.ImageLoader
 import coil.ImageLoaderFactory
@@ -15,6 +17,12 @@ import java.io.File
  * would be missed if this were wired up inside MainActivity.
  */
 class StalkerWebApp : Application(), ImageLoaderFactory {
+    val isTvDevice: Boolean by lazy {
+        (resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION ||
+            packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
+            packageManager.hasSystemFeature("amazon.hardware.fire_tv")
+    }
+
     /** The data layer, built once for the whole app. */
     lateinit var container: AppContainer
         private set

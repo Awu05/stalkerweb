@@ -84,6 +84,7 @@ private enum class SoloStart { Starting, Ready, Failed }
 
 class MainActivity : ComponentActivity() {
 
+    private val isTvDevice get() = (application as StalkerWebApp).isTvDevice
     private var shouldEnterPipOnLeave = false
     private val isInPipMode = mutableStateOf(false)
 
@@ -135,7 +136,7 @@ class MainActivity : ComponentActivity() {
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         // PIP is a phone/tablet convenience — never enter it on TV.
-        if (BuildConfig.IS_TV) return
+        if (isTvDevice) return
         if (shouldEnterPipOnLeave && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val params = PictureInPictureParams.Builder()
                 .setAspectRatio(Rational(16, 9))
@@ -160,7 +161,6 @@ class MainActivity : ComponentActivity() {
         val container     = (application as StalkerWebApp).container
         val updateManager = UpdateManager(this)
 
-        val isTV = BuildConfig.IS_TV
         if (savedInstanceState == null) takeWatchExtra(intent)
 
         setContent {
@@ -174,7 +174,7 @@ class MainActivity : ComponentActivity() {
                 // 48dp was well past what TVs actually need for overscan safety
                 // (~5% of screen edge, ~24-27dp) and ate a visible chunk of every
                 // screen for no reason.
-                val overscanPadding = if (isTV && currentRoute != Screen.Player.route && currentRoute != Screen.VodPlayer.route) 24.dp else 0.dp
+                val overscanPadding = if (isTvDevice && currentRoute != Screen.Player.route && currentRoute != Screen.VodPlayer.route) 24.dp else 0.dp
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(overscanPadding)) {
                 // Worked out once: recomputed, it flips to Shell after Setup and the rebuilt graph drops "Who's watching?".
                 // Solo has its own server, with its own key: never Setup.

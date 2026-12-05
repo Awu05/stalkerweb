@@ -1,12 +1,12 @@
 package com.stalkerweb.android.solo
 
 import android.content.Context
+import android.system.Os
+import android.system.OsConstants
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
-import java.nio.channels.FileChannel
-import java.nio.file.StandardOpenOption
 import java.util.zip.ZipInputStream
 
 /** Where the app's bundled files are read from — the APK's assets, or a test's own. */
@@ -62,7 +62,14 @@ object ServerInstaller {
 
     /** Syncs a folder's entries (its list of names) to the disk; best effort where a folder can't be opened. */
     private fun syncFolder(dir: File) {
-        runCatching { FileChannel.open(dir.toPath(), StandardOpenOption.READ).use { it.force(true) } }
+        runCatching {
+            val fd = Os.open(dir.path, OsConstants.O_RDONLY, 0)
+            try {
+                Os.fsync(fd)
+            } finally {
+                Os.close(fd)
+            }
+        }
     }
 
     private fun syncFolders(dir: File) {

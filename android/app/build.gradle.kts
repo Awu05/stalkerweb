@@ -16,7 +16,7 @@ android {
 
     defaultConfig {
         applicationId = "com.stalkerweb.android"
-        minSdk = 26
+        minSdk = 25
         targetSdk = 37
         versionCode = appVersionCode.coerceAtLeast(1)
         versionName = appVersionName
@@ -29,6 +29,7 @@ android {
     productFlavors {
         create("mobile") {
             dimension = "form"
+            minSdk = 26
             buildConfigField("Boolean", "IS_TV", "false")
         }
         create("tv") {
@@ -93,6 +94,7 @@ android {
     }
 
     compileOptions {
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -128,6 +130,7 @@ androidComponents {
 }
 
 dependencies {
+    coreLibraryDesugaring(libs.desugar.jdk.libs.nio)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(platform(libs.androidx.compose.bom))

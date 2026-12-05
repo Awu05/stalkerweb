@@ -10,7 +10,7 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        minSdk = 26
+        minSdk = 25
         // The ABIs Solo ships (libnode.so from android/scripts/fetch-libnode.sh).
         // x86_64 is for the emulator; the app drops it from release APKs.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
