@@ -22,10 +22,8 @@ const FILTERS = [
 const groupOf = (pkg) => (['tv', 'video', 'radio'].includes(pkg.type) ? pkg.type : 'other')
 
 function priceText(price, message) {
-  if (message) return message
-  if (price === null || price === undefined || price === '') return 'The portal did not give a price.'
-  if (Number(price) === 0) return 'No charge listed.'
-  return `The portal lists a price of ${price}.`
+  const text = Number(price) === 0 ? 'No charge listed.' : `The portal lists a price of ${price}.`
+  return message ? `${text} ${message}` : text
 }
 
 function PackageRow({ pkg, pending, onAsk, onCancel, onConfirm, busy }) {
@@ -111,6 +109,7 @@ export default function PackagesPanel() {
     try {
       const r = await getPackagePrice(pkg.id, scope.current)
       if (priceRequest.current !== request) return
+      if (!r.quote || r.price == null || r.price === '') throw new Error('The portal did not give a valid price.')
       if (r.subscribe !== !pkg.subscribed) {
         cancel()
         setError('The subscription changed. Review the current package before confirming.')

@@ -1,6 +1,6 @@
 'use strict';
 
-// New Episodes for VOD Home: once a day, while connected, the shows any viewer
+// New Episodes for VOD Home: once a day, the shows any viewer
 // follows are read from the portal one at a time, and each show's newest
 // episode is remembered. A show whose newest episode advanced is "new" for the
 // viewers who follow it and haven't reached that episode yet.
@@ -9,7 +9,7 @@
 // time, a short gap between shows, and the portal's rate limit (HTTP 429)
 // pauses the pass — a second one ends it. Only a completed pass is marked
 // checked, so a throttled or interrupted one is tried again at the next check
-// instead of disappearing for a day. The server is never woken for it.
+// instead of disappearing for a day. A set time can wake the server.
 //
 // Instead of counting every episode, each show is tracked by its newest
 // { season, episode }: that is what "grew" means, and reading it costs the
@@ -18,8 +18,10 @@
 const fs = require('fs');
 const path = require('path');
 const { writeJsonAtomic } = require('../../lib/jsonFile');
-const { catalogIndex, titleKeyOf } = require('./catalog');
-const { titleIdOf, watchKind, listKind } = require('./recommend');
+const { catalogIndex } = require('./catalog');
+const { titleIdOf, watchKind } = require('./recommend');
+const { titleKeyOf, listKind } = require('../../lib/vodTitle');
+const { lastOccurrence } = require('../../lib/schedule');
 const log = require('../../logger');
 
 const TAG = 'NewEpisodes';
@@ -67,6 +69,16 @@ class NewEpisodes {
     this.gapMs = gapMs;
     this.pass = null;   // the pass under way, so two checks never read the portal at once
     this.timer = null;
+    this.schedule = { enabled: true, time: null };   // lib/schedule.js: a set time of day, or null: whenever a day has passed
+    this.retryAt = 0;
+  }
+
+  /** Settings → Connection: { enabled, time }. */
+  setSchedule(schedule) {
+    const next = { enabled: schedule.enabled !== false, time: schedule.time ?? null };
+    if (next.enabled === this.schedule.enabled && next.time === this.schedule.time) return;
+    this.schedule = next;
+    this.retryAt = 0;
   }
 
   start() {
@@ -82,25 +94,61 @@ class NewEpisodes {
     this.timer = null;
   }
 
-  /** A pass when connected and this connection's last complete one is a day old. */
+  /**
+   * A pass when connected and this connection's last complete one is a day old — or, with a set
+   * time of day, once that time has come round since (waking an asleep server for it: that is
+   * what scheduling it is for). Not at all when switched off.
+   */
   check() {
     if (this.pass) return this.pass;
-    const vm = this.appState.vodManager;
-    // Never wake the server for this: no ensureSession.
-    if (!vm || this.appState.asleep || !vm.store) return Promise.resolve();
-    const file = path.join(vm.store.dir, 'episodes.json');
-    const previous = readEpisodes(file);
-    if (previous.checkedAt != null && this.now() - previous.checkedAt < DAY_MS) return Promise.resolve();
-    this.pass = this._pass(vm, vm.store, file, previous).finally(() => { this.pass = null; });
+    const schedule = this.schedule;
+    if (!schedule.enabled) return Promise.resolve();
+    const timed = schedule.time;
+    let vm = this.appState.vodManager;
+    const up = () => !!vm && !this.appState.asleep && !!vm.store;
+    // Without a set time the server is never woken for this: no ensureSession.
+    if (!timed && !up()) return Promise.resolve();
+    if (timed && this.retryAt && this.now() < this.retryAt) return Promise.resolve();
+    const store = vm?.store ?? this.appState.sleepingVodStore;
+    if (!store?.dir) return Promise.resolve();
+    let file = path.join(store.dir, 'episodes.json');
+    let previous = readEpisodes(file);
+    const due = (checkedAt) => {
+      if (checkedAt == null) return true;
+      const now = this.now();
+      return timed ? checkedAt < lastOccurrence(now, timed) : now - checkedAt >= DAY_MS;
+    };
+    if (!due(previous.checkedAt)) return Promise.resolve();
+    let entries = this.showsToCheck(store);
+    if (!entries.length) return Promise.resolve();
+    this.pass = (async () => {
+      if (!up()) {
+        try {
+          await this.appState.ensureSession?.();
+        } catch (e) {
+          this.retryAt = this.now() + 60 * 60 * 1000;
+          log.warn(TAG, `scheduled check: could not reach the portal: ${e.message}`);
+          return;
+        }
+        vm = this.appState.vodManager;
+        if (!up() || this.schedule !== schedule) return;
+        if (vm.store !== store) {
+          file = path.join(vm.store.dir, 'episodes.json');
+          previous = readEpisodes(file);
+          if (!due(previous.checkedAt)) return;
+          entries = this.showsToCheck(vm.store);
+          if (!entries.length) return;
+        }
+      }
+      await this._pass(vm, file, previous, entries);
+    })().finally(() => { this.pass = null; });
     return this.pass;
   }
 
-  async _pass(vm, store, file, previous) {
+  async _pass(vm, file, previous, entries) {
     // Shows not read this time keep what was known about them: a temporary
     // error must not forget a change the viewers haven't seen yet.
     const shows = { ...previous.shows };
-    const entries = this.showsToCheck(store);
-    if (!entries.length) return;
     let paused = false;
     let complete = true;
     const connected = () => this.appState.vodManager === vm && !this.appState.asleep;
@@ -160,7 +208,7 @@ class NewEpisodes {
    * a title no longer saved is skipped.
    */
   showsToCheck(store) {
-    const portal = this.appState.client?.getBasePath?.() ?? '';
+    const portal = this.appState.client?.getBasePath?.() || store.basePath();
     const candidates = [];
     for (const { bucket } of this.watchStore.allBuckets(portal)) {
       for (const h of bucket?.history ?? []) {
@@ -172,6 +220,7 @@ class NewEpisodes {
         candidates.push({ id: String(l.id), at: Number(l.addedAt) || 0 });
       }
     }
+    if (!candidates.length) return [];
     candidates.sort((a, b) => b.at - a.at);
 
     const { byTitle } = catalogIndex(store);

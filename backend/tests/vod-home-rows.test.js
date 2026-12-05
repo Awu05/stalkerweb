@@ -25,7 +25,7 @@ describe('rows', () => {
   it('rows from an empty catalogue', () => {
     const c = ctx([], { watch: W({ progress: [{ key: '9', title: 'Heat', params: 'videoId=9', position: 600, duration: 6000 }], list: [{ id: '8', item: { id: '8', name: 'Up' } }], history: [{ id: '9', key: '9', title: 'Heat', params: 'videoId=9', finished: false, position: 600, duration: 6000 }] }) })
     expect(buildRow('continue', c)[0]).toMatchObject({ name: 'Heat', params: 'videoId=9', progress: 0.1, line: '90 min left' })
-    expect(buildRow('mylist', c)[0]).toMatchObject({ id: '8', name: 'Up', key: 'list:8' })
+    expect(buildRow('mylist', c)[0]).toMatchObject({ id: '8', name: 'Up', key: 'list:movie:8' })
     for (const id of ['recommended', 'topRated', 'recentlyAdded', 'newEpisodes']) expect(buildRow(id, c)).toEqual([])
   })
 

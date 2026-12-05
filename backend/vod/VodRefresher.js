@@ -3,11 +3,10 @@
 // Keeps the saved VOD lists (vod/VodListStore) fresh: once a day, while the
 // server is connected to its portal, every Movies and Series category is read
 // again in turn (VodManager.refreshListing, paced as any read) and saved when
-// complete. An asleep server isn't woken for it — the pass runs at the next
-// check after a wake. Refresh now (Settings) runs a pass at once, waking the
-// server if need be. One pass at a time.
+// complete. A set time or Refresh now can wake an asleep server.
 
 const { vodLayout } = require('../lib/seriesCategories');
+const { lastOccurrence, nextOccurrence } = require('../lib/schedule');
 const log = require('../logger');
 const TAG = 'VodRefresher';
 
@@ -36,6 +35,15 @@ class VodRefresher {
     this.lastAt = null;          // without a store: this process's last pass
     this.lastStore = null;       // the last connection's saved lists (shown while asleep)
     this.timer = null;
+    this.schedule = { enabled: true, time: null };   // lib/schedule.js: a set time of day, or null: whenever a day has passed
+  }
+
+  /** Settings → Connection: { enabled, time }. */
+  setSchedule(schedule) {
+    const next = { enabled: schedule.enabled !== false, time: schedule.time ?? null };
+    if (next.enabled === this.schedule.enabled && next.time === this.schedule.time) return;
+    this.schedule = next;
+    this.retryAt = 0;
   }
 
   start() {
@@ -61,7 +69,7 @@ class VodRefresher {
       if (vm.store) this.lastStore = vm.store;
       return vm.store ?? null;
     }
-    return this.lastStore ?? null;
+    return this.appState.sleepingVodStore ?? this.lastStore;
   }
 
   // From the store; this process's own last pass only when there's no store
@@ -71,14 +79,38 @@ class VodRefresher {
     return store ? store.lastFullRefreshAt() : this.lastAt;
   }
 
+  nextRefreshAt(last = this._lastRefreshAt()) {
+    const { enabled, time } = this.schedule;
+    if (!enabled) return null;
+    let next = last == null ? null : last + this.periodMs;
+    if (time) {
+      const now = this.now();
+      const due = lastOccurrence(now, time);
+      next = last != null && last >= due ? nextOccurrence(now, time) : due;
+    }
+    return this.retryAt ? Math.max(next ?? 0, this.retryAt) : next;
+  }
+
   /** The timer's check: a pass when connected and a day has gone by. */
   async tick() {
     this._store();   // noted while connected, for the card while asleep
     if (this._connected()) await this._noteLayout(this.appState.vodManager);
-    if (this.pass || !this._connected()) return;
-    if (this.retryAt && this.now() < this.retryAt) return;   // the last pass read nothing
-    const last = this._lastRefreshAt();
-    if (last != null && this.now() - last < this.periodMs) return;
+    if (!this.schedule.enabled || this.pass) return;
+    const next = this.nextRefreshAt();
+    if (next != null && this.now() < next) return;
+    if (this.schedule.time) {
+      // A set time of day: once the time has come round since the last pass, the pass runs — waking
+      // the server for it if it was asleep (that is what scheduling it is for).
+      if (this._connected()) { await this._run(); return; }
+      try {
+        await this.refreshNow();
+      } catch (e) {
+        this.retryAt = this.now() + RETRY_AFTER_FAILED_PASS_MS;
+        log.warn(TAG, `scheduled refresh: could not reach the portal: ${e.message}`);
+      }
+      return;
+    }
+    if (!this._connected()) return;
     await this._run();
   }
 
@@ -313,7 +345,8 @@ class VodRefresher {
       done: this.done,
       total: this.total,
       lastRefreshAt: last,
-      nextAt: last != null ? last + this.periodMs : null,
+      scheduleEnabled: this.schedule.enabled,
+      nextAt: this.nextRefreshAt(last),
       saved: { movies: counts.vod, series: counts.series, channels: counts.live ?? 0 },
       // Lists being read again right now, beyond a full pass (the pages' "Updating…").
       refreshing: { channels: snap.running.includes('live'), categories: snap.running.filter((k) => k !== 'live').length },

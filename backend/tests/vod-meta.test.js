@@ -5,7 +5,7 @@ import path from 'path'
 import { createRequire } from 'module'
 
 const require = createRequire(import.meta.url)
-const { MetaEnricher, keyOf, parseHint, msUntilMidnight } = require('../vod/MetaEnricher')
+const { MetaEnricher, keyOf, parseHint } = require('../vod/MetaEnricher')
 
 function setup({ configured = true, details } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sw-meta-'))
@@ -248,12 +248,6 @@ describe('MetaEnricher', () => {
     expect(meta.status().saved.foundBy).toEqual({ AniList: 1, TMDB: 1 })
   })
 
-  it('waits until the next local midnight', () => {
-    const at = new Date(2026, 5, 10, 22, 30, 0).getTime()
-    expect(msUntilMidnight(at)).toBe(90 * 60 * 1000)
-    expect(msUntilMidnight(new Date(2026, 5, 10, 0, 0, 0).getTime())).toBe(24 * 60 * 60 * 1000)
-  })
-
   it('does nothing when it starts, only at midnight', () => {
     vi.useFakeTimers()
     try {
@@ -319,5 +313,51 @@ describe('MetaEnricher', () => {
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(reads).toBe(built)
     expect(meta.status().pending).toBe(2)
+  })
+
+  it('runs at the scheduled time, can be moved, and is off when disabled', () => {
+    vi.useFakeTimers()
+    try {
+      const { meta } = setup({ details: async () => null })
+      meta._now = () => new Date(2026, 5, 10, 12, 0, 0).getTime()
+      const run = vi.spyOn(meta, 'run').mockResolvedValue()
+      meta.setSchedule({ enabled: true, time: '13:00' })
+      meta.start()
+      vi.advanceTimersByTime(30 * 60 * 1000)
+      expect(run).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(31 * 60 * 1000)
+      expect(run).toHaveBeenCalledTimes(1)
+      meta.stop()
+      run.mockClear()
+      meta.setSchedule({ enabled: false, time: '13:00' })
+      meta.start()
+      vi.advanceTimersByTime(48 * 60 * 60 * 1000)
+      expect(run).not.toHaveBeenCalled()
+    } finally { vi.useRealTimers() }
+  })
+
+  it('re-enables the scheduler without a restart and keeps one timer during a running pass', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date(2026, 5, 10, 12))
+      const { meta } = setup({ details: async () => null })
+      meta._now = () => Date.now()
+      let finish
+      const run = vi.spyOn(meta, 'run').mockImplementationOnce(() => new Promise((resolve) => { finish = resolve })).mockResolvedValue()
+      meta.start()
+      meta.setSchedule({ enabled: false, time: '13:00' })
+      expect(vi.getTimerCount()).toBe(0)
+      meta.setSchedule({ enabled: true, time: '13:00' })
+      await vi.advanceTimersByTimeAsync(60 * 60 * 1000)
+      expect(run).toHaveBeenCalledTimes(1)
+      meta.setSchedule({ enabled: true, time: '14:00' })
+      finish()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(vi.getTimerCount()).toBe(1)
+      await vi.advanceTimersByTimeAsync(60 * 60 * 1000)
+      expect(run).toHaveBeenCalledTimes(2)
+      meta.stop()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally { vi.useRealTimers() }
   })
 })

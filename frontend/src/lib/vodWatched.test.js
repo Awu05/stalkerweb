@@ -59,18 +59,32 @@ describe('My List', () => {
   })
 
   it('adds and removes a title at once, then takes the server answer', async () => {
-    vod.toggleMyList({ id: '100', name: 'Heat' })
-    expect(vod.isInMyList('100')).toBe(true)
-    expect(vod.getMyList()[0]).toMatchObject({ id: '100', completedAt: null })
-    vod.toggleMyList({ id: '100', name: 'Heat' })
-    expect(vod.isInMyList('100')).toBe(false)
+    const movie = { id: '100', name: 'Heat' }
+    vod.toggleMyList(movie)
+    expect(vod.getMyListEntry(vod.myListKey(movie))).toMatchObject({ id: '100', completedAt: null })
+    vod.toggleMyList(movie)
+    expect(vod.getMyListEntry(vod.myListKey(movie))).toBeUndefined()
   })
 
   it('moves a title to Completed and back', () => {
-    vod.toggleMyList({ id: '100', name: 'Heat' })
-    vod.setMyListCompleted('100', true)
-    expect(vod.getMyList()[0].completedAt).toEqual(expect.any(Number))
-    vod.setMyListCompleted('100', false)
-    expect(vod.getMyList()[0].completedAt).toBe(null)
+    const movie = { id: '100', name: 'Heat' }
+    vod.toggleMyList(movie)
+    vod.setMyListCompleted(movie, true)
+    expect(vod.getMyListEntry(vod.myListKey(movie)).completedAt).toEqual(expect.any(Number))
+    vod.setMyListCompleted(movie, false)
+    expect(vod.getMyListEntry(vod.myListKey(movie)).completedAt).toBe(null)
+  })
+
+  it('keeps a movie and series with the same ID independent', () => {
+    const movie = { id: '100', name: 'A movie' }
+    const show = { id: '100', name: 'A series', isSeries: true }
+    vod.toggleMyList(movie)
+    expect(vod.getMyListEntry(vod.myListKey(show))).toBeUndefined()
+    vod.toggleMyList(show)
+    vod.setMyListCompleted(show, true)
+    expect(vod.getMyListEntry(vod.myListKey(movie)).completedAt).toBeNull()
+    expect(vod.getMyListEntry(vod.myListKey(show)).completedAt).toEqual(expect.any(Number))
+    vod.toggleMyList(movie)
+    expect(vod.getWatchState().list.map((entry) => entry.item)).toEqual([show])
   })
 })

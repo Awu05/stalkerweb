@@ -96,18 +96,21 @@ module.exports = function packagesRoutes(appState) {
       if (!pkg) return res.status(404).json({ error: 'No such package.' });
       if (!pkg.optional) return res.status(403).json({ error: 'This package is part of the plan and cannot be changed.' });
 
-      const body = await client._stalkerCall({ type: 'account', action: 'check_price', package_id: id }, false, {})
-        .catch((e) => { log.warn(TAG, `price check failed: ${e.message}`); });
+      const body = await client._stalkerCall({ type: 'account', action: 'check_price', package_id: id }, false, {});
       if (!current(context) || changing.has(key) || confirmed.has(key)) return staleQuote(res);
       const js = body?.js ?? body;
-      const price = typeof js?.result === 'string' || typeof js?.result === 'number' ? js.result : null;
+      const price = typeof js?.result === 'string' ? js.result.trim() : js?.result;
       const message = typeof js?.message === 'string' ? js.message : undefined;
+      if (!(typeof price === 'number' || (typeof price === 'string' && price !== ''))
+        || !Number.isFinite(Number(price)) || Number(price) < 0) {
+        return res.status(502).json({ error: message || 'The portal did not give a valid price.' });
+      }
       const quote = randomUUID();
       context.state.quotes.set(id, { quote, subscribe: !pkg.subscribed, expires: Date.now() + QUOTE_TTL_MS });
       res.json({ id, price, message, quote, subscribe: !pkg.subscribed });
     } catch (e) {
       log.warn(TAG, `package price failed: ${e.message}`);
-      res.status(502).json({ error: "Couldn't read the package from the portal." });
+      res.status(502).json({ error: "Couldn't get a price quote from the portal." });
     }
   });
 

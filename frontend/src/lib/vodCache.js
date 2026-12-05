@@ -27,10 +27,12 @@ export function vodCacheLine(status, now = Date.now()) {
   const update = updating(status?.refreshing)
   if (update) return update
   const saved = `Saved: ${count(status?.saved?.movies)} movies, ${count(status?.saved?.series)} series titles, ${count(status?.saved?.channels)} channels`
-  if (status?.lastRefreshAt == null) return `${saved} · not refreshed yet`
-  const when = `refreshed ${span(now - status.lastRefreshAt)} ago`
-  const next = status.nextAt == null || status.nextAt <= now ? 'due now' : `next in ${span(status.nextAt - now)}`
-  return `${saved} · ${when} · ${next}`
+  const last = status?.lastRefreshAt
+  const next = status?.nextAt
+  const summary = `${saved} · ${last == null ? 'not refreshed yet' : `refreshed ${span(now - last)} ago`}`
+  if (status?.scheduleEnabled === false) return `${summary} · automatic refresh off`
+  if (last == null && next == null) return summary
+  return `${summary} · ${next == null || next <= now ? 'due now' : `next in ${span(next - now)}`}`
 }
 
 /** The last refresh that failed, in one line — or null. */

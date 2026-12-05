@@ -52,6 +52,74 @@ describe('NewEpisodes', () => {
     expect(n.newFor(buckets[0], store)).toEqual([])
   })
 
+  it('scheduled: runs once the set time has come round since the last pass, and not before', async () => {
+    setUp()
+    const n = checker()
+    n.setSchedule({ enabled: true, time: '03:00' })
+    const at = (d, h, m = 0) => new Date(2026, 5, d, h, m, 0).getTime()
+    clock = at(10, 10)
+    await n.check()                      // first pass: nothing saved yet
+    expect(seasonCalls).toEqual(['s1'])
+    clock = at(10, 12)
+    await n.check()                      // already ran since 03:00
+    expect(seasonCalls).toEqual(['s1'])
+    clock = at(11, 3, 5)                 // the next 03:00 has passed
+    await n.check()
+    expect(seasonCalls).toEqual(['s1', 's1'])
+  })
+
+  it('scheduled: wakes an asleep server for the pass; unscheduled never does', async () => {
+    setUp()
+    const manager = appState.vodManager
+    let wakes = 0
+    appState.asleep = true
+    appState.vodManager = null
+    appState.sleepingVodStore = store
+    appState.ensureSession = async () => { wakes++; appState.asleep = false; appState.vodManager = manager }
+    const n = checker()
+    await n.check()                      // no set time: left asleep
+    expect(wakes).toBe(0)
+    n.setSchedule({ enabled: true, time: '03:00' })
+    await n.check()
+    expect(wakes).toBe(1)
+    expect(seasonCalls).toEqual(['s1'])
+  })
+
+  it('disabled: never runs by itself', async () => {
+    setUp()
+    const n = checker()
+    n.setSchedule({ enabled: false, time: null })
+    await n.check()
+    expect(seasonCalls).toEqual([])
+  })
+
+  it('leaves the portal asleep until someone follows a saved show', async () => {
+    setUp()
+    store.setBasePath(PORTAL)
+    const manager = appState.vodManager
+    let wakes = 0
+    let checkedPortal
+    const n = new NewEpisodes({
+      appState,
+      watchStore: { allBuckets: (portal) => { checkedPortal = portal; return portal === PORTAL ? watchStore.allBuckets() : [] } },
+      now: () => clock,
+    })
+    Object.assign(appState, {
+      asleep: true, client: null, vodManager: null, sleepingVodStore: store,
+      ensureSession: async () => { wakes++; appState.asleep = false; appState.vodManager = manager },
+    })
+    n.setSchedule({ enabled: true, time: '03:00' })
+    buckets = []
+    await n.check()
+    await n.check()
+    expect(wakes).toBe(0)
+    expect(checkedPortal).toBe(PORTAL)
+    buckets = [W({ history: [follow('s1')] })]
+    await n.check()
+    expect(wakes).toBe(1)
+    expect(seasonCalls).toEqual(['s1'])
+  })
+
   it('an advanced newest episode is new for 14 days, then not', async () => {
     setUp()
     const n = checker()

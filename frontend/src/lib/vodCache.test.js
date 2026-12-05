@@ -26,6 +26,11 @@ describe('vodCacheLine', () => {
       .toBe('Saved: 12,340 movies, 6,921 series titles, 3,210 channels · refreshed 1 d ago · due now')
   })
 
+  it('shows when automatic refresh is off', () => {
+    expect(vodCacheLine({ scheduleEnabled: false, lastRefreshAt: NOW - HOUR, nextAt: null, saved }, NOW))
+      .toBe('Saved: 12,340 movies, 6,921 series titles, 3,210 channels · refreshed 1 h ago · automatic refresh off')
+  })
+
   it('counts minutes for a recent refresh', () => {
     expect(vodCacheLine({ running: false, lastRefreshAt: NOW - 5 * 60 * 1000, nextAt: NOW + 23 * HOUR, saved }, NOW))
       .toBe('Saved: 12,340 movies, 6,921 series titles, 3,210 channels · refreshed 5 min ago · next in 23 h')

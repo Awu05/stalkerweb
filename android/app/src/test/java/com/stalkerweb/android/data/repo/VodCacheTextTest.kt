@@ -10,6 +10,11 @@ import org.junit.Test
 
 // Settings → Connection → Movies & series; the cases of frontend/src/lib/vodCache.test.js.
 class VodCacheTextTest {
+
+    @Test fun saysWhenAutomaticRefreshIsOff() {
+        val status = VodCacheStatus(lastRefreshAt = now - hour, scheduleEnabled = false, saved = saved)
+        assertEquals("Saved: 12,340 movies, 6,921 series titles, 3,210 channels · refreshed 1 h ago · automatic refresh off", vodCacheLine(status, now))
+    }
     private val hour = 60 * 60 * 1000L
     private val now = 1_800_000_000_000L
     private val saved = VodCacheSaved(movies = 12340, series = 6921, channels = 3210)

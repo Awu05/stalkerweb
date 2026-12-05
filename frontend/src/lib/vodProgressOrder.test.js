@@ -21,15 +21,15 @@ describe('answers that arrive out of order', () => {
   it('do not undo a My List change made after they were sent', async () => {
     vod.saveVodProgress({ key: '100', position: 60, duration: 600 })   // in flight
     vod.toggleMyList({ id: '7', name: 'Heat' })                          // added here
-    expect(vod.isInMyList('7')).toBe(true)
+    expect(vod.getMyListEntry('movie:7')).toBeDefined()
 
     pending[0](lists([]))                                                // the save answers with the old list
     await flush()
-    expect(vod.isInMyList('7')).toBe(true)
+    expect(vod.getMyListEntry('movie:7')).toBeDefined()
 
     pending[1](lists([{ id: '7', item: { id: '7' }, addedAt: 1, completedAt: null }]))
     await flush()
-    expect(vod.isInMyList('7')).toBe(true)
+    expect(vod.getMyListEntry('movie:7')).toBeDefined()
   })
 
   it('do not replace a newer answer with an older one', async () => {
@@ -40,7 +40,7 @@ describe('answers that arrive out of order', () => {
     await load2
     pending[0](lists([]))
     await load1
-    expect(vod.isInMyList('9')).toBe(true)
+    expect(vod.getMyListEntry('movie:9')).toBeDefined()
   })
 })
 
@@ -51,19 +51,19 @@ describe('markMyListCompleted', () => {
     vi.mocked(api.addToWatchList).mockClear()
     vi.mocked(api.setWatchListCompleted).mockClear()
     vod.markMyListCompleted({ id: '42', name: 'Futurama' }, true)
-    const e = vod.getMyList().find((x) => x.id === '42')
+    const e = vod.getMyListEntry('movie:42')
     expect(e.completedAt).toBeTruthy()
     expect(api.addToWatchList).toHaveBeenCalledTimes(1)
     expect(api.setWatchListCompleted).not.toHaveBeenCalled()   // not before the add is in
 
     pending[0](lists([{ id: '42', item: { id: '42' }, addedAt: 1, completedAt: null }]))   // added, not yet completed
     await flush()
-    expect(api.setWatchListCompleted).toHaveBeenCalledWith('42', true)
-    expect(vod.getMyList().find((x) => x.id === '42').completedAt).toBeTruthy()   // no flicker back to To watch
+    expect(api.setWatchListCompleted).toHaveBeenCalledWith('42', true, 'movie')
+    expect(vod.getMyListEntry('movie:42').completedAt).toBeTruthy()
 
     pending[1](lists([{ id: '42', item: { id: '42' }, addedAt: 1, completedAt: 5 }]))
     await flush()
-    expect(vod.getMyList().find((x) => x.id === '42').completedAt).toBe(5)
+    expect(vod.getMyListEntry('movie:42').completedAt).toBe(5)
   })
 
   it('a title on My List: moved between To watch and Completed', async () => {
@@ -71,8 +71,8 @@ describe('markMyListCompleted', () => {
     pending.length = 0
     vi.mocked(api.addToWatchList).mockClear()
     vod.markMyListCompleted({ id: '42' }, false)
-    expect(vod.getMyList().find((x) => x.id === '42').completedAt).toBe(null)
+    expect(vod.getMyListEntry('movie:42').completedAt).toBe(null)
     expect(api.addToWatchList).not.toHaveBeenCalled()
-    expect(api.setWatchListCompleted).toHaveBeenLastCalledWith('42', false)
+    expect(api.setWatchListCompleted).toHaveBeenLastCalledWith('42', false, 'movie')
   })
 })

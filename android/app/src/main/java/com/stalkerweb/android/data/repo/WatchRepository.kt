@@ -19,6 +19,9 @@ import kotlinx.coroutines.launch
 
 data class MyListWrites(val pending: Int = 0, val revision: Int = 0)
 
+val VodItem.myListKind: String get() = if (isSeries || episodes.isNotEmpty()) "series" else "movie"
+val VodItem.myListKey: String get() = "$myListKind:$id"
+
 /**
  * What the current viewer has watched — resume points, Recently watched, the
  * titles finished and My List — kept on the server per viewer and portal
@@ -60,14 +63,13 @@ class WatchRepository(private val apis: ApiProvider, private val links: MediaLin
         request(local = true) { clearWatchHistory() }
     }
 
-    fun isInMyList(id: String): Boolean = _state.value.list.any { it.id == id }
-
     /** On My List → off it; off it → on it (as a movie or show the web can show too). */
     fun toggleMyList(item: VodItem) {
         val s = _state.value
-        if (isInMyList(item.id)) {
-            set(s.copy(list = s.list.filter { it.id != item.id }))
-            writeMyList { removeFromWatchList(item.id) }
+        val key = item.myListKey
+        if (s.list.any { it.item.myListKey == key }) {
+            set(s.copy(list = s.list.filter { it.item.myListKey != key }))
+            writeMyList { removeFromWatchList(item.id, item.myListKind) }
         } else {
             set(s.copy(list = listOf(ListEntry(item.id, item, System.currentTimeMillis(), null)) + s.list))
             val stored = item.copy(screenshotUrl = links.relativeImage(item.screenshotUrl))
@@ -81,22 +83,24 @@ class WatchRepository(private val apis: ApiProvider, private val links: MediaLin
      * completed (and no answer in between shows it back in To watch).
      */
     fun markCompleted(item: VodItem, completed: Boolean) {
-        if (isInMyList(item.id)) { setCompleted(item.id, completed); return }
-        if (!completed) return
         val s = _state.value
+        if (s.list.any { it.item.myListKey == item.myListKey }) { setCompleted(item, completed); return }
+        if (!completed) return
         val now = System.currentTimeMillis()
         set(s.copy(list = listOf(ListEntry(item.id, item, now, now)) + s.list))
         val stored = item.copy(screenshotUrl = links.relativeImage(item.screenshotUrl))
         writeMyList {
             addToWatchList(stored)
-            setWatchListCompleted(item.id, CompletedRequest(true))
+            setWatchListCompleted(item.id, CompletedRequest(true), item.myListKind)
         }
     }
 
-    fun setCompleted(id: String, completed: Boolean) {
+    fun setCompleted(item: VodItem, completed: Boolean) {
         val s = _state.value
-        set(s.copy(list = s.list.map { if (it.id == id) it.copy(completedAt = if (completed) System.currentTimeMillis() else null) else it }))
-        writeMyList { setWatchListCompleted(id, CompletedRequest(completed)) }
+        val key = item.myListKey
+        val at = if (completed) System.currentTimeMillis() else null
+        set(s.copy(list = s.list.map { if (it.item.myListKey == key) it.copy(completedAt = at) else it }))
+        writeMyList { setWatchListCompleted(item.id, CompletedRequest(completed), item.myListKind) }
     }
 
     /** An episode ticked as watched, or not, by hand. Watched, it has no resume point left. */

@@ -17,6 +17,8 @@ const { writeJsonAtomic } = require('../lib/jsonFile');
 const { catalogIndex, peekCatalogIndex } = require('./home/catalog');
 const { normalizeTitle, yearOf } = require('./home/titleMatch');
 const { isAnime } = require('./home/recommend');
+const { nextOccurrence } = require('../lib/schedule');
+const { listKind: kindOf } = require('../lib/vodTitle');
 const log = require('../logger');
 
 const TAG = 'vodMeta';
@@ -41,14 +43,6 @@ function describeFailure(e, source) {
 const RATE_LIMIT_WAIT_MS = 60_000;
 const RATE_LIMIT_MAX_WAIT_MS = 5 * 60_000;
 
-/** Milliseconds from now to the next local midnight. */
-function msUntilMidnight(now) {
-  const next = new Date(now);
-  next.setHours(24, 0, 0, 0);
-  return Math.max(1000, next.getTime() - now);
-}
-
-const kindOf = (item) => (item?.isSeries || item?.kind === 'series' || item?.episodes?.length > 0 ? 'series' : 'movie');
 // Worked out once per catalogue entry (the catalogue's entries are kept between reads): a pass over
 // all 30,000 titles would otherwise normalize every name again each time one is asked for.
 const keys = new WeakMap();
@@ -100,7 +94,9 @@ class MetaEnricher {
     this._progress = { running: false, total: 0, done: 0, found: 0, foundBy: {}, missed: 0, skipped: 0, skipReason: '', mode: 'fill', current: '', source: '', waitingUntil: 0, startedAt: 0, finishedAt: 0, error: '' };
     this._cancel = false;
     this._lastAt = 0;
+    this._started = false;
     this._timer = null;
+    this._schedule = { enabled: true, time: '00:00' };
   }
 
   _load() {
@@ -453,26 +449,42 @@ class MetaEnricher {
     this._save();
   }
 
+  /** Settings → Connection: { enabled, time } — the nightly pass, or none, at a time of day (server time). */
+  setSchedule(schedule) {
+    const next = { enabled: schedule.enabled !== false, time: schedule.time || '00:00' };
+    if (next.enabled === this._schedule.enabled && next.time === this._schedule.time) return;
+    this._schedule = next;
+    if (this._started) this._arm();
+  }
+
   /**
-   * Looks for titles to fill in at midnight (the server's local time), every
-   * night. Nothing runs at start-up, so a restart costs nothing; Start now runs
-   * a pass whenever one is wanted.
+   * Looks for titles to fill in at the scheduled time (midnight, server time, unless set), every
+   * day. Nothing runs at start-up, so a restart costs nothing; Start now runs a pass whenever one
+   * is wanted.
    */
   start() {
-    if (this._timer) return;
-    const arm = () => {
-      this._timer = setTimeout(() => {
-        this.run().catch((e) => log.warn(TAG, e.message)).finally(() => { if (this._timer) arm(); });
-      }, msUntilMidnight(this._now()));
-      this._timer.unref?.();
-    };
-    arm();
+    if (this._started) return;
+    this._started = true;
+    this._arm();
   }
 
   stop() {
+    this._started = false;
     clearTimeout(this._timer);
     this._timer = null;
   }
+
+  _arm() {
+    clearTimeout(this._timer);
+    this._timer = null;
+    if (!this._schedule.enabled) return;
+    const now = this._now();
+    this._timer = setTimeout(() => {
+      this._arm();
+      this.run().catch((e) => log.warn(TAG, e.message));
+    }, Math.max(1000, nextOccurrence(now, this._schedule.time) - now));
+    this._timer.unref?.();
+  }
 }
 
-module.exports = { MetaEnricher, keyOf, parseHint, msUntilMidnight };
+module.exports = { MetaEnricher, keyOf, parseHint };

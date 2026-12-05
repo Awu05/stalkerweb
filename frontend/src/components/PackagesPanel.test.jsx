@@ -17,11 +17,14 @@ const list = (uk = false) => ({ packages: [
   { id: '3', name: 'VOD - Hindi', type: 'video', optional: true, subscribed: false },
 ] })
 
-async function mount(changeResponse = () => Response.json({ packages: list(true).packages, changed: true })) {
+async function mount(
+  changeResponse = () => Response.json({ packages: list(true).packages, changed: true }),
+  priceResponse = { id: '2', price: '5.00', subscribe: true, quote: 'current-quote' },
+) {
   const posts = []
   vi.stubGlobal('fetch', vi.fn(async (url, options) => {
     if (url === '/api/packages' && !options?.method) return Response.json({ ...list(), scope: 'current-session' })
-    if (url === '/api/packages/2/price?scope=current-session') return Response.json({ id: '2', price: '5.00', subscribe: true, quote: 'current-quote' })
+    if (url === '/api/packages/2/price?scope=current-session') return Response.json(priceResponse)
     if (url === '/api/packages/2' && options?.method === 'POST') {
       posts.push(JSON.parse(options.body))
       return changeResponse()
@@ -60,6 +63,14 @@ it('shows the price and subscribes only after Confirm', async () => {
   await settle()
   expect(posts).toEqual([{ subscribe: true, confirm: true, quote: 'current-quote' }])
   expect(host.textContent).toContain('Subscribed to ENGLISH | UK')
+})
+
+it('offers no confirmation when the price is missing', async () => {
+  const posts = await mount(undefined, { price: null, subscribe: true, quote: 'current-quote' })
+  await act(async () => { button('Subscribe').click() })
+  expect(host.textContent).toContain('The portal did not give a valid price.')
+  expect(button('Confirm subscribe')).toBeUndefined()
+  expect(posts).toEqual([])
 })
 
 it('clears stale confirmations and reloads the package list', async () => {

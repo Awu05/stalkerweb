@@ -293,8 +293,11 @@ const { Anilist } = require('./vod/home/Anilist');
 const anilist = new Anilist({ file: path.join(config.dataDir, 'cache', 'anilist.json') });
 // Genres, ratings and countries the portal leaves out, from AniList (anime) and TMDB (vod/MetaEnricher.js).
 appState.vodMeta = new (require('./vod/MetaEnricher').MetaEnricher)({ appState, tmdb, anilist, file: path.join(config.dataDir, 'cache', 'vod-meta.json') });
+appState.vodMeta.setSchedule(require('./lib/schedule').scheduleOf(exportSettingsCache.load()).details);
 appState.vodMeta.start();
 const newEpisodes = new (require('./vod/home/NewEpisodes').NewEpisodes)({ appState, watchStore });
+appState.newEpisodes = newEpisodes;
+newEpisodes.setSchedule(require('./lib/schedule').scheduleOf(exportSettingsCache.load()).newEpisodes);
 const vodHomeRoutes = require('./routes/vodHome')(appState, { watchStore, tmdb, newEpisodes, anilist });
 
 const DownloadManager = require('./downloads/DownloadManager');
@@ -504,6 +507,7 @@ const httpServer = listenOn(app, config.port, () => {
   portalSession.autoConnect();
   // The saved movie & series lists, read again daily while connected (and on Refresh now).
   appState.vodRefresher = new (require('./vod/VodRefresher').VodRefresher)({ appState });
+  appState.vodRefresher.setSchedule(require('./lib/schedule').scheduleOf(exportSettingsCache.load()).lists);
   appState.vodRefresher.start();
   // VOD Home's New Episodes: a daily, paced check of the shows viewers follow.
   newEpisodes.start();

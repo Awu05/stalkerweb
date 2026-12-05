@@ -22,9 +22,13 @@ fun vodCacheLine(s: VodCacheStatus, now: Long): String {
     if (s.running) return "${if (s.mode == "retry") "Retrying" else "Refreshing"} ${s.done} of ${s.total} lists…"
     updating(s.refreshing)?.let { return it }
     val saved = "Saved: ${count(s.saved.movies)} movies, ${count(s.saved.series)} series titles, ${count(s.saved.channels)} channels"
-    val last = s.lastRefreshAt ?: return "$saved · not refreshed yet"
+    val last = s.lastRefreshAt
+    val whenRefreshed = if (last == null) "not refreshed yet" else "refreshed ${span(now - last)} ago"
+    val summary = "$saved · $whenRefreshed"
+    if (!s.scheduleEnabled) return "$summary · automatic refresh off"
+    if (last == null && s.nextAt == null) return summary
     val next = s.nextAt?.takeIf { it > now }?.let { "next in ${span(it - now)}" } ?: "due now"
-    return "$saved · refreshed ${span(now - last)} ago · $next"
+    return "$summary · $next"
 }
 
 // Lists read again one by one, beyond a full pass: "Updating channels and 2 categories…".

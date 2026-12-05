@@ -89,6 +89,7 @@ import com.stalkerweb.android.data.repo.episodeLabel
 import com.stalkerweb.android.data.repo.episodeRowLabel
 import com.stalkerweb.android.data.repo.HomeRows
 import com.stalkerweb.android.data.repo.hasWatchedShow
+import com.stalkerweb.android.data.repo.myListKey
 import com.stalkerweb.android.data.repo.seasonNoOf
 import com.stalkerweb.android.data.repo.seasonWatchedLabel
 import com.stalkerweb.android.data.repo.watchedInSeason
@@ -144,8 +145,8 @@ fun VodScreen(viewModel: VodViewModel, home: HomeViewModel, watch: WatchReposito
     }
 
     val watched = remember(watchState) { watch.watchedIds() }
-    val myListIds = remember(watchState) { watchState.list.map { it.id }.toSet() }
-    val completedIds = remember(watchState) { watchState.list.filter { it.completedAt != null }.map { it.id }.toSet() }
+    val myListKeys = remember(watchState) { watchState.list.map { it.item.myListKey }.toSet() }
+    val completedKeys = remember(watchState) { watchState.list.filter { it.completedAt != null }.map { it.item.myListKey }.toSet() }
     LaunchedEffect(watched) { viewModel.setWatched(watched) }
     val filtered = if (state.filtering) state.view.filtered else emptyList()
     val shown = if (state.filtering) filtered.take(state.visibleCount) else state.items
@@ -186,7 +187,7 @@ fun VodScreen(viewModel: VodViewModel, home: HomeViewModel, watch: WatchReposito
                 onSearch = home::setSearch,
                 onLoad = home::load,
                 myList = {
-                    HomeMyList(watchState.list, myListIds, ::open, viewModel::toggleMyList) { id, done -> watch.setCompleted(id, done) }
+                    HomeMyList(watchState.list, ::open, viewModel::toggleMyList, watch::setCompleted)
                 },
             )
         } else {
@@ -213,7 +214,7 @@ fun VodScreen(viewModel: VodViewModel, home: HomeViewModel, watch: WatchReposito
                 Row(Modifier.fillMaxSize()) {
                     CategoryColumn(state, firstCategory, viewModel::selectCategory)
                     Box(Modifier.width(1.dp).fillMaxHeight().background(SwColors.Border))
-                    Content(state, shown, filtered.size, myListIds, completedIds, viewModel, watch, ::open)
+                    Content(state, shown, filtered.size, myListKeys, completedKeys, viewModel, watch, ::open)
                 }
             } else {
                 Column(Modifier.fillMaxSize()) {
@@ -222,7 +223,7 @@ fun VodScreen(viewModel: VodViewModel, home: HomeViewModel, watch: WatchReposito
                             Pill(cat.title, cat.id == state.selected?.id, { viewModel.selectCategory(cat) })
                         }
                     }
-                    Content(state, shown, filtered.size, myListIds, completedIds, viewModel, watch, ::open)
+                    Content(state, shown, filtered.size, myListKeys, completedKeys, viewModel, watch, ::open)
                 }
             }
         }
@@ -259,9 +260,9 @@ fun VodScreen(viewModel: VodViewModel, home: HomeViewModel, watch: WatchReposito
             selectedSeason = state.selectedSeason,
             episodes = state.episodes,
             loading = state.seriesLoading,
-            inMyList = show.id in myListIds,
+            inMyList = show.myListKey in myListKeys,
             onToggleMyList = { viewModel.toggleMyList(show) },
-            completed = watchState.list.firstOrNull { it.id == show.id }?.completedAt != null,
+            completed = show.myListKey in completedKeys,
             onToggleCompleted = { done -> watch.markCompleted(show, done) },
             onOpenSeason = viewModel::openSeason,
             onBackSeasons = viewModel::backToSeasons,
@@ -349,8 +350,8 @@ private fun Content(
     state: VodUiState,
     shown: List<VodItem>,
     matchCount: Int,
-    myListIds: Set<String>,
-    completedIds: Set<String>,
+    myListKeys: Set<String>,
+    completedKeys: Set<String>,
     viewModel: VodViewModel,
     watch: WatchRepository,
     open: (VodItem) -> Unit,
@@ -390,8 +391,8 @@ private fun Content(
                 PosterTile(
                     title = item.name, year = item.year, posterUrl = item.screenshotUrl, isHD = item.isHD,
                     onClick = { open(item) },
-                    bookmarked = item.id in myListIds, onBookmark = { viewModel.toggleMyList(item) },
-                    completed = item.id in completedIds, onCompleted = { watch.setCompleted(item.id, item.id !in completedIds) },
+                    bookmarked = item.myListKey in myListKeys, onBookmark = { viewModel.toggleMyList(item) },
+                    completed = item.myListKey in completedKeys, onCompleted = { watch.setCompleted(item, item.myListKey !in completedKeys) },
                     onDownload = if (item.isSeries || item.episodes.isNotEmpty()) null
                         else ({ viewModel.download(listOf(DownloadItem(videoId = item.id, cmd = item.cmd, title = item.name)), "\"${item.name}\"") }),
                 )
@@ -414,10 +415,9 @@ private fun LazyGridScope.full(content: @Composable () -> Unit) = item(span = { 
 @Composable
 private fun HomeMyList(
     entries: List<ListEntry>,
-    myListIds: Set<String>,
     open: (VodItem) -> Unit,
     onToggle: (VodItem) -> Unit,
-    onCompleted: (String, Boolean) -> Unit,
+    onCompleted: (VodItem, Boolean) -> Unit,
 ) {
     if (entries.isEmpty()) {
         EmptyState(Icons.Default.BookmarkBorder, "No titles on My List yet.", "Long-press (or hold OK on) any title to save it for later.")
@@ -438,10 +438,10 @@ private fun HomeMyList(
         ) {
             full { SectionHeader(Icons.Default.Bookmark, "To watch", toWatch.size) }
             if (toWatch.isEmpty()) full { Text(if (completed.isNotEmpty()) "Nothing here - all watched." else "Nothing here.", color = SwColors.Muted) }
-            items(toWatch, key = { "w" + it.id }) { e -> ListTile(e, false, myListIds, open, onToggle, onCompleted) }
+            items(toWatch, key = { it.item.myListKey }) { e -> ListTile(e, false, open, onToggle, onCompleted) }
             if (completed.isNotEmpty()) {
                 full { SectionHeader(Icons.Default.Check, "Completed", completed.size) }
-                items(completed, key = { "c" + it.id }) { e -> ListTile(e, true, myListIds, open, onToggle, onCompleted) }
+                items(completed, key = { it.item.myListKey }) { e -> ListTile(e, true, open, onToggle, onCompleted) }
             }
         }
     }
@@ -449,13 +449,13 @@ private fun HomeMyList(
 
 @Composable
 private fun ListTile(
-    e: ListEntry, done: Boolean, myListIds: Set<String>, open: (VodItem) -> Unit,
-    onToggle: (VodItem) -> Unit, onCompleted: (String, Boolean) -> Unit,
+    e: ListEntry, done: Boolean, open: (VodItem) -> Unit,
+    onToggle: (VodItem) -> Unit, onCompleted: (VodItem, Boolean) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         PosterTile(e.item.name, e.item.year, e.item.screenshotUrl, e.item.isHD, { open(e.item) },
-            bookmarked = e.id in myListIds, onBookmark = { onToggle(e.item) })
-        CompletedLink(done) { onCompleted(e.id, !done) }
+            bookmarked = true, onBookmark = { onToggle(e.item) })
+        CompletedLink(done) { onCompleted(e.item, !done) }
     }
 }
 

@@ -17,6 +17,7 @@ const fs   = require('fs');
 const path = require('path');
 const log  = require('../logger');
 const { writeJsonAtomic } = require('../lib/jsonFile');
+const { titleKeyOf, listKind } = require('../lib/vodTitle');
 const TAG  = 'WatchStore';
 
 // Mirrors frontend/src/lib/vodProgress.js.
@@ -37,6 +38,20 @@ const PROGRESS_SAVE_DELAY_MS = 3000;
 const LIST_FIELDS = ['id', 'name', 'year', 'isHD', 'isSeries', 'episodes', 'genres', 'rating', 'added', 'durationMin',
   'screenshotUrl', 'cmd', 'description', 'director', 'actors'];
 const listItem = (item) => Object.fromEntries(LIST_FIELDS.filter((k) => item[k] !== undefined).map((k) => [k, item[k]]));
+const listKey = (entry) => titleKeyOf(listKind(entry.item), entry.id);
+
+function findListEntry(list, id, kind) {
+  if (kind !== undefined && kind !== 'movie' && kind !== 'series') {
+    throw Object.assign(new Error('Choose a movie or series.'), { status: 400 });
+  }
+  const matchesId = (entry) => String(entry.id) === String(id);
+  if (kind !== undefined) return list.find((entry) => matchesId(entry) && listKind(entry.item) === kind);
+  const first = list.findIndex(matchesId);
+  if (first >= 0 && list.some((entry, i) => i > first && matchesId(entry))) {
+    throw Object.assign(new Error('Both a movie and a series have this ID. Update the app to choose the title.'), { status: 409 });
+  }
+  return list[first];
+}
 
 const empty = () => ({ progress: [], history: [], watched: [], watchedEpisodes: [], list: [] });
 const isEpisodeKey = (key) => String(key).includes(':');
@@ -113,8 +128,8 @@ class WatchStore {
     b.history = [...b.history, ...list('history').filter((e) => !ids.has(e.id))].slice(0, HISTORY_MAX);
     b.watched = [...new Set([...b.watched, ...list('watched')])].slice(0, WATCHED_MAX);
     b.watchedEpisodes = [...new Set([...b.watchedEpisodes, ...list('watchedEpisodes')])].slice(0, WATCHED_EPISODES_MAX);
-    const saved = new Set(b.list.map((e) => e.id));
-    b.list = [...b.list, ...list('list').filter((e) => !saved.has(e.id))].slice(0, LIST_MAX);
+    const saved = new Set(b.list.map(listKey));
+    b.list = [...b.list, ...list('list').filter((e) => !saved.has(listKey(e)))].slice(0, LIST_MAX);
     log.info(TAG, `moved ${viewerId}'s entries with no portal to ${p}`);
     return true;
   }
@@ -176,26 +191,32 @@ class WatchStore {
     const d = this._load();
     const b = this._bucket(d, viewerId, portal, true);
     const id = String(item.id);
-    if (!b.list.some((e) => e.id === id)) {
-      b.list = [{ id, item: { ...listItem(item), id }, addedAt: Date.now(), completedAt: null }, ...b.list].slice(0, LIST_MAX);
+    const kind = listKind(item);
+    if (!findListEntry(b.list, id, kind)) {
+      const saved = { ...listItem(item), id };
+      if (kind === 'series') saved.isSeries = true;
+      b.list = [{ id, item: saved, addedAt: Date.now(), completedAt: null }, ...b.list].slice(0, LIST_MAX);
       this._save(d);
     }
     return b;
   }
 
-  removeFromList(viewerId, portal, id) {
+  removeFromList(viewerId, portal, id, kind) {
     const d = this._load();
     const b = this._bucket(d, viewerId, portal, true);
-    b.list = b.list.filter((e) => e.id !== String(id));
-    this._save(d);
+    const entry = findListEntry(b.list, id, kind);
+    if (entry) {
+      b.list = b.list.filter((e) => e !== entry);
+      this._save(d);
+    }
     return b;
   }
 
   /** Moved to Completed, or back to To watch. */
-  setListCompleted(viewerId, portal, id, completed) {
+  setListCompleted(viewerId, portal, id, completed, kind) {
     const d = this._load();
     const b = this._bucket(d, viewerId, portal, true);
-    const e = b.list.find((x) => x.id === String(id));
+    const e = findListEntry(b.list, id, kind);
     if (e) { e.completedAt = completed ? Date.now() : null; this._save(d); }
     return b;
   }
