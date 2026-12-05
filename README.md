@@ -14,7 +14,7 @@ Self-hosted IPTV web app that replicates [Kodi's pvr.stalker](https://github.com
 - ❤️ **Favorites** — heart channels, organize them into custom drag-and-drop groups; in a collapsible Favorites section on the Channels page.
 - 📅 **EPG Guide** — with scrollable timeline, configurable lookahead (6h–48h), and built-in player integration.
 - 🔞 **Parental Lock** — toggleable filtering for adult content across all pages.
-- 📱 **Android & Android TV Apps** — companion Kotlin/Compose app, built for phones and for leanback TV, with auto-update and in-app crash reports (API 26+).
+- 📱 **Android & Android TV Apps** — companion Kotlin/Compose app for phones and TVs, with auto-update and in-app crash reports.
 - ▶️ **HLS.js Video Player** — HLS playback with auto-recovery, native fallback for MP4/TS, fullscreen, volume, and keyboard shortcuts (`Space` play/pause, `F` fullscreen, `M` mute, arrow keys channel surf).
 - 🖼️ **Logo Matching** — automatic channel logo lookup via `iptv-org` with manual override support.
 - 🔁 **STBEmu Backup Export/Import** — export a profile as a ready-to-import STBEmu JSON, or import an STBEmu backup file (including multi-profile files, with a picker) straight into StalkerWeb.
@@ -69,15 +69,18 @@ The container includes:
 
 ## Android App
 
-Every release ships two APKs — one for phones/tablets and one for Android TV. They
-share a single Kotlin/Compose codebase and differ only in launcher, input model and
-a few platform features. Their application ids differ
-(`com.stalkerweb.android` and `com.stalkerweb.android.tv`), so both can be installed
-side by side on the same device.
+Every release ships a mobile APK and a TV APK. The TV APK also works on Android
+phones and tablets and selects the layout for the device. The two APKs have
+different app IDs (`com.stalkerweb.android` and `com.stalkerweb.android.tv`).
 
 - **Installation** — download `stalkerweb-mobile-<version>.apk` or
-  `stalkerweb-tv-<version>.apk` from the [Releases](https://github.com/rangoDJ/stalkerweb/releases)
-  page. Requires Android 8.0 (API 26) or newer.
+  `stalkerweb-tv-<version>.apk` from the [Releases](https://github.com/Awu05/stalkerweb/releases)
+  page. The mobile APK requires Android 8.0 (API 26) or later. The TV APK
+  works on phones, tablets and TVs with Android 7.1 (API 25) or later.
+- **Fire TV** — both TV APKs require a device running Fire OS 6 or later.
+  Fire OS 5 is below the minimum Android version, and Vega OS devices
+  cannot install Android APKs. Check the model and software version under
+  **Settings → My Fire TV → About**.
 - **Setup** — point the app at your StalkerWeb server address; it can be changed
   later from the settings button on the channel list.
 - **Portal connection** — portals are set up in the web UI. The app connects using
@@ -110,9 +113,10 @@ It is for one person. There are no viewers, nothing is synced between devices,
 and the data stays on the device; uninstalling the app erases it.
 
 - **Installation** — download `stalkerweb-solo_mobile-<version>.apk` (phone and
-  tablet) or `stalkerweb-solo_tv-<version>.apk` (TV) from the
-  [Releases](https://github.com/rangoDJ/stalkerweb/releases) page. It installs
-  next to the regular app (`com.stalkerweb.android.solo` and
+  tablet) or `stalkerweb-solo_tv-<version>.apk` (TV, phone and tablet) from the
+  [Releases](https://github.com/Awu05/stalkerweb/releases) page. It installs
+  next to the regular app and has the same Android version requirements
+  (`com.stalkerweb.android.solo` and
   `com.stalkerweb.android.tv.solo`) and keeps its own data.
 - **Setup** — add your portal in the app, the same details the web UI asks for.
 - **Subtitles** — Wyzie needs your own key, which the app shows masked.

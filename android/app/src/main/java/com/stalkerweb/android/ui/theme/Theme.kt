@@ -11,7 +11,7 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import com.stalkerweb.android.BuildConfig
+import com.stalkerweb.android.ui.utils.rememberIsTV
 
 // The colours, radii and viewer colours are the theme's: SwColors, SwRadius and
 // VIEWER_COLORS in Tokens.kt, written from theme/tokens.json by theme/build.mjs
@@ -71,7 +71,7 @@ fun StalkerTheme(content: @Composable () -> Unit) {
         // transparent Scaffold would otherwise get black text. Give the theme's.
         CompositionLocalProvider(
             LocalContentColor provides SwColors.Text,
-            LocalRippleConfiguration provides (if (BuildConfig.IS_TV) TvRipple else LocalRippleConfiguration.current),
+            LocalRippleConfiguration provides (if (rememberIsTV()) TvRipple else LocalRippleConfiguration.current),
             content = content,
         )
     }

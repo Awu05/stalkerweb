@@ -32,7 +32,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
-import com.stalkerweb.android.BuildConfig
+import com.stalkerweb.android.ui.utils.rememberIsTV
 
 /**
  * Shows the stack trace recorded by [com.stalkerweb.android.crash.CrashReporter]
@@ -92,7 +92,7 @@ fun CrashReportDialog(report: String, onDismiss: () -> Unit) {
                 TextButton(onClick = { copyToClipboard(context, report) }) { Text("Copy") }
                 // ACTION_SEND rarely has a target on a TV, so don't offer a
                 // button there that leads to an empty chooser.
-                if (!BuildConfig.IS_TV) {
+                if (!rememberIsTV()) {
                     TextButton(onClick = { shareReport(context, report) }) { Text("Share") }
                 }
             }

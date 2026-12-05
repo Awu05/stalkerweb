@@ -176,6 +176,32 @@ jobs:
         working-directory: android/app/build/outputs/apk
         run: ls -l */release/*.apk
 
+      - name: Check Android versions and launchers in the release APKs
+        working-directory: android/app/build/outputs/apk
+        run: |
+          aapt2="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/aapt2"
+          check_min_sdk() {
+            local apk="$1" expected="$2" actual
+            actual=$("$aapt2" dump badging "$apk" | sed -En "s/^(sdkVersion|minSdkVersion):'([0-9]+)'$/\2/p")
+            if [ "$actual" != "$expected" ]; then
+              echo "$apk: expected minSdk $expected, got ${actual:-none}"
+              exit 1
+            fi
+          }
+          check_min_sdk tvRemote/release/app-tv-remote-release.apk 25
+          check_min_sdk tvSolo/release/app-tv-solo-release.apk 25
+          check_min_sdk mobileRemote/release/app-mobile-remote-release.apk 26
+          check_min_sdk mobileSolo/release/app-mobile-solo-release.apk 26
+          for apk in tvRemote/release/app-tv-remote-release.apk tvSolo/release/app-tv-solo-release.apk; do
+            manifest=$("$aapt2" dump xmltree "$apk" --file AndroidManifest.xml)
+            for category in android.intent.category.LAUNCHER android.intent.category.LEANBACK_LAUNCHER; do
+              if [[ "$manifest" != *"${category}"* ]]; then
+                echo "$apk: missing $category"
+                exit 1
+              fi
+            done
+          done
+
       - name: Check the release APKs — Node and the server in Solo only
         working-directory: android/app/build/outputs/apk
         run: |
