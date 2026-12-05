@@ -8,8 +8,17 @@ const express = require('express');
 const CacheManager = require('../cache/CacheManager');
 const { parseIdleMinutes, MAX_IDLE_MINUTES } = require('../lib/idleTimeout');
 const { wyzieSourcesOf, WYZIE_SOURCES } = require('../lib/subtitles');
+const { normalizeSchedule, scheduleOf, nextOccurrence } = require('../lib/schedule');
 
 const MAX_LIVE_BUFFER_S = 120;
+
+// The background fetches' schedule as Settings shows it, with when each runs next.
+function scheduleView(schedule, refresher, now = Date.now()) {
+  const view = (s) => ({ ...s, next: s.enabled && s.time ? nextOccurrence(now, s.time) : null });
+  const lists = view(schedule.lists);
+  if (lists.next != null && refresher?.nextRefreshAt) lists.next = refresher.nextRefreshAt();
+  return { lists, details: view(schedule.details), newEpisodes: view(schedule.newEpisodes), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone };
+}
 
 // A saved key as Settings shows it: whether there is one, and its last characters.
 const keyHint = (key) => (key ? `…${String(key).slice(-4)}` : '');
@@ -62,6 +71,8 @@ module.exports = function settingsModule(config, appState = null, access = null)
       // VOD Home's TMDB key (vod/home/Tmdb.js): never sent back — only its
       // last characters, so Settings can show one is saved.
       tmdb_key_hint:           keyHint(saved.tmdb_api_key),
+      // When the lists and the title details are fetched (lib/schedule.js).
+      schedule:                scheduleView(scheduleOf(saved), appState?.vodRefresher),
       // Online subtitles (lib/subtitles.js). Keys and the password are never
       // sent back — only whether one is saved, and a key's last characters.
       subtitle_provider:       saved.subtitle_provider === 'opensubtitles' ? 'opensubtitles' : 'wyzie',
@@ -84,6 +95,9 @@ module.exports = function settingsModule(config, appState = null, access = null)
     if (req.body?.tmdb_api_key !== undefined
       && (!req.viewerNamed || !appState?.viewers?.isAdmin(req.viewer?.id))) {
       return res.status(403).json({ error: 'Only the admin can change the TMDB key.' });
+    }
+    if (req.body?.schedule !== undefined && (!req.viewerNamed || !appState?.viewers?.isAdmin(req.viewer?.id))) {
+      return res.status(403).json({ error: 'Only the admin can change the schedule.' });
     }
     const existing = cache.load() || {};
     const { epg_enabled, vod_enabled, stbemu_profile_name, stbemu_stb_model, stbemu_custom_firmware, stbemu_firmware, download_dir, idle_timeout_minutes, live_buffer_seconds } = req.body;
@@ -139,7 +153,19 @@ module.exports = function settingsModule(config, appState = null, access = null)
       }
       existing.subtitle_languages = langs.join(',');
     }
-    cache.save(existing);
+    if (b.schedule !== undefined) {
+      try {
+        existing.schedule = normalizeSchedule(b.schedule, scheduleOf(existing));
+      } catch (e) {
+        return res.status(400).json({ error: e.message });
+      }
+    }
+    if (!cache.save(existing)) return res.status(500).json({ error: 'Could not save settings.' });
+    if (b.schedule !== undefined) {
+      appState?.vodRefresher?.setSchedule(existing.schedule.lists);
+      appState?.vodMeta?.setSchedule(existing.schedule.details);
+      appState?.newEpisodes?.setSchedule(existing.schedule.newEpisodes);
+    }
     if (idleMinutes !== null) appState?.setIdleTimeoutMinutes(idleMinutes);
     res.json({ success: true, epg_enabled: existing.epg_enabled });
   });

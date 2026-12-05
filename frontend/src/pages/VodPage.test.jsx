@@ -24,7 +24,7 @@ it.each([false, true])('opens completed-only My List when the row fails: %s', as
   const watch = () => Response.json({ progress: [], history: [], watched: [], list: [entry] })
   const fetch = vi.fn(async (url, options) => {
     if (url === '/api/vod/watch') return watch()
-    if (url === '/api/vod/watch/list/1/completed') {
+    if (url === '/api/vod/watch/list/1/completed?kind=movie') {
       entry.completedAt = JSON.parse(options.body).completed ? 1 : null
       return watch()
     }
@@ -276,7 +276,7 @@ it('adds a Home tile to My List from its top-left corner', async () => {
       added.push(JSON.parse(options.body))
       return Response.json({ progress: [], history: [], watched: [], list: [{ id: movie.id, item: movie, addedAt: 1, completedAt: null }] })
     }
-    if (url === `/api/vod/watch/list/${movie.id}`) return Response.json({ progress: [], history: [], watched: [], list: [] })
+    if (url === `/api/vod/watch/list/${movie.id}?kind=movie`) return Response.json({ progress: [], history: [], watched: [], list: [] })
     throw new Error('Unexpected request ' + url)
   })
   host = document.createElement('div')

@@ -48,6 +48,46 @@ describe('VodRefresher', () => {
     expect(r.status().lastRefreshAt).toBe(clock)
   })
 
+  it('scheduled: runs once the set time has come round since the last pass, and not before', async () => {
+    const r = refresher()
+    r.setSchedule({ enabled: true, time: '03:00' })
+    const at = (h) => new Date(2026, 5, 10, h, 0, 0).getTime()
+    clock = at(10)
+    store.setLastFullRefreshAt(at(2))      // last pass was before today's 03:00
+    expect(r.status().nextAt).toBe(at(3))
+    await r.tick()
+    expect(refreshed.length).toBe(3)
+    refreshed = []
+    clock = at(12)
+    expect(r.status().nextAt).toBe(new Date(2026, 5, 11, 3).getTime())
+    await r.tick()                          // already ran since 03:00
+    expect(refreshed).toEqual([])
+    clock = new Date(2026, 5, 11, 3, 5, 0).getTime()   // the next 03:00 has passed
+    await r.tick()
+    expect(refreshed.length).toBe(3)
+  })
+
+  it('scheduled: wakes an asleep server for the pass', async () => {
+    appState.asleep = true
+    appState.vodManager = null
+    appState.ensureSession = async () => { appState.wakes++; appState.asleep = false; appState.vodManager = connection() }
+    const r = refresher()
+    r.setSchedule({ enabled: true, time: '03:00' })
+    clock = new Date(2026, 5, 10, 10, 0, 0).getTime()
+    await r.tick()
+    expect(appState.wakes).toBe(1)
+    expect(refreshed.length).toBe(3)
+  })
+
+  it('disabled: never runs by itself', async () => {
+    const r = refresher()
+    store.setLastFullRefreshAt(clock - HOUR)
+    r.setSchedule({ enabled: false, time: null })
+    await r.tick()
+    expect(refreshed).toEqual([])
+    expect(r.status()).toMatchObject({ scheduleEnabled: false, nextAt: null })
+  })
+
   it('does not run again within the day', async () => {
     const r = refresher()
     await r.tick()
@@ -102,7 +142,7 @@ describe('VodRefresher', () => {
     expect(r.status()).toMatchObject({ running: true, done: 0, total: 3 })
     release()
     await pass
-    expect(r.status()).toEqual({ running: false, cancelling: false, done: 3, total: 3, lastRefreshAt: clock, nextAt: clock + 24 * HOUR, saved: { movies: 12340, series: 6921, channels: 0 }, refreshing: { channels: false, categories: 0 }, lastError: null, failed: [], mode: 'refresh' })
+    expect(r.status()).toEqual({ running: false, cancelling: false, done: 3, total: 3, lastRefreshAt: clock, scheduleEnabled: true, nextAt: clock + 24 * HOUR, saved: { movies: 12340, series: 6921, channels: 0 }, refreshing: { channels: false, categories: 0 }, lastError: null, failed: [], mode: 'refresh' })
   })
 
   // Review: asleep (the usual state) the card must still show what's saved.

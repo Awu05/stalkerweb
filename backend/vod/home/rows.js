@@ -10,8 +10,8 @@
 // a title the catalogue knows but the viewer hid is dropped. TMDB rows only
 // exist while there is a TMDB key.
 
-const { titleIdOf, watchKind, listKind, watchedTitles, recommend, isAnime } = require('./recommend');
-const { titleKeyOf } = require('./catalog');
+const { titleIdOf, watchKind, watchedTitles, recommend, isAnime } = require('./recommend');
+const { titleKeyOf, listKind } = require('../../lib/vodTitle');
 const { isAdult } = require('../../lib/exportFilter');
 const { matchToCatalog, titleIdentity, uniqueTitles } = require('./titleMatch');
 
@@ -173,7 +173,6 @@ function listItem(l, ctx) {
   const known = ctx.byTitle.get(titleKeyOf(kind, id));
   if (!id || !entryVisible(known, saved.name, ctx)) return null;
   const entry = known ?? {
-    key: `list:${id}`,
     id,
     type: 'vod',
     kind,
@@ -193,7 +192,7 @@ function listItem(l, ctx) {
     screenshotUrl: saved.screenshotUrl || null,
     categoryId: '',
   };
-  return toItem(entry, { key: `list:${id}` });
+  return toItem(entry, { key: `list:${titleKeyOf(kind, id)}` });
 }
 
 function visibleWatchList(list, ctx) {

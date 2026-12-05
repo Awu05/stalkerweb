@@ -17,7 +17,8 @@ const { compareText } = require('../lib/text');
 const router  = express.Router();
 const sessionMiddleware = require('../middleware/session');
 const { vodStoreOf, watchPortalOf } = require('../lib/portalSession');
-const { catalogIndex, titleKeyOf, viewerCatalog } = require('../vod/home/catalog');
+const { catalogIndex, viewerCatalog } = require('../vod/home/catalog');
+const { titleKeyOf } = require('../lib/vodTitle');
 const { visibleWatchList } = require('../vod/home/rows');
 const { INLINE_SEASON_ID } = require('../stalker/VodManager');
 const { visibleVodCategories, isAllCategory } = require('../lib/vodCategoryFilter');
@@ -496,6 +497,7 @@ module.exports = function vodRoutes(appState, config, { watchStore = null, skipS
       const catalog = viewerCatalog(appState, vodStoreOf(appState));
       res.json({ ...watch, list: visibleWatchList(watch.list, catalog) });
     } catch (e) {
+      if (e.status === 400 || e.status === 409) return res.status(e.status).json({ error: e.message });
       log.error(TAG, `watch: ${e.message}`);
       res.status(500).json({ error: 'Could not save what you watched.' });
     }
@@ -516,9 +518,9 @@ module.exports = function vodRoutes(appState, config, { watchStore = null, skipS
   router.delete('/watch/history/:id', watchAnswer((req) => watchStore.removeTitle(req.viewer.id, portalOf(), req.params.id)));
   router.delete('/watch/history', watchAnswer((req) => watchStore.clearHistory(req.viewer.id, portalOf())));
   router.put('/watch/list', watchAnswer((req) => watchStore.addToList(req.viewer.id, portalOf(), req.body ?? {})));
-  router.delete('/watch/list/:id', watchAnswer((req) => watchStore.removeFromList(req.viewer.id, portalOf(), req.params.id)));
+  router.delete('/watch/list/:id', watchAnswer((req) => watchStore.removeFromList(req.viewer.id, portalOf(), req.params.id, req.query.kind)));
   router.put('/watch/episodes/:key', watchAnswer((req) => watchStore.setEpisodeWatched(req.viewer.id, portalOf(), req.params.key, req.body?.watched === true)));
-  router.put('/watch/list/:id/completed', watchAnswer((req) => watchStore.setListCompleted(req.viewer.id, portalOf(), req.params.id, req.body?.completed === true)));
+  router.put('/watch/list/:id/completed', watchAnswer((req) => watchStore.setListCompleted(req.viewer.id, portalOf(), req.params.id, req.body?.completed === true, req.query.kind)));
 
   // GET /api/vod/cache — the saved movie & series lists (vod/VodRefresher):
   // { running, done, total, lastRefreshAt, nextAt, saved: { movies, series } }.

@@ -1,17 +1,19 @@
 import { useEffect, useState } from 'react'
 import { Bookmark } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { isInMyList, onWatchChange, toggleMyList } from '@/lib/vodProgress'
+import { getMyListEntry, myListKey, onWatchChange, toggleMyList } from '@/lib/vodProgress'
 
 // Puts a VOD title on the viewer's My List, or takes it off. `overlay`: the
 // small round icon on a tile (inside the tile's own button, so a span acting
 // as one); otherwise a labelled button.
 export default function MyListButton({ item, overlay = false, className }) {
-  const [saved, setSaved] = useState(() => isInMyList(item.id))
+  const key = myListKey(item)
+  const [saved, setSaved] = useState(() => !!getMyListEntry(key))
   useEffect(() => {
-    setSaved(isInMyList(item.id))
-    return onWatchChange(() => setSaved(isInMyList(item.id)))
-  }, [item.id])
+    const update = () => setSaved(!!getMyListEntry(key))
+    update()
+    return onWatchChange(update)
+  }, [key])
 
   const label = saved ? 'Remove from My List' : 'Add to My List'
   const toggle = (e) => { e.stopPropagation(); e.preventDefault(); toggleMyList(item) }

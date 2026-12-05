@@ -5,7 +5,7 @@
 // on a viewer switch, when the VOD page opens), and each save answers with the
 // viewer's lists, which replace it.
 
-import { startedTitleIds } from './seriesProgress'
+import { isSeriesTitle, startedTitleIds } from './seriesProgress'
 import { getWatch, saveWatch, removeWatchTitle, clearWatchHistory, addToWatchList, removeFromWatchList, setWatchListCompleted, setWatchedEpisode } from '../stalkerApi'
 
 // Mirrors backend viewers/WatchStore.js.
@@ -111,20 +111,20 @@ export function getWatchedVodIds() {
 // first. A title moves to Completed only by
 // hand. Changes show at once; the server's answer then replaces them.
 
-export function getMyList() {
-  return watch.list
-}
+const myListKind = (item) => isSeriesTitle(item) ? 'series' : 'movie'
+export const myListKey = (item) => `${myListKind(item)}:${item.id}`
 
-export function isInMyList(id) {
-  return watch.list.some((e) => e.id === String(id))
+export function getMyListEntry(key) {
+  return watch.list.find((entry) => myListKey(entry.item) === key)
 }
 
 /** On the list → off it; off it → on it. `item` is the VOD title. */
 export function toggleMyList(item) {
   const id = String(item.id)
-  if (isInMyList(id)) {
-    set({ ...watch, list: watch.list.filter((e) => e.id !== id) })
-    request(() => removeFromWatchList(id), { local: true }).catch(() => loadWatch())
+  const entry = getMyListEntry(myListKey(item))
+  if (entry) {
+    set({ ...watch, list: watch.list.filter((e) => e !== entry) })
+    request(() => removeFromWatchList(id, myListKind(item)), { local: true }).catch(() => loadWatch())
   } else {
     set({ ...watch, list: [{ id, item, addedAt: Date.now(), completedAt: null }, ...watch.list] })
     request(() => addToWatchList(item), { local: true }).catch(() => loadWatch())
@@ -138,13 +138,15 @@ export function toggleMyList(item) {
  */
 export function markMyListCompleted(item, completed) {
   const id = String(item.id)
-  if (isInMyList(id)) { setMyListCompleted(id, completed); return }
+  if (getMyListEntry(myListKey(item))) { setMyListCompleted(item, completed); return }
   if (!completed) return
   set({ ...watch, list: [{ id, item, addedAt: Date.now(), completedAt: Date.now() }, ...watch.list] })
-  request(() => addToWatchList(item).then(() => setWatchListCompleted(id, true)), { local: true }).catch(() => loadWatch())
+  request(() => addToWatchList(item).then(() => setWatchListCompleted(id, true, myListKind(item))), { local: true }).catch(() => loadWatch())
 }
 
-export function setMyListCompleted(id, completed) {
-  set({ ...watch, list: watch.list.map((e) => (e.id === String(id) ? { ...e, completedAt: completed ? Date.now() : null } : e)) })
-  request(() => setWatchListCompleted(id, completed), { local: true }).catch(() => loadWatch())
+export function setMyListCompleted(item, completed) {
+  const entry = getMyListEntry(myListKey(item))
+  if (!entry) return
+  set({ ...watch, list: watch.list.map((e) => (e === entry ? { ...e, completedAt: completed ? Date.now() : null } : e)) })
+  request(() => setWatchListCompleted(String(item.id), completed, myListKind(item)), { local: true }).catch(() => loadWatch())
 }

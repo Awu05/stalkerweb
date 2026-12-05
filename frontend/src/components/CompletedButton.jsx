@@ -1,9 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Check, CheckCircle2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { getMyList, markMyListCompleted, onWatchChange } from '@/lib/vodProgress'
-
-const entryOf = (id) => getMyList().find((e) => e.id === String(id))
+import { getMyListEntry, markMyListCompleted, myListKey, onWatchChange } from '@/lib/vodProgress'
 
 // A title to My List's Completed, or back to To watch. `overlay`: the small
 // round icon on a tile, beside the bookmark — only for a title on My List
@@ -11,11 +9,13 @@ const entryOf = (id) => getMyList().find((e) => e.id === String(id))
 // labelled button (a show's page), which puts a title not on My List there
 // first; its words go on narrow screens.
 export default function CompletedButton({ item, overlay = false, className }) {
-  const [entry, setEntry] = useState(() => entryOf(item.id))
+  const key = myListKey(item)
+  const [entry, setEntry] = useState(() => getMyListEntry(key))
   useEffect(() => {
-    setEntry(entryOf(item.id))
-    return onWatchChange(() => setEntry(entryOf(item.id)))
-  }, [item.id])
+    const update = () => setEntry(getMyListEntry(key))
+    update()
+    return onWatchChange(update)
+  }, [key])
   const done = !!entry?.completedAt
   const label = done ? 'Completed — move back to To watch' : 'Mark completed'
   const toggle = (e) => { e.stopPropagation(); e.preventDefault(); markMyListCompleted(item, !done) }

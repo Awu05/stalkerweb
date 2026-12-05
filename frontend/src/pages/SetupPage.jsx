@@ -31,6 +31,7 @@ import {
 import ViewersCard from '@/components/ViewersCard'
 import VodCacheCard from '@/components/VodCacheCard'
 import VodMetaCard from '@/components/VodMetaCard'
+import ScheduleControl from '@/components/ScheduleControl'
 import ActivityPanel from '@/components/ActivityPanel'
 import PackagesPanel from '@/components/PackagesPanel'
 import ChannelFilters from '@/components/ChannelFilters'
@@ -1359,13 +1360,20 @@ export default function SetupPage() {
         </div>
 
         {/* ── Movies & series: the server's saved lists ─────────────────────── */}
-        <Card title="Movies, series & channels" description="The channel list and each category's titles are saved on the server, so Live TV, Movies and Series open at once. They're read again from the portal every day while connected.">
+        <Card title="Movies, series & channels" description="The channel list and each category's titles are saved on the server, so Live TV, Movies and Series open at once. They're read again from the portal once a day, on the schedule below.">
           <VodCacheCard />
+          <ScheduleControl kind="lists" label="Schedule" />
         </Card>
 
         {/* ── Title details: genres, ratings, countries from TMDB ───────────── */}
-        <Card title="Title details" description="Movies and series from the portal often come without genres, ratings or a country. This looks them up in the background — anime on AniList, everything else on TMDB once a TMDB key is set — so the filters cover every title. It runs by itself every night at midnight (server time), not when the server starts, and a title you open without details is looked up on its own.">
+        <Card title="Title details" description="Movies and series from the portal often come without genres, ratings or a country. This looks them up in the background — anime on AniList, everything else on TMDB once a TMDB key is set — so the filters cover every title. It runs by itself once a day on the schedule below, not when the server starts, and a title you open without details is looked up on its own.">
           <VodMetaCard />
+          <ScheduleControl kind="details" label="Schedule" />
+        </Card>
+
+        {/* ── VOD Home: new episodes of the shows viewers follow ───────────── */}
+        <Card title="New episodes" description="VOD Home's New Episodes row: the shows viewers follow are checked on the portal one at a time, and a show whose newest episode has moved on shows up as new.">
+          <ScheduleControl kind="newEpisodes" label="Schedule" />
         </Card>
 
         {/* ── Device Profile ───────────────────────────────────────────────── */}

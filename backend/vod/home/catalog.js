@@ -4,19 +4,19 @@
 
 const { visibleVodCategories, isAllCategory } = require('../../lib/vodCategoryFilter');
 const { isAdult } = require('../../lib/exportFilter');
+const { titleKeyOf, listKind } = require('../../lib/vodTitle');
 const { screenshotUrlFor } = require('../../stalker/VodManager');
 const { fold, titleIdentity, uniqueTitles } = require('./titleMatch');
 
 const cache = new WeakMap();
 const emptyCatalog = { entries: [], byKey: new Map(), byTitle: new Map(), views: new Map() };
-const titleKeyOf = (kind, id) => kind + ':' + id;
 
 const ALL_IDS = new Set(['movies:all', 'series:all']);   // the "All" StalkerWeb adds to a tab (routes/vod.js)
 
 const isAll = (c) => isAllCategory({ id: c.categoryId, title: c.title }) || ALL_IDS.has(c.categoryId);
 
 function entryOf(item, type, category, basePath) {
-  const kind = type === 'series' || item.isSeries || item.episodes?.length > 0 ? 'series' : 'movie';
+  const kind = type === 'series' ? 'series' : listKind(item);
   return {
     key: `${type}:${item.id}`,
     id: String(item.id),
@@ -170,4 +170,4 @@ function viewerCatalog(appState, store) {
   };
 }
 
-module.exports = { catalogIndex, peekCatalogIndex, visibleCatalog, viewerCatalog, visibleTo, searchCatalog, titleKeyOf };
+module.exports = { catalogIndex, peekCatalogIndex, visibleCatalog, viewerCatalog, visibleTo, searchCatalog };

@@ -232,8 +232,8 @@ export const removeWatchTitle  = (id)    => _delete(`/vod/watch/history/${encode
 export const clearWatchHistory = ()      => _delete('/vod/watch/history')
 // My List (watch later), per viewer.
 export const addToWatchList        = (item)          => _put('/vod/watch/list', item)
-export const removeFromWatchList   = (id)            => _delete(`/vod/watch/list/${encodeURIComponent(id)}`)
-export const setWatchListCompleted = (id, completed) => _put(`/vod/watch/list/${encodeURIComponent(id)}/completed`, { completed })
+export const removeFromWatchList   = (id, kind)            => _delete(`/vod/watch/list/${encodeURIComponent(id)}?kind=${kind}`)
+export const setWatchListCompleted = (id, completed, kind) => _put(`/vod/watch/list/${encodeURIComponent(id)}/completed?kind=${kind}`, { completed })
 export const setWatchedEpisode     = (key, watched)  => _put(`/vod/watch/episodes/${encodeURIComponent(key)}`, { watched })
 
 // ── VOD ───────────────────────────────────────────────────────────────────

@@ -53,6 +53,21 @@ describe('/api/vod/watch', () => {
     expect((await call('DELETE', '/list/300', null, andy)).body.list).toEqual([])
   })
 
+  it('adds, completes and removes movies and series independently when they share an ID', async () => {
+    const id = '300:1'
+    const url = '/list/' + encodeURIComponent(id)
+    await call('PUT', '/list', { id, name: 'A movie' }, andy)
+    const added = await call('PUT', '/list', { id, name: 'A series', kind: 'series' }, andy)
+    expect(added.body.list.map((entry) => entry.item.name)).toEqual(['A series', 'A movie'])
+    expect((await call('DELETE', url, null, andy)).status).toBe(409)
+    expect((await call('PUT', url + '/completed', { completed: true }, andy)).status).toBe(409)
+    const completed = await call('PUT', url + '/completed?kind=movie', { completed: true }, andy)
+    expect(completed.body.list.map((entry) => entry.completedAt)).toEqual([null, expect.any(Number)])
+    const removed = await call('DELETE', url + '?kind=series', null, andy)
+    expect(removed.body.list.map((entry) => entry.item.name)).toEqual(['A movie'])
+    expect((await call('DELETE', url, null, andy)).body.list).toEqual([])
+  })
+
   it('refuses a deleted viewer rather than writing to the default one', async () => {
     expect((await call('PUT', '', { key: '1', position: 600, duration: 6000 }, 'view_gone')).status).toBe(409)
   })

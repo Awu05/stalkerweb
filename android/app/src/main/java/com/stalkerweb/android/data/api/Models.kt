@@ -363,6 +363,7 @@ data class VodCacheStatus(
     val total: Int = 0,
     val lastRefreshAt: Long? = null,
     val nextAt: Long? = null,
+    val scheduleEnabled: Boolean = true,
     val saved: VodCacheSaved = VodCacheSaved(),
     // Lists being read again one by one (beyond a full pass), and the last that failed.
     val refreshing: VodCacheRefreshing = VodCacheRefreshing(),

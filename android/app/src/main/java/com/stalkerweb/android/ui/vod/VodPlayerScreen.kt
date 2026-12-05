@@ -88,6 +88,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.stalkerweb.android.data.repo.PlayerParams
+import com.stalkerweb.android.data.repo.myListKind
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.heightIn
@@ -163,7 +164,8 @@ fun VodPlayerScreen(params: PlayerParams, viewModel: VodPlayerViewModel, onBack:
     val watchState by viewModel.watchState.collectAsStateWithLifecycle()
     val watchedKeys = remember(watchState.watchedEpisodes) { watchState.watchedEpisodes.toSet() }
     val progressByKey = remember(watchState.progress) { watchState.progress.associateBy { it.key } }
-    val inMyList = watchState.list.any { it.id == p.videoId }
+    val titleKind = if (p.isEpisode) "series" else "movie"
+    val inMyList = watchState.list.any { it.id == p.videoId && it.item.myListKind == titleKind }
     val cast = viewModel.cast
     val casting = cast?.isCasting?.collectAsStateWithLifecycle()?.value == true
     val castContext = LocalContext.current

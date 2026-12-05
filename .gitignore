@@ -1,10 +1,7 @@
 node_modules/
 dist/
 .env
-data/cache/
-data/config.json
-data/profiles.json
-data/proxy-secret
+/data/
 *.log
 .claude/
 # Solo app build outputs (android/scripts/fetch-libnode.sh, pack-solo-server.sh)

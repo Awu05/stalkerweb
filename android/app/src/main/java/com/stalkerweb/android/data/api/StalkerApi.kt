@@ -244,10 +244,10 @@ interface StalkerApi {
     suspend fun addToWatchList(@Body item: VodItem): WatchState
 
     @DELETE("api/vod/watch/list/{id}")
-    suspend fun removeFromWatchList(@Path("id") id: String): WatchState
+    suspend fun removeFromWatchList(@Path("id") id: String, @Query("kind") kind: String): WatchState
 
     @PUT("api/vod/watch/list/{id}/completed")
-    suspend fun setWatchListCompleted(@Path("id") id: String, @Body body: CompletedRequest): WatchState
+    suspend fun setWatchListCompleted(@Path("id") id: String, @Body body: CompletedRequest, @Query("kind") kind: String): WatchState
 
     @PUT("api/vod/watch/episodes/{key}")
     suspend fun setEpisodeWatched(@Path("key") key: String, @Body body: EpisodeWatchedRequest): WatchState

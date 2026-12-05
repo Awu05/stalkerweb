@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils'
 import { isAdult } from '@/lib/adultFilter'
 import { useApp } from '@/lib/appContext'
 import { getVodCategories, getVodItems, getVodMetaStatus } from '../stalkerApi'
-import { loadWatch, onWatchChange, getWatchedVodIds, setMyListCompleted } from '@/lib/vodProgress'
+import { loadWatch, onWatchChange, getWatchedVodIds, myListKey, setMyListCompleted } from '@/lib/vodProgress'
 import { isSeriesTitle, seasonNoOf } from '@/lib/seriesProgress'
 import { VOD_TABS, lastVodTab, rememberVodTab } from '@/lib/vodHome'
 import HomeView from '@/components/vodHome/HomeView'
@@ -29,11 +29,11 @@ const COMBINED_ALL_IDS = new Set(['movies:all', 'series:all'])
 const isCombinedAllId = (id) => COMBINED_ALL_IDS.has(id)
 
 // Under a My List tile: to Completed, or back to To watch.
-function CompletedLink({ id, done }) {
+function CompletedLink({ item, done }) {
   return (
     <button
       type="button"
-      onClick={() => setMyListCompleted(id, !done)}
+      onClick={() => setMyListCompleted(item, !done)}
       className="self-start flex items-center gap-1 text-[11px] text-[var(--color-muted)] hover:text-[var(--color-text)]"
     >
       {done ? <><RotateCcw size={11} /> Back to To watch</> : <><Check size={11} /> Mark completed</>}
@@ -66,9 +66,9 @@ function MyListView({ entries, onOpen, onDownload }) {
           {titles.length ? (
             <div className={TILE_GRID}>
               {titles.map((e) => (
-                <div key={e.id} className="flex flex-col gap-1">
+                <div key={myListKey(e.item)} className="flex flex-col gap-1">
                   <VodCard item={e.item} onClick={onOpen} onDownload={onDownload} />
-                  <CompletedLink id={e.id} done={done} />
+                  <CompletedLink item={e.item} done={done} />
                 </div>
               ))}
             </div>

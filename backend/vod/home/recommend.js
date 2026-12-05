@@ -9,12 +9,11 @@
 // scoring is a fixed, transparent formula: no model, no per-viewer training,
 // and the same answer on every device.
 
-const { titleKeyOf } = require('./catalog');
+const { titleKeyOf, listKind } = require('../../lib/vodTitle');
 const { titleIdentity, uniqueTitles } = require('./titleMatch');
 
 const titleIdOf = (key) => String(key).split(':')[0];
 const watchKind = (key) => String(key ?? '').includes(':') ? 'series' : 'movie';
-const listKind = (item) => item?.isSeries || item?.episodes?.length ? 'series' : 'movie';
 
 function watchedTitles(watch, byTitle) {
   const watched = new Set();
@@ -161,4 +160,4 @@ function isAnime(entry) {
     || (entry.genres ?? []).some((g) => /\banime\b/i.test(g));
 }
 
-module.exports = { titleIdOf, watchKind, listKind, watchedTitles, recommend, isAnime };
+module.exports = { titleIdOf, watchKind, watchedTitles, recommend, isAnime };

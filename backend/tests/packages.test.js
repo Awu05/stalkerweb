@@ -11,7 +11,7 @@ const deferred = () => {
 }
 
 describe('packages API', () => {
-  let server, base, appState, calls, state, refusal, readList, changed, channelReloads
+  let server, base, appState, calls, state, refusal, readList, readPrice, changed, channelReloads
 
   function session(mac) {
     const client = {
@@ -23,7 +23,7 @@ describe('packages API', () => {
           case 'get_user_packages':
             return { js: await readList(params) }
           case 'check_price':
-            return { js: { result: '5.00' } }
+            return { js: readPrice() }
           default: {
             if (refusal) return { js: refusal }
             const subscribe = params.action === subscribeAction
@@ -53,6 +53,7 @@ describe('packages API', () => {
     refusal = null
     state = [row(1, 'FIXED', false, true), row(2, 'ENGLISH | UK', true, false), row(3, 'ENGLISH | USA', true, true)]
     readList = () => ({ total_items: state.length, data: state })
+    readPrice = () => ({ result: '5.00' })
     appState.sessionManager = session('ACCOUNT-A')
   })
 
@@ -101,6 +102,18 @@ describe('packages API', () => {
     expect(on.packages.find((p) => p.id === '2').subscribed).toBe(true)
     const off = await (await post(2, await quote())).json()
     expect(off.packages.find((p) => p.id === '2').subscribed).toBe(false)
+  })
+
+  it('issues no confirmation for a failed or missing price and accepts a zero price', async () => {
+    for (const read of [() => { throw new Error('Price check unavailable') }, () => ({ result: '' })]) {
+      readPrice = read
+      const response = await price(2)
+      expect(response.status).toBe(502)
+      expect((await response.json()).quote).toBeUndefined()
+    }
+    readPrice = () => ({ result: 0 })
+    expect(await (await price(2)).json()).toMatchObject({ price: 0, quote: expect.any(String) })
+    expect(changes()).toEqual([])
   })
 
   it('reports the portal refusal and consumes the quote', async () => {
