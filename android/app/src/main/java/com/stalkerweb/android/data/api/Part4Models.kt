@@ -80,9 +80,9 @@ data class ViewerUpdate(val name: String? = null, val color: String? = null)
 
 @JsonClass(generateAdapter = false)
 data class ViewerFiltersRequest(
-    val disabledGenres: List<String>,
-    val disabledVodCategories: List<String>,
-    val showAdult: Boolean,
+    val disabledGenres: List<String>? = null,
+    val disabledVodCategories: List<String>? = null,
+    val showAdult: Boolean? = null,
     /** The older whole-language filter: sent when it changes (a language released). */
     val disabledLanguages: List<String>? = null,
 )

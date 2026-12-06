@@ -12,12 +12,10 @@ import com.stalkerweb.android.data.api.SettingsUpdate
 import com.stalkerweb.android.data.api.StatusResponse
 import com.stalkerweb.android.data.api.TmdbStatus
 import com.stalkerweb.android.data.api.ViewerDetails
-import com.stalkerweb.android.data.api.ViewerFiltersRequest
 import com.stalkerweb.android.data.api.ViewerSummary
 import com.stalkerweb.android.data.api.VodCacheStatus
 import com.stalkerweb.android.data.api.toApiError
 import com.stalkerweb.android.data.prefs.AppPrefs
-import com.stalkerweb.android.data.repo.FiltersToSave
 import com.stalkerweb.android.data.repo.HomeRows
 import com.stalkerweb.android.data.repo.ServerRepository
 import com.stalkerweb.android.data.repo.SettingsRepository
@@ -77,10 +75,22 @@ class SettingsViewModel(
     private var homeRowsVersion = 0
     private var savingHomeRows = false
 
+    private class FilterSession(val target: FilterTarget, val edits: FilterEdits) {
+        var lastSaved: ViewerDetails? = null
+    }
+    private var filterSession: FilterSession? = null
+    private var filterSaveJob: Job? = null
+    private val _filterDraft = MutableStateFlow<ViewerFilterDraft?>(null)
+    internal val filterDraft: StateFlow<ViewerFilterDraft?> = _filterDraft.asStateFlow()
+
     init {
         load()
-        // A viewer switch, or a save that refreshes the viewer: their rows.
-        viewModelScope.launch { viewers.current.collect { showHomeRows(it) } }
+        viewModelScope.launch {
+            viewers.current.collect {
+                showHomeRows(it)
+                syncFilterDraft(it)
+            }
+        }
     }
 
     fun setTab(tab: String) { prefs.settingsTab = tab; _state.value = _state.value.copy(tab = tab); load() }
@@ -189,9 +199,86 @@ class SettingsViewModel(
     /** The viewer this device sends (null: none saved — the server then gives the Default, without its rights). */
     fun savedViewerId(): String? = viewers.savedViewerId()
     fun makeAdmin(v: ViewerSummary) = act("${v.name} is the admin now") { settings.makeAdmin(v.id); viewers.refresh() }
-    fun saveFilters(f: FiltersToSave, showAdult: Boolean) = act("Saved") {
-        settings.saveFilters(ViewerFiltersRequest(f.genres, f.vodCategories, showAdult, f.languages))
-        viewers.filtersSaved()
+    private fun filterTarget(viewer: ViewerDetails? = viewers.current.value): FilterTarget? {
+        val id = viewer?.id ?: return null
+        val serverUrl = prefs.serverUrl ?: return null
+        val selected = viewers.savedViewerId()
+        if (selected != null && selected != id) return null
+        return FilterTarget(serverUrl, selected, id)
+    }
+
+    private fun syncFilterDraft(viewer: ViewerDetails?) {
+        val target = filterTarget(viewer)
+        if (viewer == null || target == null) {
+            if (viewer == null && filterSession?.target?.let(::isCurrentFilterTarget) == true) return
+            filterSession = null
+            _filterDraft.value = null
+            return
+        }
+        val saved = ChannelFilterDraft(viewer)
+        val session = filterSession?.takeIf { it.target == target } ?: FilterSession(target, FilterEdits(saved))
+        filterSession = session
+        session.edits.refresh(saved)
+        showFilterDraft(session)
+    }
+
+    private fun showFilterDraft(session: FilterSession) {
+        _filterDraft.value = ViewerFilterDraft(session.target, session.edits.draft)
+    }
+
+    private fun isCurrentFilterTarget(target: FilterTarget): Boolean =
+        target.serverUrl == prefs.serverUrl && target.selectedViewerId == viewers.savedViewerId() &&
+            (viewers.current.value?.id ?: target.viewerId) == target.viewerId
+
+    internal fun setFilterVisibility(
+        target: FilterTarget, vod: Boolean, show: Boolean, name: String? = null,
+    ) {
+        val snapshot = _state.value
+        val categories = (snapshot.movieCategories + snapshot.seriesCategories).distinct()
+        if (name != null && name !in (if (vod) categories else snapshot.genres)) return
+        changeFilters(target) { it.changeVisibility(snapshot.genres, categories, vod, name, show) }
+    }
+
+    internal fun showFilterLanguage(target: FilterTarget, language: String) =
+        changeFilters(target) { it.showLanguage(language) }
+
+    internal fun setFilterAdult(target: FilterTarget, show: Boolean) =
+        changeFilters(target) { it.copy(showAdult = show) }
+
+    private fun changeFilters(target: FilterTarget, edit: (ChannelFilterDraft) -> ChannelFilterDraft) {
+        val session = filterSession?.takeIf { it.target == target && isCurrentFilterTarget(target) } ?: return
+        if (!session.edits.edit(edit)) return
+        showFilterDraft(session)
+        if (filterSaveJob?.isActive != true) filterSaveJob = viewModelScope.launch { saveFilterEdits() }
+    }
+
+    private suspend fun saveFilterEdits() {
+        while (true) {
+            val session = filterSession?.takeIf { isCurrentFilterTarget(it.target) } ?: return
+            val update = session.edits.next()
+            if (update == null) {
+                val saved = session.lastSaved
+                session.lastSaved = null
+                if (saved != null) viewers.noteFilters(saved)
+                return
+            }
+            val saved = try {
+                settings.saveFilters(session.target.viewerId, update).also {
+                    check(it.id == session.target.viewerId) { "The server returned a different viewer" }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (session === filterSession && isCurrentFilterTarget(session.target)) {
+                    _messages.tryEmit("Could not save your channel filters: ${e.toApiError().message ?: "try again"}")
+                }
+                null
+            }
+            session.edits.finish(saved?.let(::ChannelFilterDraft))
+            if (session !== filterSession || !isCurrentFilterTarget(session.target)) continue
+            if (saved != null) session.lastSaved = saved
+            showFilterDraft(session)
+        }
     }
 
     // The viewer's player settings (the VOD player's gear has the same).

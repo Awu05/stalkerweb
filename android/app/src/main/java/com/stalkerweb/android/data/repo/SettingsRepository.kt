@@ -29,7 +29,7 @@ class SettingsRepository(private val apis: ApiProvider, private val prefs: AppPr
     suspend fun makeAdmin(id: String) = apis.get().makeViewerAdmin(id)
     /** Adds a viewer without switching this device to it (as the web's Viewers card). */
     suspend fun createViewer(name: String) = apis.get().createViewer(CreateViewerRequest(name.trim()))
-    suspend fun saveFilters(f: ViewerFiltersRequest) = apis.get().saveMyFilters(f)
+    suspend fun saveFilters(viewerId: String, f: ViewerFiltersRequest) = apis.get().saveMyFilters(viewerId, f)
     /** The viewer's VOD Home rows: which show, and in what order. */
     suspend fun saveHomeRows(viewerId: String, order: List<HomeRowSetting>) = apis.get().saveHomeRows(viewerId, HomeRowsRequest(order))
     /** Whether the server's TMDB key is set and accepted (asked at most every 10 min). */

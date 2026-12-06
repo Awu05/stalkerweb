@@ -308,7 +308,7 @@ interface StalkerApi {
     suspend fun makeViewerAdmin(@Path("id") id: String, @Body body: Map<String, String> = emptyMap())
 
     @PUT("api/viewers/me/filters")
-    suspend fun saveMyFilters(@Body body: ViewerFiltersRequest): ViewerDetails
+    suspend fun saveMyFilters(@Header("X-Viewer") viewerId: String, @Body body: ViewerFiltersRequest): ViewerDetails
 
     @GET("api/vod/categories")
     suspend fun getPortalVodCategories(@Query("type") type: String, @Query("all") all: String = "1"): VodCategoriesResponse
