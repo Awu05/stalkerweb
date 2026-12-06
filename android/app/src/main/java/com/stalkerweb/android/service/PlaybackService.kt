@@ -8,6 +8,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.common.Player
@@ -55,7 +56,8 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
         // Streams fetched as the app (Settings → Activity names it), not as "Dalvik".
         val http = DefaultHttpDataSource.Factory().setUserAgent(APP_USER_AGENT)
-        val player = ExoPlayer.Builder(this)
+        val renderers = DefaultRenderersFactory(this).setEnableDecoderFallback(true)
+        val player = ExoPlayer.Builder(this, renderers)
             // An online subtitle file that won't load never stops the movie (SubtitleSafeDataSource).
             .setMediaSourceFactory(DefaultMediaSourceFactory(SubtitleSafeDataSource.Factory(DefaultDataSource.Factory(this, http))))
             .build()

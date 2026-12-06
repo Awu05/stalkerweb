@@ -37,16 +37,22 @@ object PlaybackStats : AnalyticsListener {
     private var bandwidth = 0L
     private var wasReady = false
     private var seeking = false
-    private var playing: String? = null   // the stream's address, to tell a new one from a retry
+    private var mediaId: String? = null
 
-    fun attach(p: ExoPlayer) { player = p; p.addAnalyticsListener(this); reset() }
+    fun attach(p: ExoPlayer) {
+        player = p
+        mediaId = null
+        bandwidth = 0
+        reset()
+        p.addAnalyticsListener(this)
+    }
     fun detach(p: ExoPlayer) { p.removeAnalyticsListener(this); if (player === p) player = null }
 
     private fun reset() { dropped = 0; stalls = 0; wasReady = false; seeking = false }
 
     override fun onMediaItemTransition(eventTime: AnalyticsListener.EventTime, mediaItem: MediaItem?, reason: Int) {
-        val uri = mediaItem?.localConfiguration?.uri?.toString()
-        if (uri != playing) { playing = uri; reset() }
+        val id = mediaItem?.mediaId?.takeIf(String::isNotEmpty) ?: mediaItem?.localConfiguration?.uri?.toString()
+        if (id != mediaId) { mediaId = id; reset() }
     }
 
     override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
@@ -64,6 +70,11 @@ object PlaybackStats : AnalyticsListener {
         reason: Int,
     ) {
         if (reason == Player.DISCONTINUITY_REASON_SEEK) seeking = true
+    }
+
+    override fun onEvents(player: Player, events: AnalyticsListener.Events) {
+        // A seek within the buffer can leave the player ready.
+        if (player.playbackState != Player.STATE_BUFFERING) seeking = false
     }
 
     // A wait for data after playback got going — not the first load, nor one a seek asked for.

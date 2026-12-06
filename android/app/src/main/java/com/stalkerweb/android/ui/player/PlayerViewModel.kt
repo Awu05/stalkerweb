@@ -3,6 +3,7 @@ package com.stalkerweb.android.ui.player
 import com.stalkerweb.android.data.repo.StatsRepository
 import android.app.Application
 import android.content.ComponentName
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.lifecycle.AndroidViewModel
@@ -36,6 +37,7 @@ import com.stalkerweb.android.data.repo.recordingOn
 import com.stalkerweb.android.data.api.ApiError
 import com.stalkerweb.android.data.api.toApiError
 import com.stalkerweb.android.service.PlaybackService
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -115,23 +117,26 @@ class PlayerViewModel(
 
     private val playerListener = object : Player.Listener {
         override fun onPlayerError(error: PlaybackException) {
-            if (!playingLive()) return   // a movie or episode on the shared player: not ours to reconnect
+            if (!playingActiveChannel()) return
             android.util.Log.w("PlayerViewModel", "playback error (${error.errorCodeName}) — reconnecting", error)
             scheduleReconnect()
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            if (isPlaying) reconnectAttempts = 0
+            if (isPlaying && playingActiveChannel()) reconnectAttempts = 0
         }
 
         // A live pipe closing shows up as the end of the stream: a drop, not the end (as on the web).
         override fun onPlaybackStateChanged(playbackState: Int) {
-            if (playbackState == Player.STATE_ENDED && playingLive()) scheduleReconnect()
+            if (playbackState == Player.STATE_ENDED && playingActiveChannel()) scheduleReconnect()
         }
     }
 
     /** The shared player is on one of this player's live channels (not VOD). */
     private fun playingLive(): Boolean = isLiveMediaId(_player.value?.currentMediaItem?.mediaId)
+
+    private fun playingActiveChannel(): Boolean =
+        onScreen && _player.value?.currentMediaItem?.mediaId == liveMediaId(_state.value.activeChannelId)
 
     private fun scheduleReconnect() {
         if (reconnectJob?.isActive == true) return
@@ -291,6 +296,8 @@ class PlayerViewModel(
                     live.pushWatched(channel, _state.value.logoMap[channelId])
                 }
             }.onFailure { e ->
+                if (e is CancellationException) throw e
+                if (load != loadNo || !onScreen) return@launch
                 android.util.Log.e("PlayerViewModel", "loadStream failed: ${e.message}")
                 // If the controller we used became disconnected, clear it so the next
                 // init() call (e.g. from back-stack restore) will reconnect cleanly.
@@ -495,15 +502,16 @@ class PlayerViewModel(
     private fun startWatchdog() {
         if (watchdogJob?.isActive == true) return
         watchdogJob = viewModelScope.launch {
-            var stall = StallState(0, System.currentTimeMillis(), nudged = false)
-            var lastKeepalive = System.currentTimeMillis()
+            var lastKeepalive = SystemClock.elapsedRealtime()
+            var stall = StallState(0, lastKeepalive, nudged = false)
             while (isActive) {
                 delay(2_000)
                 val p = _player.value
-                val now = System.currentTimeMillis()
-                val idle = p == null || _state.value.isCasting || !p.playWhenReady || !isLiveMediaId(p.currentMediaItem?.mediaId) ||
+                val now = SystemClock.elapsedRealtime()
+                val idle = p == null || _state.value.isCasting || !p.playWhenReady || !playingActiveChannel() ||
                     p.playbackState == Player.STATE_IDLE || reconnectJob?.isActive == true
-                val (next, action) = stallTick(stall, now, p?.currentPosition ?: 0, p?.bufferedPosition ?: 0, idle)
+                val canSeek = p?.isCurrentMediaItemSeekable == true && p.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+                val (next, action) = stallTick(stall, now, p?.currentPosition ?: 0, p?.bufferedPosition ?: 0, idle, canSeek)
                 stall = next
                 when (action) {
                     is StallAction.Nudge -> p?.seekTo(action.toMs)
@@ -514,7 +522,7 @@ class PlayerViewModel(
                     }
                     null -> {}
                 }
-                if (p?.isPlaying == true && now - lastKeepalive >= 10 * 60_000L) {
+                if (!idle && p.isPlaying && now - lastKeepalive >= 10 * 60_000L) {
                     lastKeepalive = now
                     launch { live.keepalive() }
                 }
