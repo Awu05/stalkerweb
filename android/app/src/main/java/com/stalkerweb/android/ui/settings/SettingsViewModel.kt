@@ -189,9 +189,26 @@ class SettingsViewModel(
     /** The viewer this device sends (null: none saved — the server then gives the Default, without its rights). */
     fun savedViewerId(): String? = viewers.savedViewerId()
     fun makeAdmin(v: ViewerSummary) = act("${v.name} is the admin now") { settings.makeAdmin(v.id); viewers.refresh() }
-    fun saveFilters(f: FiltersToSave, showAdult: Boolean) = act("Saved") {
-        settings.saveFilters(ViewerFiltersRequest(f.genres, f.vodCategories, showAdult, f.languages))
-        viewers.filtersSaved()
+    /** Saved at once from Settings > Viewers, where every list change saves. */
+    fun autoSaveFilters(f: FiltersToSave, showAdult: Boolean) {
+        pendingFilters = f to showAdult
+        if (filterSaveJob?.isActive == true) return
+        filterSaveJob = viewModelScope.launch {
+            while (true) {
+                val (next, adult) = pendingFilters ?: break
+                pendingFilters = null
+                try {
+                    settings.saveFilters(ViewerFiltersRequest(next.genres, next.vodCategories, adult, next.languages))
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    _messages.tryEmit("Could not save your channel filters: ${e.toApiError().message ?: "try again"}")
+                }
+                // Read once the latest change is in, so the rest of the app sees
+                // the saved filters rather than one of the earlier saves.
+                if (pendingFilters == null) runCatching { viewers.filtersSaved() }.onFailure(::say)
+            }
+        }
     }
 
     // The viewer's player settings (the VOD player's gear has the same).
@@ -245,6 +262,12 @@ class SettingsViewModel(
             }
         }
     }
+
+    // Settings > Viewers > filters: optimistic, saved as they change. A quick
+    // run of switches coalesces to the latest state while one save is in
+    // flight; after the last one the viewer's filters are read again.
+    private var pendingFilters: Pair<FiltersToSave, Boolean>? = null
+    private var filterSaveJob: Job? = null
 
     // Connection
     // A portal change reloads Channels, VOD and the Guide (as the Portal screen does on Back).
