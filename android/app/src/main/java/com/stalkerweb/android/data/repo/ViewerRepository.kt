@@ -5,6 +5,7 @@ import com.stalkerweb.android.data.api.PlayerSettingsRequest
 import com.stalkerweb.android.data.api.ViewerDetails
 import com.stalkerweb.android.data.api.ViewerSummary
 import com.stalkerweb.android.data.prefs.AppPrefs
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -16,6 +17,7 @@ class ViewerRepository(private val prefs: AppPrefs, private val apis: ApiProvide
     val current: StateFlow<ViewerDetails?> = _current.asStateFlow()
 
     private val _changes = MutableStateFlow(0)
+    private var filterRevision = 0
     /** Goes up on every switch or forget — screens holding a viewer's data reload on it. */
     val changes: StateFlow<Int> = _changes.asStateFlow()
 
@@ -45,8 +47,18 @@ class ViewerRepository(private val prefs: AppPrefs, private val apis: ApiProvide
         return viewer
     }
 
-    suspend fun refresh(): ViewerDetails? =
-        runCatching { apis.get().getMyViewer() }.getOrNull().also { _current.value = it }
+    suspend fun refresh(): ViewerDetails? {
+        val serverUrl = prefs.serverUrl
+        val viewerId = prefs.viewerId
+        val revision = filterRevision
+        val details = runCatching { apis.get().getMyViewer() }.getOrElse {
+            if (it is CancellationException) throw it
+            null
+        }
+        if (serverUrl != prefs.serverUrl || viewerId != prefs.viewerId || revision != filterRevision) return _current.value
+        _current.value = details
+        return details
+    }
 
     /**
      * The viewer's player settings (the VOD player's gear, Settings): intro
@@ -75,9 +87,17 @@ class ViewerRepository(private val prefs: AppPrefs, private val apis: ApiProvide
     /** The portal changed (Settings → Connection): have every section reload. */
     fun sectionsChanged() { _changes.value += 1 }
 
-    /** The viewer's filters changed (Settings): read them, and have every section reload. */
-    suspend fun filtersSaved() {
-        refresh()
+    fun noteFilters(saved: ViewerDetails) {
+        val current = _current.value
+        if (current != null && current.id != saved.id) return
+        if (prefs.viewerId?.let { it != saved.id } == true) return
+        filterRevision++
+        _current.value = current?.copy(
+            disabledGenres = saved.disabledGenres,
+            disabledVodCategories = saved.disabledVodCategories,
+            disabledLanguages = saved.disabledLanguages,
+            showAdult = saved.showAdult,
+        ) ?: saved
         _changes.value += 1
     }
 }

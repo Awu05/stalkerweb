@@ -92,16 +92,12 @@ import com.stalkerweb.android.data.repo.kindLabel
 import com.stalkerweb.android.data.repo.playingFor
 import com.stalkerweb.android.data.repo.portalSummary
 import com.stalkerweb.android.data.repo.viaLabel
-import com.stalkerweb.android.data.repo.FiltersToSave
-import com.stalkerweb.android.data.repo.filtersToSave
 import com.stalkerweb.android.data.repo.HomeRows
-import com.stalkerweb.android.data.repo.shownWith
 import com.stalkerweb.android.data.repo.vodCacheError
 import com.stalkerweb.android.data.repo.vodCacheFailed
 import com.stalkerweb.android.data.repo.vodCacheLine
 import com.stalkerweb.android.data.repo.connectionNote
 import com.stalkerweb.android.data.repo.portalUsable
-import com.stalkerweb.android.data.repo.titleKey
 import com.stalkerweb.android.data.repo.SettingsCard
 import com.stalkerweb.android.data.repo.SettingsField
 import com.stalkerweb.android.data.repo.shownFields
@@ -183,23 +179,21 @@ private fun Card(title: String, description: String? = null, content: @Composabl
 private fun ViewersTab(viewModel: SettingsViewModel, state: SettingsState, onOwnViewerDeleted: () -> Unit) {
     val me by viewModel.viewers.current.collectAsStateWithLifecycle()
     val homeRows by viewModel.homeRows.collectAsStateWithLifecycle()
+    val filterDraft by viewModel.filterDraft.collectAsStateWithLifecycle()
     var renaming by remember { mutableStateOf<ViewerSummary?>(null) }
     var deleting by remember { mutableStateOf<ViewerSummary?>(null) }
     var makingAdmin by remember { mutableStateOf<ViewerSummary?>(null) }
     var adding by remember { mutableStateOf(false) }
-    // The filter checklists, edited here and saved as they change.
-    val oldLanguages = me?.disabledLanguages.orEmpty()
-    var shownGenres by remember(me?.id, oldLanguages, state.genres) { mutableStateOf(shownWith(state.genres, me?.disabledGenres.orEmpty(), oldLanguages)) }
+    val draft = filterDraft?.takeIf { it.target.viewerId == me?.id }
+    val target = draft?.target
+    val filters = draft?.filters
+    val canEdit = target != null && !state.busy
+    val oldLanguages = filters?.hidden?.languages.orEmpty()
     val allCats = (state.movieCategories + state.seriesCategories).distinct()
-    var shownCats by remember(me?.id, oldLanguages, allCats) { mutableStateOf(shownWith(allCats, me?.disabledVodCategories.orEmpty(), oldLanguages, ::titleKey)) }
-    var showAdult by remember(me?.id) { mutableStateOf(me?.showAdult == true) }
-    // Every change saves at once (as the web's My channels): no Save button.
-    fun saveDraft(genres: Set<String> = shownGenres, cats: Set<String> = shownCats, adult: Boolean = showAdult) {
-        val viewer = me ?: return
-        viewModel.autoSaveFilters(
-            filtersToSave(viewer.disabledGenres, viewer.disabledVodCategories, oldLanguages, state.genres, genres, allCats, cats),
-            adult,
-        )
+    val shownGenres = remember(filters, state.genres) { filters?.shownGenres(state.genres).orEmpty() }
+    val shownCats = remember(filters, allCats) { filters?.shownCategories(allCats).orEmpty() }
+    fun setVisibility(vod: Boolean, show: Boolean, name: String? = null) {
+        if (target != null) viewModel.setFilterVisibility(target, vod, show, name)
     }
 
     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -228,11 +222,8 @@ private fun ViewersTab(viewModel: SettingsViewModel, state: SettingsState, onOwn
                 OutlinedButton(onClick = { adding = true }) { Icon(Icons.Default.Add, null); Text(" Add viewer") }
             }
         }
-        // The checklists below can run to hundreds of rows.
         if (shows(SettingsCard.Filters)) item {
-            Card(filtersTitle(me?.name, BuildConfig.IS_SOLO), "What this viewer sees. Changes save as you make them.") {
-                Text("Live TV and Movies & Series lists below.", style = MaterialTheme.typography.bodySmall, color = SwColors.Muted)
-            }
+            Card(filtersTitle(me?.name, BuildConfig.IS_SOLO), "What this viewer sees. Changes save as you make them.") {}
         }
         // The older filter hid whole languages; each can be shown again here, as on the web.
         if (oldLanguages.isNotEmpty() && shows(SettingsCard.HiddenLanguages)) item {
@@ -241,9 +232,8 @@ private fun ViewersTab(viewModel: SettingsViewModel, state: SettingsState, onOwn
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(lang, color = SwColors.Text, modifier = Modifier.weight(1f))
                         OutlinedButton(onClick = {
-                            val me0 = me ?: return@OutlinedButton
-                            viewModel.autoSaveFilters(FiltersToSave(me0.disabledGenres, me0.disabledVodCategories, oldLanguages - lang), showAdult)
-                        }, enabled = !state.busy) { Text("Show again") }
+                            if (target != null) viewModel.showFilterLanguage(target, lang)
+                        }, enabled = canEdit) { Text("Show again") }
                     }
                 }
             }
@@ -251,46 +241,24 @@ private fun ViewersTab(viewModel: SettingsViewModel, state: SettingsState, onOwn
         if (shows(SettingsCard.Channels)) item {
             Card(channelsTitle(me?.name, BuildConfig.IS_SOLO), if (state.genres.isEmpty()) "Connect to a portal to choose genres." else "Live TV genres shown to this viewer.") {
                 Row {
-                    TextButton(onClick = {
-                        val next = state.genres.toSet()
-                        shownGenres = next
-                        saveDraft(genres = next)
-                    }) { Text("All") }
-                    TextButton(onClick = {
-                        shownGenres = emptySet()
-                        saveDraft(genres = emptySet())
-                    }) { Text("None") }
+                    TextButton(enabled = canEdit && state.genres.isNotEmpty(), onClick = { setVisibility(vod = false, show = true) }) { Text("All") }
+                    TextButton(enabled = canEdit && state.genres.isNotEmpty(), onClick = { setVisibility(vod = false, show = false) }) { Text("None") }
                 }
             }
         }
         items(state.genres, key = { "g-$it" }) { g ->
-            CheckRow(g, g in shownGenres) { on ->
-                val next = if (on) shownGenres + g else shownGenres - g
-                shownGenres = next
-                saveDraft(genres = next)
-            }
+            CheckRow(g, g in shownGenres, enabled = canEdit) { setVisibility(vod = false, show = it, name = g) }
         }
         if (shows(SettingsCard.MoviesSeries)) item {
             Card("Movies & Series", if (allCats.isEmpty()) "Connect to a portal to choose categories." else "Portal categories shown to this viewer.") {
                 Row {
-                    TextButton(onClick = {
-                        val next = allCats.toSet()
-                        shownCats = next
-                        saveDraft(cats = next)
-                    }) { Text("All") }
-                    TextButton(onClick = {
-                        shownCats = emptySet()
-                        saveDraft(cats = emptySet())
-                    }) { Text("None") }
+                    TextButton(enabled = canEdit && allCats.isNotEmpty(), onClick = { setVisibility(vod = true, show = true) }) { Text("All") }
+                    TextButton(enabled = canEdit && allCats.isNotEmpty(), onClick = { setVisibility(vod = true, show = false) }) { Text("None") }
                 }
             }
         }
         items(allCats, key = { "c-$it" }) { c ->
-            CheckRow(c, c in shownCats) { on ->
-                val next = if (on) shownCats + c else shownCats - c
-                shownCats = next
-                saveDraft(cats = next)
-            }
+            CheckRow(c, c in shownCats, enabled = canEdit) { setVisibility(vod = true, show = it, name = c) }
         }
         if (shows(SettingsCard.ViewerPlayback)) item {
             Card(ownedTitle("playback", me?.name, BuildConfig.IS_SOLO), "How movies and episodes play for this viewer — the same as the player's settings gear.") {
@@ -341,9 +309,8 @@ private fun ViewersTab(viewModel: SettingsViewModel, state: SettingsState, onOwn
             Card("Adult content") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Show adult channels and categories", color = SwColors.Text, modifier = Modifier.weight(1f))
-                    Switch(checked = showAdult, onCheckedChange = {
-                        showAdult = it
-                        saveDraft(adult = it)
+                    Switch(checked = filters?.showAdult == true, enabled = canEdit, onCheckedChange = {
+                        if (target != null) viewModel.setFilterAdult(target, it)
                     })
                 }
             }
@@ -373,10 +340,10 @@ private fun ViewersTab(viewModel: SettingsViewModel, state: SettingsState, onOwn
 }
 
 @Composable
-private fun CheckRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().tvFocus(RoundedCornerShape(8.dp)).clickable { onChange(!checked) }.padding(horizontal = 8.dp),
+private fun CheckRow(label: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().tvFocus(RoundedCornerShape(8.dp)).clickable(enabled = enabled) { onChange(!checked) }.padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(checked = checked, onCheckedChange = onChange)
+        Checkbox(checked = checked, enabled = enabled, onCheckedChange = onChange)
         Text(label, color = SwColors.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
