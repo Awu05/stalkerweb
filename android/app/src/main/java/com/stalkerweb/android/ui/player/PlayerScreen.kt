@@ -1,5 +1,6 @@
 package com.stalkerweb.android.ui.player
 
+import com.stalkerweb.android.ui.components.PlayerBufferBar
 import com.stalkerweb.android.ui.components.TipIconButton
 import com.stalkerweb.android.ui.components.rememberTvTyping
 import com.stalkerweb.android.ui.components.tvKeyboardOptions
@@ -539,6 +540,7 @@ private fun LandscapePlayer(c: LiveControls, a: LiveActions, castManager: com.st
             modifier = Modifier.align(Alignment.BottomStart),
         ) {
             Column(Modifier.fillMaxWidth()) {
+                PlayerBufferBar(c.player, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp))
                 if (s.showGuide) NowPlayingGuide(s.guide, c.nowSecs, dark = true, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
                 Row(
                     modifier = Modifier
@@ -665,6 +667,8 @@ private fun PortraitPlayer(c: LiveControls, a: LiveActions, castManager: com.sta
                 }
             }
         }
+
+        PlayerBufferBar(c.player, Modifier.fillMaxWidth().background(Color.Black).padding(horizontal = 12.dp, vertical = 4.dp))
 
         // Info strip: the channel, its heart and the guide toggle
         Row(

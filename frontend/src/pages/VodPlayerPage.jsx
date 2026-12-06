@@ -33,6 +33,8 @@ import { episodeNeighbours } from '@/lib/episodeNav'
 import { seasonNoOf, episodeRowLabel, episodeLabel } from '@/lib/seriesProgress'
 import { releaseMedia, allowRemotePlayback } from '@/lib/mediaRelease'
 import { reportPlayerError, mediaErrorText, hlsErrorText } from '@/lib/playerReport'
+import { rangesOf } from '@/lib/stallRecovery'
+import { vodBufferFractions } from '@/lib/bufferBar'
 import {
   makeVodKey, getVodProgress, saveVodProgress, getWatchState, onWatchChange, setEpisodeWatched,
   VOD_RESUME_MIN_SECS, VOD_DONE_FRACTION,
@@ -109,6 +111,7 @@ export default function VodPlayerPage() {
   const [volume, setVolume]           = useState(80)
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration]       = useState(0)
+  const [buffered, setBuffered]       = useState([])   // the seek bar's loaded ranges
   // Where the seek bar is being dragged to (percent), or null. The video only
   // seeks when the drag ends: one seek, not one per pixel moved, and the
   // playing position can't pull the handle back mid-drag.
@@ -525,12 +528,14 @@ export default function VodPlayerPage() {
     if (!v) return
     // On a seek too: a jump far ahead can wait a while for its first
     // 'timeupdate', and the bar and the Next episode button should follow it.
-    const onTime   = () => setCurrentTime(v.currentTime)
-    const onDur    = () => { setDuration(v.duration || 0); mediaKeyRef.current = streamKeyRef.current; setMediaKey(streamKeyRef.current) }
+    // The seek bar's buffered ranges follow the same events.
+    const onTime   = () => { setCurrentTime(v.currentTime); setBuffered(rangesOf(v.buffered)) }
+    const onProgress = () => setBuffered(rangesOf(v.buffered))
+    const onDur    = () => { setDuration(v.duration || 0); setBuffered(rangesOf(v.buffered)); mediaKeyRef.current = streamKeyRef.current; setMediaKey(streamKeyRef.current) }
     const onPlay   = () => { setPlaying(true); setStatus('playing') }
     const onPause  = () => { setPlaying(false); setStatus('paused'); setWaiting(false) }
     const onWait   = () => setWaiting(true)
-    const onGoing  = () => setWaiting(false)
+    const onGoing  = () => { setWaiting(false); setBuffered(rangesOf(v.buffered)) }
     const onEnded  = () => { setPlaying(false); setStatus('paused'); if (nextRef.current) setUpNext(nextRef.current) }
     // The <video>'s own error — to the server log (lib/playerReport.js).
     const onError  = () => {
@@ -538,6 +543,7 @@ export default function VodPlayerPage() {
       if (text) reportPlayerError({ title: displayTitleRef.current, engine: v.src.startsWith('blob:') ? 'hls.js' : 'native', kind: 'video error', detail: text })
     }
     v.addEventListener('error',            onError)
+    v.addEventListener('progress',         onProgress)
     v.addEventListener('timeupdate',       onTime)
     v.addEventListener('seeking',          onTime)
     v.addEventListener('seeked',           onTime)
@@ -548,6 +554,7 @@ export default function VodPlayerPage() {
     v.addEventListener('waiting',          onWait)
     v.addEventListener('playing',          onGoing)
     return () => {
+      v.removeEventListener('progress',       onProgress)
       v.removeEventListener('timeupdate',     onTime)
       v.removeEventListener('seeking',        onTime)
       v.removeEventListener('seeked',         onTime)
@@ -707,6 +714,7 @@ export default function VodPlayerPage() {
   }
 
   const progressPct = duration > 0 ? (currentTime / duration) * 100 : 0
+  const bufferedPct = useMemo(() => vodBufferFractions(buffered, duration), [buffered, duration])
   const shownTime = scrubPct != null ? (scrubPct / 100) * duration : currentTime
   // The bar goes away with the duration (a new title loading): a drag in
   // progress then can't end, so it's dropped.
@@ -847,6 +855,7 @@ export default function VodPlayerPage() {
               <Slider
                 min={0} max={100} step={0.1}
                 value={[scrubPct ?? progressPct]}
+                buffered={bufferedPct}
                 onValueChange={([v]) => setScrubPct(v)}
                 onValueCommit={([v]) => { seek(v); setScrubPct(null) }}
                 aria-label="Seek"
