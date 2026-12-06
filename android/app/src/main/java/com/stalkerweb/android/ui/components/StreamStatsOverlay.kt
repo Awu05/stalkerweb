@@ -37,7 +37,6 @@ import com.stalkerweb.android.service.PlaybackStats
 import com.stalkerweb.android.ui.theme.SwColors
 import kotlinx.coroutines.delay
 import java.util.Locale
-import kotlin.math.roundToInt
 
 /** The player's Stats button. */
 @Composable
@@ -73,7 +72,7 @@ fun StreamStatsOverlay(stats: StatsRepository, kind: String, id: String?, modifi
     val s = snap
     val rows = if (s == null) emptyList() else listOf(
         "Resolution" to (if (s.width > 0 && s.height > 0) "${s.width}×${s.height}" else "—"),
-        "Frame rate" to (s.frameRate?.let { "${it.roundToInt()} fps" } ?: "—"),
+        "Frame rate" to (s.frameRate?.let { String.format(Locale.US, "%.3f", it).trimEnd('0').trimEnd('.') + " fps" } ?: "—"),
         "Video · audio" to "${codecLabel(s.videoCodec).ifEmpty { "?" }} · ${codecLabel(s.audioCodec).ifEmpty { "?" }}",
         "Bitrate" to formatBitrate(s.bitrate),
         "Buffered ahead" to String.format(Locale.US, "%.1f s", s.bufferedMs / 1000.0),

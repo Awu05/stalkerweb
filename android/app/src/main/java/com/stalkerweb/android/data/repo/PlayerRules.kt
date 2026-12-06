@@ -47,22 +47,26 @@ sealed class StallAction {
  * One tick of the watchdog. A live stream can freeze without any error (the
  * source stops, or restarts and leaves a hole). If the clock hasn't moved for
  * 3 s while it should be playing, nudge it once past where it's stuck when
- * there's video loaded ahead; after 12 s frozen, reconnect. A nudge doesn't
+ * the stream supports seeking and has video loaded ahead. After 12 s, reconnect. A nudge doesn't
  * count as playing, so one that doesn't help never delays the reconnect.
  */
-fun stallTick(state: StallState, nowMs: Long, positionMs: Long, bufferedMs: Long, idle: Boolean): Pair<StallState, StallAction?> {
+fun stallTick(
+    state: StallState,
+    nowMs: Long,
+    positionMs: Long,
+    bufferedMs: Long,
+    idle: Boolean,
+    canSeek: Boolean,
+): Pair<StallState, StallAction?> {
     // Moving, or jumped back (a live HLS window slides by a segment, a rewind, a new item): not a freeze.
     if (idle || positionMs > state.lastPositionMs + 250 || positionMs < state.lastPositionMs - 1_000) {
         return StallState(positionMs, nowMs, nudged = false) to null
     }
-    var s = state
-    val frozenFor = nowMs - s.lastAdvanceMs
-    if (!s.nudged && frozenFor >= 3_000) {
-        if (bufferedMs - positionMs >= 1_000) {
-            val to = positionMs + 200
-            return s.copy(lastPositionMs = to, nudged = true) to StallAction.Nudge(to)
-        }
-        s = s.copy(nudged = true)
+    val frozenFor = nowMs - state.lastAdvanceMs
+    if (frozenFor > 12_000) return state to StallAction.Reconnect
+    if (!state.nudged && canSeek && frozenFor >= 3_000 && bufferedMs - positionMs >= 1_000) {
+        val to = positionMs + 200
+        return state.copy(lastPositionMs = to, nudged = true) to StallAction.Nudge(to)
     }
-    return s to (if (frozenFor > 12_000) StallAction.Reconnect else null)
+    return state to null
 }

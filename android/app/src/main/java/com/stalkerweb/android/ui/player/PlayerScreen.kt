@@ -63,7 +63,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.stalkerweb.android.ui.components.CastButton
 import androidx.compose.material.icons.filled.CastConnected
 import androidx.media3.common.C
-import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
@@ -89,12 +88,9 @@ import com.stalkerweb.android.ui.utils.liveAnywhereKey
 import com.stalkerweb.android.ui.utils.livePictureKey
 import com.stalkerweb.android.ui.utils.rememberIsTV
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
-
-private const val MAX_STREAM_RETRIES = 2
 
 /** One audio or subtitle track the stream offers. */
 private data class TrackOption(val label: String, val group: Tracks.Group, val index: Int, val selected: Boolean)
@@ -192,7 +188,6 @@ fun PlayerScreen(
     var showControls by remember { mutableStateOf(true) }
     var isPlaying    by remember { mutableStateOf(false) }
     var isBuffering  by remember { mutableStateOf(true) }
-    var playerError  by remember { mutableStateOf<String?>(null) }
     var showSleepTimer by remember { mutableStateOf(false) }
     var tracks       by remember { mutableStateOf(Tracks.EMPTY) }
 
@@ -202,39 +197,16 @@ fun PlayerScreen(
     var nowSecs by remember { mutableLongStateOf(System.currentTimeMillis() / 1000) }
     LaunchedEffect(Unit) { while (true) { delay(15_000); nowSecs = System.currentTimeMillis() / 1000 } }
 
-    // Auto-retry on playback error: Stalker create_link tokens are short-lived, so
-    // a stream that errors out (expired token, transient CDN hiccup) usually plays
-    // again after re-resolving. Retry a couple of times with a short backoff before
-    // surfacing the error. The listener outlives channel switches, so read the live
-    // channel id via rememberUpdatedState and reset the budget when it changes.
-    val retryScope = rememberCoroutineScope()
-    val currentActiveId by rememberUpdatedState(activeId)
-    var retryCount by remember { mutableStateOf(0) }
-    LaunchedEffect(activeId) { retryCount = 0 }
-
+    // Playback errors are retried by the view model (tied to the load that
+    // failed); the screen only shows its loading and error state.
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) { isPlaying = playing }
             override fun onPlaybackStateChanged(playbackState: Int) {
                 isBuffering = playbackState == Player.STATE_BUFFERING ||
                               playbackState == Player.STATE_IDLE
-                if (playbackState == Player.STATE_READY) { playerError = null; retryCount = 0 }
             }
             override fun onTracksChanged(newTracks: Tracks) { tracks = newTracks }
-            override fun onPlayerError(error: PlaybackException) {
-                if (retryCount < MAX_STREAM_RETRIES) {
-                    retryCount++
-                    isBuffering = true
-                    playerError = null
-                    retryScope.launch {
-                        delay(1500L * retryCount)          // brief, growing backoff
-                        viewModel.loadStream(currentActiveId)  // re-resolve (token may have expired)
-                    }
-                } else {
-                    isBuffering = false
-                    playerError = error.message ?: "Playback error"
-                }
-            }
         }
         player?.addListener(listener)
         player?.let { tracks = it.currentTracks }
@@ -264,8 +236,6 @@ fun PlayerScreen(
         else window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }
-
-    LaunchedEffect(activeId) { playerError = null }
 
     // Back: first a number being typed, then the list, then out of the player.
     // (The list is only on screen in landscape and on TV; portrait shows its own.)
@@ -313,7 +283,8 @@ fun PlayerScreen(
     val controls = LiveControls(
         state = state, player = player, displayName = displayName, activeId = activeId,
         castingTo = if (state.isCasting) castDevice ?: "TV" else null,
-        isPlaying = isPlaying, isBuffering = isBuffering, playerError = playerError, showControls = showControls,
+        isPlaying = isPlaying, isBuffering = isBuffering || state.loadingStream,
+        playerError = state.playbackError, showControls = showControls,
         nowSecs = nowSecs, audio = trackOptions(tracks, C.TRACK_TYPE_AUDIO), subtitles = trackOptions(tracks, C.TRACK_TYPE_TEXT),
         isTV = isTV, statsOpen = statsOpen, stats = viewModel.stats,
         recordingHere = state.recording?.first == activeId,
@@ -326,7 +297,7 @@ fun PlayerScreen(
         onShowControls         = { showControls = true },
         onHideControls         = { showControls = false },
         onTogglePlayPause      = { if (isPlaying) player?.pause() else player?.play() },
-        onRetry                = { viewModel.loadStream(activeId) },
+        onRetry                = viewModel::retryPlayback,
         onSleepTimer           = { showSleepTimer = true },
         onToggleChannelList    = { viewModel.toggleChannelList(); showControls = true },
         onCloseChannelList     = viewModel::closeChannelList,

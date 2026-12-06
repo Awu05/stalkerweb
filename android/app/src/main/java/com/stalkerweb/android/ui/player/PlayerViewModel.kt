@@ -3,8 +3,10 @@ package com.stalkerweb.android.ui.player
 import com.stalkerweb.android.data.repo.StatsRepository
 import android.app.Application
 import android.content.ComponentName
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.annotation.OptIn
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem
@@ -16,7 +18,6 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
-import com.google.common.util.concurrent.MoreExecutors
 import com.stalkerweb.android.cast.CastManager
 import com.stalkerweb.android.cast.castMediaOf
 import com.stalkerweb.android.data.api.Channel
@@ -36,6 +37,7 @@ import com.stalkerweb.android.data.repo.recordingOn
 import com.stalkerweb.android.data.api.ApiError
 import com.stalkerweb.android.data.api.toApiError
 import com.stalkerweb.android.service.PlaybackService
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -56,6 +58,8 @@ data class PlayerUiState(
     val sleepTimerEndsAt: Long?        = null,
     val overrideSheetChannel: Channel? = null,
     val isCasting: Boolean             = false,
+    val loadingStream: Boolean         = true,
+    val playbackError: String?         = null,
     // The list's search and Favorites toggle (the web's channel list).
     val query: String                  = "",
     val favoritesOnly: Boolean         = false,
@@ -108,6 +112,8 @@ class PlayerViewModel(
     // exponential backoff, capped, reset once media plays again.
     private var reconnectAttempts = 0
     private var reconnectJob: Job? = null
+    private var loadJob: Job? = null
+    private var loadedNo: Int? = null
     private var watchdogJob: Job? = null
     private var guideJob: Job? = null
     private var nowNextJob: Job? = null
@@ -115,35 +121,56 @@ class PlayerViewModel(
 
     private val playerListener = object : Player.Listener {
         override fun onPlayerError(error: PlaybackException) {
-            if (!playingLive()) return   // a movie or episode on the shared player: not ours to reconnect
+            if (!playingActiveChannel()) return
             android.util.Log.w("PlayerViewModel", "playback error (${error.errorCodeName}) — reconnecting", error)
-            scheduleReconnect()
+            scheduleReconnect(error.message ?: "Playback error")
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            if (isPlaying) reconnectAttempts = 0
+            if (isPlaying && playingActiveChannel()) {
+                resetReconnect()
+                _state.value = _state.value.copy(loadingStream = false, playbackError = null)
+            }
         }
 
         // A live pipe closing shows up as the end of the stream: a drop, not the end (as on the web).
         override fun onPlaybackStateChanged(playbackState: Int) {
-            if (playbackState == Player.STATE_ENDED && playingLive()) scheduleReconnect()
+            if (!playingActiveChannel()) return
+            when (playbackState) {
+                Player.STATE_READY -> _state.value = _state.value.copy(loadingStream = false, playbackError = null)
+                Player.STATE_ENDED -> scheduleReconnect("The live stream ended")
+            }
         }
     }
 
     /** The shared player is on one of this player's live channels (not VOD). */
     private fun playingLive(): Boolean = isLiveMediaId(_player.value?.currentMediaItem?.mediaId)
 
-    private fun scheduleReconnect() {
-        if (reconnectJob?.isActive == true) return
+    private fun playingActiveChannel(): Boolean =
+        onScreen && loadedNo == loadNo &&
+            _player.value?.currentMediaItem?.mediaId == liveMediaId(_state.value.activeChannelId)
+
+    private fun isCurrentLoad(channelId: String, load: Int): Boolean =
+        onScreen && !_state.value.isCasting && channelId == _state.value.activeChannelId && load == loadNo
+
+    private fun scheduleReconnect(message: String) {
+        val channelId = _state.value.activeChannelId
+        val load = loadNo
+        if (!isCurrentLoad(channelId, load) || channelId.isEmpty() ||
+            reconnectJob?.isActive == true || _state.value.playbackError != null
+        ) return
         if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
             android.util.Log.e("PlayerViewModel", "giving up after $reconnectAttempts reconnect attempts")
+            _state.value = _state.value.copy(loadingStream = false, playbackError = message)
             return
         }
         reconnectAttempts++
+        _state.value = _state.value.copy(loadingStream = true, playbackError = null)
         val backoffMs = minOf(1_500L shl (reconnectAttempts - 1), 15_000L)
         reconnectJob = viewModelScope.launch {
             delay(backoffMs)
-            loadStream(_state.value.activeChannelId)
+            reconnectJob = null
+            if (isCurrentLoad(channelId, load)) loadStream(channelId)
         }
     }
 
@@ -164,7 +191,11 @@ class PlayerViewModel(
                 var was = cm.isCasting.value
                 cm.isCasting.collect { casting ->
                     _state.value = _state.value.copy(isCasting = casting)
-                    if (casting && !was) _player.value?.takeIf { playingLive() }?.let { it.stop(); it.clearMediaItems() }
+                    if (casting && !was) {
+                        invalidateLoad()
+                        _state.value = _state.value.copy(loadingStream = false, playbackError = null)
+                        _player.value?.takeIf { playingLive() }?.let { it.stop(); it.clearMediaItems() }
+                    }
                     if (!casting && was) {
                         castOnTv?.let { id -> viewModelScope.launch { live.stopCast(id) } }
                         castOnTv = null
@@ -206,36 +237,8 @@ class PlayerViewModel(
         loadGuide(channelId)
         watchRecording(channelId)
 
-        // Reuse an existing connected MediaController; if the previous one disconnected
-        // (PlaybackService was stopped while the app was in the background) fall through
-        // and reconnect so player operations don't throw on a stale reference.
-        val existingController = _player.value as? MediaController
-        if (existingController != null) {
-            if (existingController.isConnected) {
-                loadStream(channelId)
-                return
-            }
-            // Stale disconnected controller — clear it so we reconnect below.
-            _player.value = null
-        }
-
-        // Connect to PlaybackService — starts it if not already running
-        val token = SessionToken(getApplication(), ComponentName(getApplication(), PlaybackService::class.java))
-        val future = MediaController.Builder(getApplication(), token).buildAsync()
-        controllerFuture = future
-        future.addListener({
-            // future.get() runs on the main thread (directExecutor); if the
-            // PlaybackService connection fails it throws, which would otherwise
-            // crash the app on every channel open. Guard it.
-            val controller = runCatching { future.get() }
-                .onFailure { android.util.Log.e("PlayerViewModel", "MediaController connect failed", it) }
-                .getOrNull()
-            if (controller != null) {
-                controller.addListener(playerListener)
-                _player.value = controller
-                loadStream(channelId)
-            }
-        }, MoreExecutors.directExecutor())
+        resetReconnect()
+        loadStream(channelId)
 
         viewModelScope.launch {
             runCatching {
@@ -258,22 +261,58 @@ class PlayerViewModel(
         }
     }
 
-    fun loadStream(channelId: String) {
-        if (!onScreen) return
-        castChannel(channelId)
-        if (castManager?.isCasting?.value == true) return   // on the TV, not here
-        val p = _player.value ?: return
-        // Only the newest load plays, and only while the screen is open: a slow
-        // resolve finishing after Back (or after another zap) mustn't start it.
+    private fun connectPlayer() {
+        if (controllerFuture != null && _player.value == null) return
+        releaseController()
+        val context = getApplication<Application>()
+        val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
+        val future = MediaController.Builder(context, token).buildAsync()
+        controllerFuture = future
+        future.addListener({
+            if (controllerFuture !== future || !onScreen) return@addListener
+            runCatching { future.get() }.onSuccess { controller ->
+                controller.addListener(playerListener)
+                _player.value = controller
+                loadStream(_state.value.activeChannelId)
+            }.onFailure { error ->
+                releaseController()
+                android.util.Log.e("PlayerViewModel", "MediaController connect failed", error)
+                scheduleReconnect("Could not connect to the player")
+            }
+        }, ContextCompat.getMainExecutor(context))
+    }
+
+    private fun releaseController() {
+        _player.value?.removeListener(playerListener)
+        _player.value = null
+        val future = controllerFuture
+        controllerFuture = null
+        future?.let(MediaController::releaseFuture)
+    }
+
+    private fun loadStream(channelId: String) {
+        if (!onScreen || channelId.isEmpty() || channelId != _state.value.activeChannelId) return
+        reconnectJob?.cancel()
+        reconnectJob = null
+        loadJob?.cancel()
         val load = ++loadNo
+        castChannel(channelId)
+        val casting = castManager?.isCasting?.value == true
+        _state.value = _state.value.copy(loadingStream = !casting, playbackError = null)
+        if (casting) return
+        val p = _player.value as? MediaController
+        if (p?.isConnected != true) {
+            connectPlayer()
+            return
+        }
         val channel = _state.value.channels.find { it.uniqueId == channelId }
         // Resolve via the backend so we know the engine type (hls/mpegts/native)
         // and feed ExoPlayer the correct MIME — assuming HLS for everything breaks
         // the raw-MPEG-TS channels the backend now serves.
-        viewModelScope.launch {
+        loadJob = viewModelScope.launch {
             runCatching {
                 val info = live.resolveStream(channelId)
-                if (load != loadNo || !onScreen) return@launch
+                if (!isCurrentLoad(channelId, load) || _player.value !== p) return@launch
                 val mime = when (info.type) {
                     "hls"    -> MimeTypes.APPLICATION_M3U8
                     "mpegts" -> MimeTypes.VIDEO_MP2T
@@ -284,6 +323,7 @@ class PlayerViewModel(
                     .setMediaId(liveMediaId(channelId))
                     .setMediaMetadata(MediaMetadata.Builder().setTitle(channel?.name).build())
                 if (mime != null) builder.setMimeType(mime)
+                loadedNo = load
                 p.setMediaItem(builder.build())
                 p.prepare()
                 p.playWhenReady = true
@@ -291,18 +331,18 @@ class PlayerViewModel(
                     live.pushWatched(channel, _state.value.logoMap[channelId])
                 }
             }.onFailure { e ->
+                if (e is CancellationException) throw e
+                if (!isCurrentLoad(channelId, load)) return@launch
                 android.util.Log.e("PlayerViewModel", "loadStream failed: ${e.message}")
-                // If the controller we used became disconnected, clear it so the next
-                // init() call (e.g. from back-stack restore) will reconnect cleanly.
-                // Only then: a plain network/portal failure leaves the controller
-                // usable, and clearing it would make every later loadStream() —
-                // including the reconnect below — return without doing anything.
-                if (_player.value == p && (p as? MediaController)?.isConnected == false) _player.value = null
-                // A reconnect whose re-resolve failed (portal briefly down or
-                // rate-limiting) raises no player error, so keep backing off here.
-                if (reconnectAttempts > 0) scheduleReconnect()
+                if (_player.value === p && !p.isConnected) releaseController()
+                scheduleReconnect(e.toApiError().message ?: "Could not load channel")
             }
         }
+    }
+
+    fun retryPlayback() {
+        resetReconnect()
+        loadStream(_state.value.activeChannelId)
     }
 
     /** @param keepList leave the channel list open (TV and tablets, where it sits beside the picture). */
@@ -326,6 +366,12 @@ class PlayerViewModel(
     private var onScreen = false
     private var loadNo = 0
 
+    private fun invalidateLoad() {
+        loadNo++
+        loadJob?.cancel()
+        resetReconnect()
+    }
+
     /** The player screen opened: its number, for [leave]. */
     fun enter(): Int { onScreen = true; return ++visit }
 
@@ -339,12 +385,12 @@ class PlayerViewModel(
     fun leave(closed: Int) {
         if (closed != visit) return
         onScreen = false
-        loadNo++   // a load still resolving finds it was dropped
+        invalidateLoad()
+        if (_player.value == null) releaseController()
         watchdogJob?.cancel()
         guideJob?.cancel()
         nowNextJob?.cancel()
         cancelDigits()
-        resetReconnect()
         // A recording goes on in the server; the next visit finds it again.
         recordingJob?.cancel()
         _state.value = _state.value.copy(recording = null, recordAsk = null)
@@ -495,26 +541,34 @@ class PlayerViewModel(
     private fun startWatchdog() {
         if (watchdogJob?.isActive == true) return
         watchdogJob = viewModelScope.launch {
-            var stall = StallState(0, System.currentTimeMillis(), nudged = false)
-            var lastKeepalive = System.currentTimeMillis()
+            var lastKeepalive = SystemClock.elapsedRealtime()
+            var stall = StallState(0, lastKeepalive, nudged = false)
+            var stallLoad = loadedNo
             while (isActive) {
                 delay(2_000)
                 val p = _player.value
-                val now = System.currentTimeMillis()
-                val idle = p == null || _state.value.isCasting || !p.playWhenReady || !isLiveMediaId(p.currentMediaItem?.mediaId) ||
+                val now = SystemClock.elapsedRealtime()
+                // Each load gets its own freeze timer: a channel switched to between
+                // ticks mustn't inherit the last one's time without progress.
+                if (stallLoad != loadedNo) {
+                    stallLoad = loadedNo
+                    stall = StallState(p?.currentPosition ?: 0, now, nudged = false)
+                }
+                val idle = p == null || _state.value.isCasting || !p.playWhenReady || !playingActiveChannel() ||
                     p.playbackState == Player.STATE_IDLE || reconnectJob?.isActive == true
-                val (next, action) = stallTick(stall, now, p?.currentPosition ?: 0, p?.bufferedPosition ?: 0, idle)
+                val canSeek = p?.isCurrentMediaItemSeekable == true && p.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+                val (next, action) = stallTick(stall, now, p?.currentPosition ?: 0, p?.bufferedPosition ?: 0, idle, canSeek)
                 stall = next
                 when (action) {
                     is StallAction.Nudge -> p?.seekTo(action.toMs)
                     StallAction.Reconnect -> {
                         android.util.Log.w("PlayerViewModel", "picture frozen — reconnecting")
                         stall = StallState(0, now, nudged = false)
-                        scheduleReconnect()
+                        scheduleReconnect("The live stream froze")
                     }
                     null -> {}
                 }
-                if (p?.isPlaying == true && now - lastKeepalive >= 10 * 60_000L) {
+                if (!idle && p.isPlaying && now - lastKeepalive >= 10 * 60_000L) {
                     lastKeepalive = now
                     launch { live.keepalive() }
                 }
@@ -601,7 +655,7 @@ class PlayerViewModel(
         live.setStreamOverride(channelId, url)
         _state.value = _state.value.copy(overrideSheetChannel = null)
         // Reload stream with new URL if it's the active channel
-        if (channelId == _state.value.activeChannelId) loadStream(channelId)
+        if (channelId == _state.value.activeChannelId) retryPlayback()
     }
 
     fun getStreamOverride(channelId: String): String? = live.getStreamOverride(channelId)
@@ -614,13 +668,13 @@ class PlayerViewModel(
 
     override fun onCleared() {
         sleepTimerJob?.cancel()
-        reconnectJob?.cancel()
+        onScreen = false
+        invalidateLoad()
         watchdogJob?.cancel()
         guideJob?.cancel()
         jumpJob?.cancel()
-        (_player.value as? MediaController)?.removeListener(playerListener)
         castManager?.clearSource(castSourceNo)
-        controllerFuture?.let { MediaController.releaseFuture(it) }
+        releaseController()
         super.onCleared()
     }
 }
