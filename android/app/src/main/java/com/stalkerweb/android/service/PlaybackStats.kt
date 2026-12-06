@@ -48,11 +48,14 @@ object PlaybackStats : AnalyticsListener {
     }
     fun detach(p: ExoPlayer) { p.removeAnalyticsListener(this); if (player === p) player = null }
 
-    private fun reset() { dropped = 0; stalls = 0; wasReady = false; seeking = false }
+    private fun reset() { dropped = 0; stalls = 0; newAttempt() }
+
+    // Each load starts unready: its first wait for data is startup, not a stall.
+    private fun newAttempt() { wasReady = false; seeking = false }
 
     override fun onMediaItemTransition(eventTime: AnalyticsListener.EventTime, mediaItem: MediaItem?, reason: Int) {
         val id = mediaItem?.mediaId?.takeIf(String::isNotEmpty) ?: mediaItem?.localConfiguration?.uri?.toString()
-        if (id != mediaId) { mediaId = id; reset() }
+        if (id != mediaId) { mediaId = id; reset() } else newAttempt()
     }
 
     override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
@@ -82,6 +85,8 @@ object PlaybackStats : AnalyticsListener {
         when (state) {
             Player.STATE_READY -> { wasReady = true; seeking = false }
             Player.STATE_BUFFERING -> if (wasReady && !seeking) stalls++
+            // Stopped or failed: whatever loads next starts up again.
+            Player.STATE_IDLE -> newAttempt()
             else -> {}
         }
     }
