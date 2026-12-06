@@ -11,12 +11,16 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.common.Player
 import com.stalkerweb.android.data.api.APP_USER_AGENT
 import com.stalkerweb.android.data.repo.SoloHold
 import com.stalkerweb.android.solo.SoloServer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+
+// 20 Mb/s: room for a 1080p variant once ExoPlayer keeps its usual safety margin.
+private const val INITIAL_BITRATE_ESTIMATE = 20_000_000L
 
 class PlaybackService : MediaSessionService() {
 
@@ -57,7 +61,16 @@ class PlaybackService : MediaSessionService() {
         // Streams fetched as the app (Settings → Activity names it), not as "Dalvik".
         val http = DefaultHttpDataSource.Factory().setUserAgent(APP_USER_AGENT)
         val renderers = DefaultRenderersFactory(this).setEnableDecoderFallback(true)
+        // A stream with several qualities starts at the best the connection is
+        // assumed to carry. ExoPlayer's own first guess (by country, before
+        // anything is measured) opened channels blurry for their first ~10-20 s
+        // on a Fire TV; measured speeds still take over, and a slow connection
+        // still steps down.
+        val bandwidth = DefaultBandwidthMeter.Builder(this)
+            .setInitialBitrateEstimate(INITIAL_BITRATE_ESTIMATE)
+            .build()
         val player = ExoPlayer.Builder(this, renderers)
+            .setBandwidthMeter(bandwidth)
             // An online subtitle file that won't load never stops the movie (SubtitleSafeDataSource).
             .setMediaSourceFactory(DefaultMediaSourceFactory(SubtitleSafeDataSource.Factory(DefaultDataSource.Factory(this, http))))
             .build()
