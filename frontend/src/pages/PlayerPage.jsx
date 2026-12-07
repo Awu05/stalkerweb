@@ -24,6 +24,7 @@ import { useFavorites } from '@/lib/useFavorites'
 import { showToast } from '@/lib/toast'
 import { getCachedChannelData, subscribeChannelUpdates } from '@/lib/channelCache'
 import { resumePosition, rangesOf, watchdogTick } from '@/lib/stallRecovery'
+import BufferBar from '@/components/ui/buffer-bar'
 import { releaseMedia, allowRemotePlayback } from '@/lib/mediaRelease'
 import { ClearSearch } from '@/components/ui/clear-search'
 import { reportPlayerError, mediaErrorText, hlsErrorText } from '@/lib/playerReport'
@@ -1378,6 +1379,9 @@ export default function PlayerPage() {
           className={cn('absolute bottom-0 inset-x-0 transition-opacity duration-300', showControls || status !== 'playing' ? 'opacity-100' : 'opacity-0 pointer-events-none')}
           onClick={e => e.stopPropagation()}
         >
+          {(status === 'playing' || status === 'paused') && (
+            <BufferBar videoRef={videoRef} className="px-4 pt-2" />
+          )}
           {showGuide && activeChannel && (status === 'playing' || status === 'paused') && (
             <NowPlayingGuide channelId={activeChannel.uniqueId} />
           )}

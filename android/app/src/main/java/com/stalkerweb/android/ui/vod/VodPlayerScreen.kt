@@ -1,5 +1,6 @@
 package com.stalkerweb.android.ui.vod
 
+import com.stalkerweb.android.ui.components.PlayerBufferBar
 import com.stalkerweb.android.ui.components.TipIconButton
 
 import com.stalkerweb.android.ui.components.StatsButton
@@ -77,6 +78,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -86,6 +88,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.DefaultTimeBar
 import androidx.media3.ui.PlayerView
 import com.stalkerweb.android.data.repo.PlayerParams
 import com.stalkerweb.android.data.repo.myListKind
@@ -251,6 +254,17 @@ fun VodPlayerScreen(params: PlayerParams, viewModel: VodPlayerViewModel, onBack:
                     PlayerView(ctx).also { playerView = it }.apply {
                         useController = true
                         resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        // The default time bar already tracks the buffered
+                        // position; these colours make that middle step clear
+                        // against the played and unplayed parts. The same as
+                        // PlayerBufferBar (shown once these controls hide) and
+                        // the web's seek bar: played solid, loaded translucent white.
+                        findViewById<DefaultTimeBar>(androidx.media3.ui.R.id.exo_progress)?.apply {
+                            setPlayedColor(SwColors.PrimaryLight.toArgb())
+                            setBufferedColor(Color.White.copy(alpha = 0.45f).toArgb())
+                            setUnplayedColor(Color.White.copy(alpha = 0.2f).toArgb())
+                            setScrubberColor(SwColors.PrimaryLight.toArgb())
+                        }
                         setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { v -> controlsVisible = v == View.VISIBLE })
                         if (isTV) highlightControllerFocus()
                     }
@@ -413,6 +427,11 @@ fun VodPlayerScreen(params: PlayerParams, viewModel: VodPlayerViewModel, onBack:
                 onCancel = viewModel::cancelUpNext,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(24.dp),
             )
+        }
+
+        // With Media3's controls hidden, the slim bar keeps the buffer visible.
+        if (!controlsVisible && !casting) {
+            PlayerBufferBar(player, Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp))
         }
     }
 }
