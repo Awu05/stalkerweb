@@ -81,6 +81,7 @@ fun StreamStatsOverlay(stats: StatsRepository, kind: String, id: String?, modifi
         "Download speed" to formatBitrate(s.bandwidth),
         "Server round trip" to (pingMs?.let { "$it ms" } ?: "—"),
         "Delivery" to deliveryText(delivery?.mode, delivery?.detail),
+        "Playback" to s.setup,
     )
     Column(
         modifier

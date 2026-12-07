@@ -1,5 +1,6 @@
 package com.stalkerweb.android.ui.player
 
+import com.stalkerweb.android.data.prefs.AppPrefs
 import com.stalkerweb.android.data.repo.StatsRepository
 import android.app.Application
 import android.content.ComponentName
@@ -92,7 +93,15 @@ class PlayerViewModel(
     val stats: StatsRepository,
     /** Record (the server records, so it goes on with the player closed). */
     private val recordings: RecordingsRepository,
+    /** Tunneled playback, a setting of this device (the player's gear). */
+    private val prefs: AppPrefs,
 ) : AndroidViewModel(application) {
+
+    private val _tunneling = MutableStateFlow(prefs.tunneledPlayback)
+    val tunneling: StateFlow<Boolean> = _tunneling.asStateFlow()
+
+    /** PlaybackService sees the change and applies it to what's playing. */
+    fun toggleTunneling() { val on = !_tunneling.value; prefs.tunneledPlayback = on; _tunneling.value = on }
 
     private val _state = MutableStateFlow(PlayerUiState())
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()

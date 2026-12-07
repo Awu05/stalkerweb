@@ -8,6 +8,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import com.stalkerweb.android.data.repo.playbackSetupLabel
 
 /** What the player's Stats panel shows, read from the app's one ExoPlayer. */
 data class PlaybackSnapshot(
@@ -21,6 +22,8 @@ data class PlaybackSnapshot(
     val droppedFrames: Long,
     val stalls: Int,
     val bandwidth: Long?,
+    /** The player's setup: the light profile (PlaybackTuning) and tunneling. */
+    val setup: String,
 )
 
 /**
@@ -38,6 +41,10 @@ object PlaybackStats : AnalyticsListener {
     private var wasReady = false
     private var seeking = false
     private var mediaId: String? = null
+
+    /** Set by PlaybackService: this device's playback profile, and tunneling as last asked for. */
+    var light = false
+    var tunneling = false
 
     fun attach(p: ExoPlayer) {
         player = p
@@ -108,6 +115,7 @@ object PlaybackStats : AnalyticsListener {
             droppedFrames = dropped,
             stalls = stalls,
             bandwidth = bandwidth.takeIf { it > 0 },
+            setup = playbackSetupLabel(light, tunneling),
         )
     }
 }
