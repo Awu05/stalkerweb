@@ -156,6 +156,7 @@ fun VodPlayerScreen(params: PlayerParams, viewModel: VodPlayerViewModel, onBack:
     val activity = LocalContext.current as? Activity
     val player by viewModel.player.collectAsStateWithLifecycle()
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val tunneling by viewModel.tunneling.collectAsStateWithLifecycle()
     val isTV = rememberIsTV()
     val wide = isTV || LocalConfiguration.current.screenWidthDp >= 600
     var controlsVisible by remember { mutableStateOf(true) }
@@ -382,6 +383,8 @@ fun VodPlayerScreen(params: PlayerParams, viewModel: VodPlayerViewModel, onBack:
                 onAudioLanguage = viewModel::setAudioLanguage,
                 onSkipMode = viewModel::setSkipMode,
                 onNextEpisodeDelay = viewModel::setNextEpisodeDelay,
+                tunneling = tunneling,
+                onToggleTunneling = viewModel::toggleTunneling,
                 onClose = { gearOpen = false },
                 modifier = if (wide) Modifier.align(Alignment.CenterEnd).width(340.dp).fillMaxHeight()
                            else Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(0.6f),

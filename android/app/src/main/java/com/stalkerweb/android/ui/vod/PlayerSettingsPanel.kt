@@ -22,6 +22,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
 import com.stalkerweb.android.data.repo.AudioTrack
 import com.stalkerweb.android.data.repo.SKIP_MODES
+import com.stalkerweb.android.data.repo.TUNNELING_NOTE
 import com.stalkerweb.android.data.repo.NEXT_EPISODE_DELAYS
 import com.stalkerweb.android.data.repo.audioTrackLabels
 import com.stalkerweb.android.ui.components.AudioLanguagePicker
@@ -30,14 +31,16 @@ import com.stalkerweb.android.ui.theme.SwColors
 
 /**
  * The player's settings gear (the web's PlayerSettingsMenu): this title's audio
- * track, the viewer's preferred audio language, and intro skipping. A side
+ * track, the viewer's preferred audio language, intro skipping, and this
+ * device's tunneled playback. A side
  * panel on wide screens and TV, a bottom one on phones — as the subtitles one.
  */
 @Composable
 internal fun PlayerSettingsPanel(
     audio: List<AudioTrack>, settings: PlayerSettings?, wide: Boolean,
     onPickAudio: (AudioTrack) -> Unit, onAudioLanguage: (String) -> Unit, onSkipMode: (String) -> Unit,
-    onNextEpisodeDelay: (Int) -> Unit, onClose: () -> Unit, modifier: Modifier,
+    onNextEpisodeDelay: (Int) -> Unit, tunneling: Boolean, onToggleTunneling: () -> Unit,
+    onClose: () -> Unit, modifier: Modifier,
 ) {
     val firstFocus = remember { FocusRequester() }
     val labels = audioTrackLabels(audio)
@@ -68,6 +71,10 @@ internal fun PlayerSettingsPanel(
             NEXT_EPISODE_DELAYS.forEach { (secs, label) ->
                 item(key = "n$secs") { SubtitleRow(label, null, settings?.nextEpisodeDelay == secs) { if (settings != null) onNextEpisodeDelay(secs) } }
             }
+            // A setting of this device, not the viewer's: it doesn't wait for the server's settings.
+            item { SubtitleHeading("Playback on this device") }
+            item(key = "tunneling") { SubtitleRow("Tunneled playback", if (tunneling) "On" else "Off", tunneling, onClick = onToggleTunneling) }
+            item { SubtitleNote(TUNNELING_NOTE) }
         }
     }
     LaunchedEffect(Unit) { runCatching { firstFocus.requestFocus() } }

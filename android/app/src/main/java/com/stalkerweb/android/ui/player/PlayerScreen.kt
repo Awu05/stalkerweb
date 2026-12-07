@@ -1,5 +1,6 @@
 package com.stalkerweb.android.ui.player
 
+import com.stalkerweb.android.data.repo.TUNNELING_NOTE
 import com.stalkerweb.android.ui.components.PlayerBufferBar
 import com.stalkerweb.android.ui.components.TipIconButton
 import com.stalkerweb.android.ui.components.rememberTvTyping
@@ -127,6 +128,7 @@ private class LiveControls(
     val recordingHere: Boolean = false,   // this player is recording the channel playing (Record stops it)
     val recordWhat: String = "",          // what Record would record: the programme on now, or the channel
     val recordChoices: List<RecordChoice> = RECORD_CHOICES,   // its lengths — no "until the programme ends" without a guide end
+    val tunneling: Boolean = false,        // tunneled playback (the gear), a setting of this device
 )
 
 /** What the controls can do. */
@@ -158,6 +160,7 @@ private class LiveActions(
     val onHideControls: () -> Unit,
     val onRecord: (String) -> Unit,       // a length from RECORD_CHOICES
     val onStopRecording: () -> Unit,
+    val onToggleTunneling: () -> Unit,
 )
 
 @OptIn(UnstableApi::class)
@@ -180,6 +183,7 @@ fun PlayerScreen(
     val wide          = isTV || configuration.smallestScreenWidthDp >= 600
     val state         by viewModel.state.collectAsStateWithLifecycle()
     val player        by viewModel.player.collectAsStateWithLifecycle()
+    val tunneling     by viewModel.tunneling.collectAsStateWithLifecycle()
     val castDevice    = viewModel.castManager?.deviceName?.collectAsStateWithLifecycle()?.value
     LaunchedEffect(viewModel.castManager) {
         val cm = viewModel.castManager ?: return@LaunchedEffect
@@ -291,6 +295,7 @@ fun PlayerScreen(
         recordingHere = state.recording?.first == activeId,
         recordWhat = programmeNow?.title?.takeIf { it.isNotBlank() }?.let { "\"$it\"" } ?: displayName,
         recordChoices = recordChoices(programmeNow?.endTime?.times(1000), nowSecs * 1000),
+        tunneling = tunneling,
     )
     val actions = LiveActions(
         onBack                 = onBack,
@@ -331,6 +336,7 @@ fun PlayerScreen(
         onGoFullscreen         = { activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE },
         onRecord               = { choice -> viewModel.record(activeId, displayName, programmeNow, choice) },
         onStopRecording        = viewModel::stopRecording,
+        onToggleTunneling      = viewModel::toggleTunneling,
     )
 
     if (isLandscape || isTV) LandscapePlayer(controls, actions, viewModel.castManager)
@@ -520,6 +526,7 @@ private fun LandscapePlayer(c: LiveControls, a: LiveActions, castManager: com.st
                 LiveBadge()
                 Spacer(Modifier.width(4.dp))
                 StatsButton(c.statsOpen, a.onToggleStats)
+                PlayerSettingsButton(c.tunneling, a.onToggleTunneling)
                 TipIconButton(label = "Sleep timer", onClick = a.onSleepTimer) {
                     Icon(Icons.Default.Bedtime, "Sleep timer", tint = if (s.sleepTimerEndsAt != null) MaterialTheme.colorScheme.primary else Color.White)
                 }
@@ -647,6 +654,7 @@ private fun PortraitPlayer(c: LiveControls, a: LiveActions, castManager: com.sta
                     ) {
                         TrackButtons(c.audio, c.subtitles, a)
                         StatsButton(c.statsOpen, a.onToggleStats)
+                        PlayerSettingsButton(c.tunneling, a.onToggleTunneling)
                         TipIconButton(label = "Sleep timer", onClick = a.onSleepTimer) {
                             Icon(
                                 Icons.Default.Bedtime, "Sleep timer",
@@ -836,6 +844,31 @@ private fun TrackButtons(audio: List<TrackOption>, subtitles: List<TrackOption>,
                     )
                 }
             }
+        }
+    }
+}
+
+// ── Player settings (the gear) ───────────────────────────────────────────────
+
+/** The live player's settings: tunneled playback, a setting of this device (as in the VOD player's gear). */
+@Composable
+private fun PlayerSettingsButton(tunneling: Boolean, onToggleTunneling: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        TipIconButton(label = "Player settings", onClick = { open = true }) { Icon(Icons.Default.Settings, "Player settings", tint = Color.White) }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(
+                text = {
+                    Column {
+                        Text("Tunneled playback")
+                        Text(TUNNELING_NOTE, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.widthIn(max = 260.dp))
+                    }
+                },
+                leadingIcon = { Icon(if (tunneling) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank, null) },
+                // Stays open, so the change shows on the picture behind it.
+                onClick = onToggleTunneling,
+            )
         }
     }
 }

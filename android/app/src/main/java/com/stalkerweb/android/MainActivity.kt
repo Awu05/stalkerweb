@@ -200,7 +200,7 @@ class MainActivity : ComponentActivity() {
                     object : ViewModelProvider.Factory {
                         @Suppress("UNCHECKED_CAST")
                         override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                            PlayerViewModel(application, container.live, container.stats, container.recordings) as T
+                            PlayerViewModel(application, container.live, container.stats, container.recordings, container.prefs) as T
                     }
                 }
                 val updateVmFactory = remember {

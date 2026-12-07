@@ -1,6 +1,7 @@
 package com.stalkerweb.android.data.prefs
 
 import android.content.Context
+import android.content.SharedPreferences
 import com.stalkerweb.android.data.api.Channel
 import org.json.JSONArray
 import org.json.JSONObject
@@ -137,6 +138,23 @@ class AppPrefs(context: Context) {
     var subtitleDelay: Double
         get() = prefs.getFloat(KEY_SUBTITLE_DELAY, 0f).toDouble()
         set(value) = prefs.edit().putFloat(KEY_SUBTITLE_DELAY, value.toFloat()).apply()
+
+    // Tunneled playback on this device (the player's settings): the TV's own
+    // hardware keeps picture and sound in step. Smoother on some TV sticks
+    // (Fire TV especially), off by default as a few streams misbehave with it.
+    var tunneledPlayback: Boolean
+        get() = prefs.getBoolean(KEY_TUNNELED_PLAYBACK, false)
+        set(value) = prefs.edit().putBoolean(KEY_TUNNELED_PLAYBACK, value).apply()
+
+    /** Calls [onChange] (main thread) when [tunneledPlayback] changes; returns the way to stop. */
+    fun onTunneledPlaybackChange(onChange: (Boolean) -> Unit): () -> Unit {
+        // Held by the returned lambda: SharedPreferences keeps its listeners weakly.
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == KEY_TUNNELED_PLAYBACK) onChange(tunneledPlayback)
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        return { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
 
     // The Settings tab last open.
     var settingsTab: String
@@ -333,6 +351,7 @@ class AppPrefs(context: Context) {
         private const val KEY_SETTINGS_TAB = "settings_tab"
         private const val KEY_SUBTITLE_CHOICE = "subtitle_choice"
         private const val KEY_SUBTITLE_DELAY = "subtitle_delay"
+        private const val KEY_TUNNELED_PLAYBACK = "tunneled_playback"
         private const val KEY_ACTIVE_PORTAL = "active_portal"
         private const val KEY_WATCH_HISTORY   = "watch_history"
         private const val KEY_OVERRIDE_PREFIX = "stream_override_"

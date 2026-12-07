@@ -133,6 +133,12 @@ class VodPlayerViewModel(
     private val viewers: ViewerRepository,
 ) : AndroidViewModel(application) {
 
+    // Tunneled playback, a setting of this device (the gear): PlaybackService
+    // sees the change and applies it to what's playing.
+    private val _tunneling = MutableStateFlow(prefs.tunneledPlayback)
+    val tunneling: StateFlow<Boolean> = _tunneling.asStateFlow()
+    fun toggleTunneling() { val on = !_tunneling.value; prefs.tunneledPlayback = on; _tunneling.value = on }
+
     /** The viewer's watch state — the top bar's My List button reads it. */
     val watchState = watch.state
 
