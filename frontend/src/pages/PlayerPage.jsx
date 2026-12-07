@@ -24,7 +24,6 @@ import { useFavorites } from '@/lib/useFavorites'
 import { showToast } from '@/lib/toast'
 import { getCachedChannelData, subscribeChannelUpdates } from '@/lib/channelCache'
 import { resumePosition, rangesOf, watchdogTick } from '@/lib/stallRecovery'
-import { liveBufferWindow } from '@/lib/bufferBar'
 import BufferBar from '@/components/ui/buffer-bar'
 import { releaseMedia, allowRemotePlayback } from '@/lib/mediaRelease'
 import { ClearSearch } from '@/components/ui/clear-search'
@@ -580,7 +579,6 @@ export default function PlayerPage() {
   // link) without changing streamUrl — used by auto-recovery below.
   const [reloadKey, setReloadKey]   = useState(0)
   const [status, setStatus]         = useState('idle')
-  const [liveBuffer, setLiveBuffer] = useState(null)   // the live buffer bar's loaded window
   const [errorMsg, setErrorMsg]     = useState('')
   const [showControls, setShowControls] = useState(true)
   const narrow = useNarrow()
@@ -596,26 +594,6 @@ export default function PlayerPage() {
   const [activeAudio, setActiveAudio]     = useState(0)
   const [subtitleTracks, setSubtitleTracks] = useState([])
   const [activeSub, setActiveSub]         = useState(-1)
-
-  // The live buffer bar: the loaded part of a rolling window around the
-  // playhead. The <video> stays mounted while channels change, so one set of
-  // listeners and a ticker keep it current.
-  useEffect(() => {
-    const v = videoRef.current
-    if (!v) return
-    const update = () => {
-      const t = v.currentTime
-      setLiveBuffer(Number.isFinite(t) ? liveBufferWindow(rangesOf(v.buffered), t) : null)
-    }
-    const events = ['progress', 'timeupdate', 'loadedmetadata', 'durationchange', 'playing', 'waiting', 'seeking', 'seeked', 'emptied']
-    events.forEach((e) => v.addEventListener(e, update))
-    const timer = setInterval(update, 1000)
-    update()
-    return () => {
-      events.forEach((e) => v.removeEventListener(e, update))
-      clearInterval(timer)
-    }
-  }, [])
 
   // Casting (lib/useCasting.js). On a Chromecast the TV plays the channel and
   // this page lets go of it (two pulls of a channel can end each other's portal
@@ -1401,10 +1379,8 @@ export default function PlayerPage() {
           className={cn('absolute bottom-0 inset-x-0 transition-opacity duration-300', showControls || status !== 'playing' ? 'opacity-100' : 'opacity-0 pointer-events-none')}
           onClick={e => e.stopPropagation()}
         >
-          {liveBuffer && (status === 'playing' || status === 'paused') && (
-            <div className="px-4 pt-2">
-              <BufferBar {...liveBuffer} />
-            </div>
+          {(status === 'playing' || status === 'paused') && (
+            <BufferBar videoRef={videoRef} className="px-4 pt-2" />
           )}
           {showGuide && activeChannel && (status === 'playing' || status === 'paused') && (
             <NowPlayingGuide channelId={activeChannel.uniqueId} />

@@ -256,11 +256,13 @@ fun VodPlayerScreen(params: PlayerParams, viewModel: VodPlayerViewModel, onBack:
                         resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                         // The default time bar already tracks the buffered
                         // position; these colours make that middle step clear
-                        // against the played and unplayed parts.
+                        // against the played and unplayed parts. The same as
+                        // PlayerBufferBar (shown once these controls hide) and
+                        // the web's seek bar: played solid, loaded translucent white.
                         findViewById<DefaultTimeBar>(androidx.media3.ui.R.id.exo_progress)?.apply {
-                            setPlayedColor(Color.White.toArgb())
-                            setBufferedColor(SwColors.PrimaryLight.copy(alpha = 0.45f).toArgb())
-                            setUnplayedColor(Color.White.copy(alpha = 0.18f).toArgb())
+                            setPlayedColor(SwColors.PrimaryLight.toArgb())
+                            setBufferedColor(Color.White.copy(alpha = 0.45f).toArgb())
+                            setUnplayedColor(Color.White.copy(alpha = 0.2f).toArgb())
                             setScrubberColor(SwColors.PrimaryLight.toArgb())
                         }
                         setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { v -> controlsVisible = v == View.VISIBLE })

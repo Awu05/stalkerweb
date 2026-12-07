@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { LIVE_AHEAD_SECS, LIVE_BEHIND_SECS, bufferFractions, liveBufferWindow, vodBufferFractions } from './bufferBar'
+import { LIVE_AHEAD_SECS, LIVE_BEHIND_SECS, bufferBarLayout, bufferFractions, liveBufferWindow, sameBufferWindow, vodBufferFractions } from './bufferBar'
 
 const r = (...pairs) => pairs.map(([a, b]) => [a, b])
 
@@ -37,5 +37,31 @@ describe('liveBufferWindow', () => {
   it('has no window without a playhead', () => {
     expect(liveBufferWindow(r([0, 30]), Number.POSITIVE_INFINITY)).toBeNull()
     expect(liveBufferWindow(r([0, 30]), -1)).toBeNull()
+  })
+})
+
+describe('bufferBarLayout', () => {
+  it('draws the buffered fractions and the playhead as percentages of the window', () => {
+    const w = liveBufferWindow(r([100, 130]), 100)   // window 95..160
+    const { bars, playhead } = bufferBarLayout(w)
+    expect(bars).toHaveLength(1)
+    expect(bars[0].left).toBeCloseTo((5 / 65) * 100)
+    expect(bars[0].width).toBeCloseTo((30 / 65) * 100)
+    expect(playhead).toBeCloseTo((5 / 65) * 100)
+  })
+  it('has nothing to draw without a window', () => {
+    expect(bufferBarLayout(null)).toBeNull()
+    expect(bufferBarLayout({ start: 5, end: 5, position: 5, segments: [] })).toBeNull()
+  })
+})
+
+describe('sameBufferWindow', () => {
+  it('tells an unchanged window from a moved one', () => {
+    const a = liveBufferWindow(r([100, 130]), 100)
+    expect(sameBufferWindow(a, liveBufferWindow(r([100, 130]), 100))).toBe(true)
+    expect(sameBufferWindow(a, liveBufferWindow(r([100, 131]), 100))).toBe(false)
+    expect(sameBufferWindow(a, liveBufferWindow(r([100, 130]), 101))).toBe(false)
+    expect(sameBufferWindow(null, null)).toBe(true)
+    expect(sameBufferWindow(a, null)).toBe(false)
   })
 })

@@ -34,3 +34,25 @@ export function liveBufferWindow(ranges, currentTime) {
     segments: bufferFractions(ranges, start, end),
   }
 }
+
+/**
+ * Where a live window's parts go on the bar, in percent: `bars` for the
+ * buffered segments (already fractions of the window) and `playhead` for
+ * `position` (in seconds). Nothing to draw → null.
+ */
+export function bufferBarLayout(w) {
+  if (!w || !(w.end > w.start)) return null
+  return {
+    bars: w.segments.map(([a, b]) => ({ left: a * 100, width: Math.max(0, b - a) * 100 })),
+    playhead: Number.isFinite(w.position) ? ((w.position - w.start) / (w.end - w.start)) * 100 : null,
+  }
+}
+
+/** Whether two live windows draw the same bar (so a re-render can be skipped). */
+export function sameBufferWindow(a, b) {
+  if (a === b) return true
+  if (!a || !b) return false
+  return a.start === b.start && a.end === b.end && a.position === b.position
+    && a.segments.length === b.segments.length
+    && a.segments.every(([x, y], i) => x === b.segments[i][0] && y === b.segments[i][1])
+}
