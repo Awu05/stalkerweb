@@ -29,29 +29,12 @@ import com.stalkerweb.android.data.api.toApiError
 import com.stalkerweb.android.data.repo.ServerRepository
 import com.stalkerweb.android.ui.utils.rememberIsTV
 import kotlinx.coroutines.launch
-import java.net.URI
-
-private data class ServerAddress(val host: String, val port: String)
-
-private fun parseUrl(raw: String): ServerAddress {
-    // Blank config → empty port (not a forced 3000). A pre-filled port silently
-    // breaks reverse-proxied FQDNs like https://iptv.example.com, where the port
-    // is implied (443). The Port field's placeholder still hints "3000".
-    if (raw.isBlank()) return ServerAddress("http://", "")
-    return runCatching {
-        val uri = URI(raw)
-        val scheme = uri.scheme ?: "http"
-        val host   = uri.host   ?: ""
-        val port   = if (uri.port > 0) uri.port.toString() else ""
-        ServerAddress("$scheme://$host", port)
-    }.getOrElse { ServerAddress(raw, "") }
-}
 
 // The server's own words where it gave them — "Wrong access key — 2 tries
 // left…", "try again in 30 minutes" — and a plain hint when nothing answered.
 // 403: a playback-only key (the Xtream password) was entered.
 private fun connectError(e: Throwable): String = when (val err = e.toApiError()) {
-    is ApiError.Unreachable -> "Can't reach the server — check the address and port."
+    is ApiError.Unreachable -> "Can't reach the server — check the address."
     else -> err.message ?: "Couldn't connect."
 }
 
@@ -62,9 +45,7 @@ fun SetupScreen(
     startMessage: String? = null,
     onBack: (() -> Unit)? = null,
 ) {
-    val initial = remember { parseUrl(server.getServerUrl() ?: "") }
-    var host    by remember { mutableStateOf(initial.host) }
-    var port    by remember { mutableStateOf(initial.port) }
+    var host    by remember { mutableStateOf(server.getServerUrl()?.takeIf { it.isNotBlank() } ?: "http://") }
     // Only needed when the server sets ACCESS_KEY; sent as a header, never in links.
     var accessKey by remember { mutableStateOf(server.getAccessKey() ?: "") }
     var keyShown by remember { mutableStateOf(false) }
@@ -81,22 +62,10 @@ fun SetupScreen(
     }
 
     fun tryConnect() {
-        var h = host.trim().trimEnd('/')
-        val p = port.trim()
-        if (h.isBlank()) return
-        // Default to http:// when no scheme is given so a bare host still yields a
-        // valid base URL (https FQDNs are entered with their scheme).
-        if (!h.contains("://")) h = "http://$h"
-        // If the address already carries an explicit port, use it as-is and ignore
-        // the Port field. Otherwise append the Port field only when one is given; a
-        // blank port lets the scheme default apply (80/443) — needed for reverse-
-        // proxied FQDNs like https://iptv.example.com with no port.
-        val hasExplicitPort = runCatching { URI(h).port > 0 }.getOrDefault(false)
-        val fullUrl = when {
-            hasExplicitPort -> h
-            p.isNotEmpty()  -> "$h:$p"
-            else            -> h
-        }
+        var fullUrl = host.trim().trimEnd('/')
+        if (fullUrl.isBlank()) return
+        // A bare host still yields a valid base URL; https is entered with its scheme.
+        if (!fullUrl.contains("://")) fullUrl = "http://$fullUrl"
         val key = accessKey.trim()
         error   = null
         testing = true
@@ -157,7 +126,7 @@ fun SetupScreen(
                 value = host,
                 onValueChange = { host = it; error = null },
                 label = { Text("Server address") },
-                placeholder = { Text("http://192.168.1.10") },
+                placeholder = { Text("http://192.168.1.10:3000") },
                 singleLine = true,
                 isError = error != null,
                 keyboardOptions = tvKeyboardOptions(KeyboardOptions(
@@ -166,23 +135,6 @@ fun SetupScreen(
                 )),
                 keyboardActions = KeyboardActions(onNext = { focus.moveFocus(FocusDirection.Down) }),
                 modifier = Modifier.fillMaxWidth().focusRequester(hostFocusRequester),
-            )
-
-            Spacer(Modifier.height(12.dp))
-
-            TvTextField(
-                value = port,
-                onValueChange = { port = it.filter(Char::isDigit); error = null },
-                label = { Text("Port") },
-                placeholder = { Text("3000") },
-                singleLine = true,
-                isError = error != null,
-                keyboardOptions = tvKeyboardOptions(KeyboardOptions(
-                    keyboardType = KeyboardType.Number,
-                    imeAction = ImeAction.Next,
-                )),
-                keyboardActions = KeyboardActions(onNext = { focus.moveFocus(FocusDirection.Down) }),
-                modifier = Modifier.fillMaxWidth(),
             )
 
             Spacer(Modifier.height(12.dp))
