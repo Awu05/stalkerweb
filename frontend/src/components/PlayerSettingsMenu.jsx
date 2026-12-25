@@ -3,6 +3,7 @@ import { Check, Settings } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { audioTrackLabels, audioLanguageOptions } from '@/lib/audioTracks'
 import { SKIP_MODE_CHOICES, NEXT_EPISODE_DELAY_CHOICES } from '@/lib/skipSegments'
+import { CanvasModeSwitch } from '@/components/CanvasModeMenu'
 
 // The movie & series player's settings gear: this title's audio track, the
 // viewer's preferred audio language, intro skipping, and when the next episode
@@ -79,6 +80,9 @@ export function PlayerSettingsMenu({ audio, settings, onChange, onClose }) {
 
       {heading('Play the next episode')}
       {NEXT_EPISODE_DELAY_CHOICES.map((c) => row(settings?.nextEpisodeDelay === c.secs, c.label, () => onChange({ nextEpisodeDelay: c.secs }), `n${c.secs}`, !settings))}
+
+      {heading('Car browser')}
+      <CanvasModeSwitch />
     </div>
   )
 }

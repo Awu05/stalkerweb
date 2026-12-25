@@ -15,6 +15,7 @@ export default defineConfig({
       '/api': {
         target: 'http://localhost:8983',
         changeOrigin: true,
+        ws: true,   // /api/canvas/stream
       },
       '/proxy': {
         target: 'http://localhost:8983',

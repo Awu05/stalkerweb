@@ -10,6 +10,10 @@ import {
 } from 'lucide-react'
 import { Slider } from '@/components/ui/slider'
 import { Badge } from '@/components/ui/badge'
+import CanvasModeMenu from '@/components/CanvasModeMenu'
+import { useCanvasPlayback } from '@/lib/canvasPlayback'
+import { ROW_H, useVirtualList } from '@/lib/useVirtualList'
+import CanvasLivePlayer from './CanvasLivePlayer'
 import { cn } from '@/lib/utils'
 import { useSpaceToPlay, isTypingTarget } from '@/lib/useSpaceToPlay'
 import { startPlaying } from '@/lib/startPlaying'
@@ -103,6 +107,7 @@ function Controls({
           </select>
         )}
         <StatsButton open={statsOpen} onToggle={onToggleStats} />
+        <CanvasModeMenu />
         <RecordButton channel={recordChannel} programme={recordProgramme} />
         {cast && <CastButtons cast={cast} />}
         {/* PiP button — only shown when browser supports it */}
@@ -213,40 +218,6 @@ function NowPlayingGuide({ channelId }) {
       )}
     </div>
   )
-}
-
-// ── Virtual list hook ─────────────────────────────────────────────────────
-const ROW_H = 48
-
-function useVirtualList(items, containerRef, overscan = 3) {
-  const [containerHeight, setContainerHeight] = useState(0)
-  const [scrollTop, setScrollTop] = useState(0)
-
-  useEffect(() => {
-    const el = containerRef.current
-    if (!el) return
-    const ro = new ResizeObserver(([entry]) => setContainerHeight(entry.contentRect.height))
-    ro.observe(el)
-    setContainerHeight(el.clientHeight)
-    return () => ro.disconnect()
-  }, [containerRef])
-
-  useEffect(() => {
-    const el = containerRef.current
-    if (!el) return
-    const onScroll = () => setScrollTop(el.scrollTop)
-    el.addEventListener('scroll', onScroll, { passive: true })
-    setScrollTop(el.scrollTop)
-    return () => el.removeEventListener('scroll', onScroll)
-  }, [containerRef])
-
-  const startIndex = Math.max(0, Math.floor(scrollTop / ROW_H) - overscan)
-  const endIndex   = Math.min(items.length - 1, Math.ceil((scrollTop + containerHeight) / ROW_H) + overscan)
-  return {
-    visibleItems: items.slice(startIndex, endIndex + 1),
-    totalHeight:  items.length * ROW_H,
-    offsetY:      startIndex * ROW_H,
-  }
 }
 
 // ── EPG progress bar ──────────────────────────────────────────────────────
@@ -495,7 +466,7 @@ function useNarrow() {
 const isBackKey = (e) => e.key === 'Backspace' || e.key === 'GoBack' || e.key === 'XF86Back' || e.keyCode === 461 || e.keyCode === 10009
 
 // ── Player page ───────────────────────────────────────────────────────────
-export default function PlayerPage() {
+function NormalPlayerPage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const navigate = useNavigate()
   const location = useLocation()
@@ -1439,4 +1410,10 @@ export default function PlayerPage() {
       )}
     </div>
   )
+}
+
+/** The Live TV player route: canvas playback for Tesla Drive mode, else the normal <video> player. */
+export default function PlayerPage() {
+  const [canvas] = useCanvasPlayback()
+  return canvas ? <CanvasLivePlayer /> : <NormalPlayerPage />
 }

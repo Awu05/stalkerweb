@@ -410,6 +410,7 @@ app.use('/api/recordings', require('./routes/recordings')(appState, {
 app.use('/api/channels', channelRoutes);
 app.use('/api/epg', epgRoutes);
 app.use('/api/stream', streamRoutes);
+app.use('/api/canvas', require('./routes/canvas')(appState));
 app.use('/api/settings', settingsRoutes);
 app.use('/api/logos', logosRoutes);
 app.use('/api/favorites', favoritesRoutes);
@@ -564,6 +565,14 @@ if (config.httpsPort) {
   }
 }
 
+// Canvas playback (Tesla Drive): MPEG-TS over WebSocket, decoded by JSMpeg.
+const canvasWs = require('./lib/canvasWebSocket').attachCanvasWebSocket({
+  servers: [httpServer, httpsServer].filter(Boolean),
+  app,
+  appState,
+  access,
+});
+
 // ── Graceful shutdown ──────────────────────────────────────────────────────
 function shutdown(signal) {
   log.info('server', `${signal} received — shutting down`);
@@ -571,6 +580,7 @@ function shutdown(signal) {
   watchStore.flush();      // positions from the last few seconds
   skipSegments.flush();    // shows matched in the last second
   appState.castHls?.stopAll();   // channels being cast
+  canvasWs.close();   // canvas streams: terminate sockets so their FFmpeg processes stop
   if (appState.sessionManager) {
     log.info('server', 'destroying portal session…');
     appState.sessionManager.destroy();

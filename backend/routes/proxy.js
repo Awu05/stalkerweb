@@ -20,6 +20,7 @@ const crypto = require('crypto');
 const log = require('../logger');
 const { baseUrl } = require('../lib/publicUrl');
 const { streamOf, vodKey } = require('../lib/activity');
+const { isPrivateOrLoopbackHost } = require('../lib/privateHost');
 const { isWebBrowser } = require('../lib/device');
 const { channelIdRules, hlsUrlRules } = require('../middleware/validate');
 const { readyForClient } = require('../lib/clientSession');
@@ -671,29 +672,6 @@ module.exports = function proxyModule(appState, { segmentRetryMs = SEGMENT_RETRY
     } catch {
       return false
     }
-  }
-
-  // Blocks SSRF into private/loopback/link-local networks (including the
-  // 169.254.169.254 cloud metadata address) regardless of the "trusted" flag.
-  // VodManager's stream resolution has a fallback path that can echo back a
-  // caller-supplied `cmd` query param verbatim as the resolved URL — a
-  // legitimate portal/CDN stream should never point at one of these ranges,
-  // so this check is safe to apply unconditionally without breaking real
-  // playback.
-  function isPrivateOrLoopbackHost(hostname) {
-    const h = (hostname || '').toLowerCase();
-    if (!h || h === 'localhost') return true;
-    const m = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-    if (m) {
-      const a = parseInt(m[1], 10), b = parseInt(m[2], 10);
-      if (a === 127 || a === 10 || a === 0) return true;          // loopback / 10.0.0.0/8
-      if (a === 172 && b >= 16 && b <= 31) return true;            // 172.16.0.0/12
-      if (a === 192 && b === 168) return true;                     // 192.168.0.0/16
-      if (a === 169 && b === 254) return true;                     // link-local incl. cloud metadata
-      return false;
-    }
-    // IPv6 loopback / link-local / unique-local
-    return h === '::1' || h.startsWith('fe80:') || h.startsWith('fc') || h.startsWith('fd');
   }
 
   function getHeadersForUrl(realUrl) {

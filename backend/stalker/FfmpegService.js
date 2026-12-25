@@ -149,9 +149,10 @@ async function probeCodecs(streamUrl, headers = null) {
         const direct = browserDirectPlayable({ video, audio });
         // Nothing read: why, from ffprobe itself (its last error line).
         const why = !vs && !as ? probeFailureReason(errOut) : null;
+        const duration = Number(json.format?.duration) || Number(vs?.duration) || Number(as?.duration) || null;
         const describe = describeStreams(vs, as, container) + (why ? ` — ffprobe: ${why}` : '');
         log.info(TAG, `probe: ${describe} browser-direct=${direct}`);
-        finish({ video, audio, container, describe });
+        finish({ video, audio, container, describe, duration });
       } catch {
         log.warn(TAG, 'ffprobe output parse failed — codecs unknown');
         finish(null);
@@ -268,6 +269,28 @@ function buildDownloadArgs(streamUrl, headers, outPath, probe = null) {
   return args;
 }
 
+// ── Canvas (Tesla Drive) playback ───────────────────────────────────────────
+// MPEG1 video + MP2 audio in MPEG-TS, the only pair JSMpeg decodes. The browser
+// draws it on a canvas through Web Audio, with no <video>/<audio> element for
+// Tesla's Drive-mode browser to pause. `startSec` restarts a VOD title at that
+// point; -re paces both live and VOD so the browser receives real-time frames.
+const CANVAS_VIDEO = [
+  '-map', '0:v:0?',
+  '-vf', 'scale=960:540:force_original_aspect_ratio=decrease,pad=960:540:(ow-iw)/2:(oh-ih)/2:black',
+  '-r', '25', '-c:v', 'mpeg1video', '-b:v', '2000k', '-maxrate', '2500k', '-bufsize', '4000k', '-bf', '0',
+];
+const CANVAS_AUDIO = ['-map', '0:a:0?', '-c:a', 'mp2', '-b:a', '128k', '-ar', '44100', '-ac', '2'];
+
+function canvasArgs(streamUrl, headers = null, startSec = 0) {
+  const start = Number.isFinite(Number(startSec)) && Number(startSec) > 0 ? Math.floor(Number(startSec)) : 0;
+  const seek = start > 0 ? ['-ss', String(start)] : [];
+  return [
+    '-hide_banner', '-loglevel', 'warning', '-re', ...seek, ..._inputArgs(streamUrl, headers),
+    '-i', streamUrl, ...CANVAS_VIDEO, ...CANVAS_AUDIO,
+    '-muxdelay', '0.001', '-muxpreload', '0', '-f', 'mpegts', 'pipe:1',
+  ];
+}
+
 // ── Main transcode entry point ────────────────────────────────────────────────
 // Probes the source, chooses copy vs re-encode, spawns FFmpeg, pipes to res.
 // Returns a Promise that resolves when the FFmpeg process has started (or rejects
@@ -339,4 +362,4 @@ async function transcode(streamUrl, req, res, headers = null, { onDelivery } = {
   });
 }
 
-module.exports = { isAvailable, transcode, deliveryOf, _codecPlan, probeCodecs, browserDirectPlayable, buildDownloadArgs, describeStreams, probeCacheKey, probeFailureReason, _containerFromFormat };
+module.exports = { isAvailable, transcode, deliveryOf, _codecPlan, probeCodecs, browserDirectPlayable, buildDownloadArgs, canvasArgs, describeStreams, probeCacheKey, probeFailureReason, _containerFromFormat };
