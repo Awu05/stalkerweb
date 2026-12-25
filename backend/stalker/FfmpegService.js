@@ -362,4 +362,4 @@ async function transcode(streamUrl, req, res, headers = null, { onDelivery } = {
   });
 }
 
-module.exports = { isAvailable, transcode, deliveryOf, _codecPlan, probeCodecs, browserDirectPlayable, buildDownloadArgs, canvasArgs, describeStreams, probeCacheKey, probeFailureReason, _containerFromFormat, _inputArgs };
+module.exports = { isAvailable, transcode, deliveryOf, _codecPlan, probeCodecs, browserDirectPlayable, buildDownloadArgs, canvasArgs, describeStreams, probeCacheKey, probeFailureReason, _containerFromFormat };

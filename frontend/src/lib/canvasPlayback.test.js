@@ -3,6 +3,13 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { canvasPlaybackEnabled, canvasWsUrl, setCanvasPlayback } from './canvasPlayback'
 
 describe('canvasWsUrl', () => {
+  beforeEach(() => localStorage.clear())
+
+  it('names the viewer, whom a WebSocket cannot send as a header', () => {
+    localStorage.setItem('sw:viewer', 'v1')
+    expect(new URL(canvasWsUrl({ type: 'live', id: '7' }, { href: 'http://tv/' })).searchParams.get('viewer')).toBe('v1')
+  })
+
   it('uses wss on https and keeps only the meaningful query parameters', () => {
     const url = new URL(canvasWsUrl(
       { type: 'vod', videoId: '12', cmd: '', series: 0, seasonId: 's1', episodeId: 'e3', start: 90 },

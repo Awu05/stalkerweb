@@ -1,51 +1,78 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   AlertCircle, ArrowLeft, Loader2, Maximize, Minimize, Pause, Play, RotateCcw, Volume2, VolumeX,
 } from 'lucide-react'
 import { formatTime } from '@/lib/formatTime'
-import { loadJSMpeg } from '@/lib/canvasPlayback'
+import { loadJSMpeg, socketSource } from '@/lib/canvasPlayback'
 import { Slider } from '@/components/ui/slider'
 import CanvasModeMenu from '@/components/CanvasModeMenu'
 
-const CONNECT_TIMEOUT_MS = 15_000
+const SILENCE_TIMEOUT_MS = 15_000
+const RECONNECT_MS = 5_000
+const DEFAULT_VOLUME = 80
+const VOLUME_KEY = 'sw:canvasVolume'
+// Closes that reconnecting can't fix: no access, too many streams.
+const REFUSED = new Set([1008, 1013])
+
+function savedVolume() {
+  try {
+    const raw = localStorage.getItem(VOLUME_KEY)
+    const v = raw === null ? NaN : Number(raw)
+    return Number.isFinite(v) ? Math.max(0, Math.min(100, v)) : DEFAULT_VOLUME
+  } catch { return DEFAULT_VOLUME }
+}
+
+/**
+ * While the browser holds audio back (until the first tap), JSMpeg would queue
+ * it all and play it late. Marked locked, it drops the sound and keeps time.
+ */
+function dropAudioWhileSuspended(out) {
+  if (!out) return
+  const sync = () => {
+    const running = out.context.state === 'running'
+    if (running && !out.unlocked) out.resetEnqueuedTime()
+    out.unlocked = running
+  }
+  out.context.onstatechange = sync
+  sync()
+}
 
 /**
  * Plays a /api/canvas/stream WebSocket through JSMpeg on a canvas, with
  * WebAudio sound — no <video> or <audio> element, so Tesla's Drive-mode browser
- * has nothing to pause. Used for both Live TV and VOD; VOD seeks by restarting
- * the stream at the chosen second.
+ * has nothing to pause. Used for both Live TV and VOD.
+ *
+ * The server sends in real time and can't be paused, so each `run` is one
+ * stream from one position: pausing ends it, and playing, seeking and retrying
+ * start another. `startAt` is only where the first one starts.
  */
 export default function CanvasPlayer({
   wsUrl, isLive = false, startAt = 0, duration = 0, title = '',
-  onBack, onSeek, onTime, onPause, headerExtra, settings,
+  onBack, onSeek, onTime, onPause, headerExtra, children,
 }) {
   const containerRef = useRef(null)
   const canvasRef = useRef(null)
   const playerRef = useRef(null)
-  const onTimeRef = useRef(onTime)
-  const onPauseRef = useRef(onPause)
-  useEffect(() => { onTimeRef.current = onTime; onPauseRef.current = onPause })
+  const haltRef = useRef(null)
+  const timeRef = useRef(startAt)
+  const playedUrlRef = useRef(null)   // the last wsUrl that sent anything
 
-  const [volume, setVolume] = useState(() => {
-    try { const v = Number(localStorage.getItem('sw:canvasVolume')); return Number.isFinite(v) ? Math.max(0, Math.min(100, v)) : 80 } catch { return 80 }
-  })
+  const [volume, setVolume] = useState(savedVolume)
   const [muted, setMuted] = useState(false)
-  const volumeRef = useRef(volume)
-  const mutedRef = useRef(muted)
-  useEffect(() => { volumeRef.current = volume; mutedRef.current = muted }, [volume, muted])
-  useEffect(() => {
-    const p = playerRef.current
-    if (p) p.volume = muted ? 0 : volume / 100
-    try { localStorage.setItem('sw:canvasVolume', String(volume)) } catch { /* storage blocked */ }
-  }, [volume, muted])
-
   const [status, setStatus] = useState('connecting')   // connecting | playing | paused | ended | error
   const [error, setError] = useState('')
-  const [playing, setPlaying] = useState(false)
+  const [run, setRun] = useState({ from: startAt })
   const [time, setTime] = useState(startAt)
   const [scrub, setScrub] = useState(null)
-  const [retry, setRetry] = useState(0)
   const [isFullscreen, setIsFullscreen] = useState(false)
+
+  const latest = useRef({})
+  useEffect(() => { latest.current = { onTime, onPause, duration, gain: muted ? 0 : volume / 100 } })
+
+  useEffect(() => {
+    if (playerRef.current) playerRef.current.volume = muted ? 0 : volume / 100
+    try { localStorage.setItem(VOLUME_KEY, String(volume)) } catch { /* storage blocked */ }
+  }, [volume, muted])
 
   useEffect(() => {
     const onFs = () => setIsFullscreen(document.fullscreenElement === containerRef.current)
@@ -54,137 +81,134 @@ export default function CanvasPlayer({
   }, [])
 
   useEffect(() => {
-    let cancelled = false
+    let over = false
+    let started = false
     let player = null
-    let timeout = null
-    let socket = null
-    let ended = false
+    let silence = null
+    let reconnect = null
+
+    const tick = () => {
+      if (!started || isLive) return
+      const { duration: total, onTime: report } = latest.current
+      const at = run.from + Math.max(0, player.currentTime)
+      timeRef.current = total > 0 ? Math.min(total, at) : at
+      setTime(timeRef.current)
+      report?.(timeRef.current)
+    }
+    const ticker = setInterval(tick, 500)
+
+    // Ends this run, leaving its last frame on the canvas.
+    const halt = () => {
+      if (over) return
+      tick()
+      over = true
+      clearInterval(ticker)
+      clearTimeout(silence)
+      if (player) { player.pause(); player.source.destroy() }
+    }
+    const fail = (message) => { setError(message); setStatus('error') }
+
+    const lost = (code, reason) => {
+      if (over) return
+      halt()
+      if (isLive) {
+        // One that was playing comes back by itself; a lost connection may take several tries.
+        const wasPlaying = started || (code === 1006 && playedUrlRef.current === wsUrl)
+        if (wasPlaying && !REFUSED.has(code)) {
+          setStatus('connecting')
+          reconnect = setTimeout(() => setRun({ from: 0 }), RECONNECT_MS)
+        } else fail(reason || 'Could not start the canvas stream.')
+      } else if (code === 1000 && started) {
+        setStatus('ended')
+        latest.current.onPause?.()
+      } else {
+        fail(`The canvas stream stopped${reason ? `: ${reason}` : ''}. Tap Retry to reconnect.`)
+        latest.current.onPause?.()
+      }
+    }
+
+    const awaitData = () => {
+      clearTimeout(silence)
+      silence = setTimeout(() => {
+        if (started) return lost(1006, 'no data from the server')
+        halt()
+        fail('The canvas stream did not start. The server or the source is not answering.')
+      }, SILENCE_TIMEOUT_MS)
+    }
+
+    const onData = () => {
+      if (over) return
+      awaitData()
+      if (started) return
+      started = true
+      playedUrlRef.current = wsUrl
+      setStatus('playing')
+    }
 
     setStatus('connecting')
     setError('')
-    setPlaying(false)
-    setTime(startAt)
     setScrub(null)
+    timeRef.current = run.from
+    setTime(run.from)
+    awaitData()
 
     loadJSMpeg().then((JSMpeg) => {
-      if (cancelled) return
+      if (over) return
       const url = new URL(wsUrl)
-      if (!isLive && startAt > 0) url.searchParams.set('start', String(Math.floor(startAt)))
+      if (run.from >= 1) url.searchParams.set('start', String(Math.floor(run.from)))
       player = new JSMpeg.Player(url.toString(), {
+        source: socketSource({ onData, onClose: lost }),
         canvas: canvasRef.current,
         audio: true,
         loop: false,
         pauseWhenHidden: false,
-        reconnectInterval: isLive ? 5 : 0,
         maxAudioLag: 1,
         videoBufferSize: 1024 * 1024,
         audioBufferSize: 256 * 1024,
-        onPlay: () => { if (!cancelled) { setPlaying(true); setStatus('playing') } },
-        onPause: () => {
-          if (cancelled) return
-          setPlaying(false)
-          if (!ended) { setStatus('paused'); onPauseRef.current?.() }
-        },
-        onSourceEstablished: () => { if (!cancelled) clearTimeout(timeout) },
-        onVideoDecode: () => {
-          if (cancelled) return
-          clearTimeout(timeout)
-          setStatus((s) => (s === 'ended' ? s : 'playing'))
-        },
       })
       playerRef.current = player
-      player.volume = mutedRef.current ? 0 : volumeRef.current / 100
-
-      socket = player.source?.socket
-      if (socket) {
-        socket.addEventListener('open', () => { if (!cancelled) clearTimeout(timeout) })
-        socket.addEventListener('close', (ev) => {
-          if (cancelled) return
-          if (isLive) {
-            setPlaying(false)
-            if (ev.code === 1008 || ev.code === 1011 || ev.code === 1013) {
-              setError(ev.reason || 'Could not start the canvas stream.')
-              setStatus('error')
-            } else {
-              setStatus('connecting')
-            }
-            return
-          }
-          if (ev.code === 1000 || ev.code === 1005) {
-            ended = true
-            setPlaying(false)
-            setStatus('ended')
-            onPauseRef.current?.()
-          } else {
-            setPlaying(false)
-            setError(`The canvas stream stopped${ev.reason ? `: ${ev.reason}` : ''}. Tap Retry to reconnect.`)
-            setStatus('error')
-          }
-        })
-      }
-
-      timeout = setTimeout(() => {
-        if (!cancelled && !ended) {
-          setError('The canvas stream did not start. Check that FFmpeg is installed on the server.')
-          setStatus('error')
-        }
-      }, CONNECT_TIMEOUT_MS)
+      player.volume = latest.current.gain
+      dropAudioWhileSuspended(player.audioOut)
     }).catch((e) => {
-      if (!cancelled) { setError(e.message || 'Could not load the canvas player.'); setStatus('error') }
+      if (over) return
+      halt()
+      fail(e.message || 'Could not load the canvas player.')
     })
 
+    haltRef.current = halt
     return () => {
-      cancelled = true
-      clearTimeout(timeout)
-      try { player?.destroy() } catch { /* already gone */ }
-      if (playerRef.current === player) playerRef.current = null
+      halt()
+      clearTimeout(reconnect)
+      playerRef.current = null
+      if (player?.audioOut) player.audioOut.context.onstatechange = null
+      player?.destroy()
     }
-  }, [wsUrl, isLive, startAt, retry])
+  }, [wsUrl, isLive, run])
 
-  // VOD progress: the stream starts at 0 from `startAt`, so add it back.
-  useEffect(() => {
-    if (isLive) return
-    const id = setInterval(() => {
-      const p = playerRef.current
-      if (!p) return
-      const t = Number(p.currentTime)
-      if (!Number.isFinite(t)) return
-      const abs = Math.max(0, startAt + Math.max(0, t))
-      const at = duration > 0 ? Math.min(duration, abs) : abs
-      setTime(at)
-      onTimeRef.current?.(at, duration)
-    }, 500)
-    return () => clearInterval(id)
-  }, [isLive, startAt, duration])
+  function unlockAudio() {
+    const context = playerRef.current?.audioOut?.context
+    if (context?.state === 'suspended') context.resume().catch(() => {})
+  }
 
-  const unlockAudio = useCallback(() => {
-    const p = playerRef.current
-    const out = p?.audioOut
-    if (!out) return
-    try {
-      if (out.context?.state === 'suspended') out.context.resume().catch(() => {})
-      if (!out.unlocked) out.unlock(() => {})
-    } catch { /* no audio */ }
-  }, [])
+  const playFrom = (at) => setRun({ from: isLive ? 0 : at })
 
   function togglePlay() {
-    const p = playerRef.current
-    if (!p) return
-    unlockAudio()
-    if (p.paused) p.play()
-    else p.pause()
+    if (status === 'paused') return playFrom(timeRef.current)
+    haltRef.current()
+    setStatus('paused')
+    onPause?.()
   }
 
-  function seekTo(sec) {
-    const at = Math.max(0, duration > 0 ? Math.min(duration, sec) : sec)
+  function seekTo(at) {
     setScrub(null)
-    if (onSeek) onSeek(at)
-    else setRetry((n) => n + 1)
+    onSeek?.(at)
+    playFrom(at)
   }
 
-  function replay() {
-    if (onSeek && startAt !== 0) onSeek(0)
-    else setRetry((n) => n + 1)
+  function toggleMute() {
+    if (!muted && volume > 0) return setMuted(true)
+    setMuted(false)
+    if (volume === 0) setVolume(DEFAULT_VOLUME)
   }
 
   function toggleFullscreen() {
@@ -193,6 +217,7 @@ export default function CanvasPlayer({
   }
 
   const shownTime = scrub != null ? scrub : time
+  const playing = status === 'playing'
   const waiting = status === 'connecting' || status === 'error' || status === 'ended'
 
   return (
@@ -221,7 +246,7 @@ export default function CanvasPlayer({
           {isLive && <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--color-live)]">Live</p>}
         </div>
         {headerExtra}
-        {settings ?? <CanvasModeMenu iconSize={18} menuClassName="top-full bottom-auto mt-2" />}
+        <CanvasModeMenu iconSize={18} menuClassName="top-full bottom-auto mt-2" />
       </div>
 
       {waiting && (
@@ -238,7 +263,7 @@ export default function CanvasPlayer({
               <p className="text-xs text-white/80 max-w-sm">{error}</p>
               <button
                 type="button"
-                onClick={() => setRetry((n) => n + 1)}
+                onClick={() => playFrom(timeRef.current)}
                 className="px-3 py-1.5 rounded-[var(--radius-sm)] bg-white/15 hover:bg-white/25 text-xs text-white"
               >
                 Retry
@@ -250,7 +275,7 @@ export default function CanvasPlayer({
               <p className="text-xs text-white/80">Finished.</p>
               <button
                 type="button"
-                onClick={replay}
+                onClick={() => seekTo(0)}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-sm)] bg-white/15 hover:bg-white/25 text-xs text-white"
               >
                 <RotateCcw size={13} /> Play again
@@ -292,7 +317,7 @@ export default function CanvasPlayer({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => setMuted((m) => !m)}
+              onClick={toggleMute}
               aria-label={muted || volume === 0 ? 'Unmute' : 'Mute'}
               title={muted || volume === 0 ? 'Unmute' : 'Mute'}
               className="p-1 text-white/90 hover:text-white transition-colors"
@@ -320,6 +345,9 @@ export default function CanvasPlayer({
           </button>
         </div>
       </div>
+
+      {/* Inside the container, so it also shows in fullscreen */}
+      {children}
     </div>
   )
 }

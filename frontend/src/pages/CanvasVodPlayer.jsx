@@ -5,7 +5,7 @@ import CanvasPlayer from '@/components/CanvasPlayer'
 import CanvasModeMenu from '@/components/CanvasModeMenu'
 import { canvasWsUrl, fetchCanvasInfo } from '@/lib/canvasPlayback'
 import {
-  makeVodKey, getVodProgress, saveVodProgress, VOD_RESUME_MIN_SECS, VOD_DONE_FRACTION,
+  loadWatch, makeVodKey, getVodProgress, saveVodProgress, VOD_RESUME_MIN_SECS, VOD_DONE_FRACTION,
 } from '@/lib/vodProgress'
 import { episodeLabel } from '@/lib/seriesProgress'
 
@@ -13,6 +13,7 @@ import { episodeLabel } from '@/lib/seriesProgress'
  * The VOD player in canvas mode (Tesla Drive): the same title/episode link as
  * VodPlayerPage, played through /api/canvas/stream and JSMpeg instead of a
  * <video> element. A simplified player: play/pause, seek, volume and back.
+ * Mounted anew for each title (VodPlayerPage's key).
  */
 export default function CanvasVodPlayer() {
   const [searchParams] = useSearchParams()
@@ -38,7 +39,7 @@ export default function CanvasVodPlayer() {
   const infoParams = useMemo(() => ({
     type: 'vod', videoId, cmd, series: seriesNo, seasonId, episodeId,
   }), [videoId, cmd, seriesNo, seasonId, episodeId])
-  const wsUrl = useMemo(() => canvasWsUrl(infoParams), [infoParams])
+  const wsUrl = useMemo(() => canvasWsUrl({ ...infoParams, title }), [infoParams, title])
   const progressKey = useMemo(() => makeVodKey({ videoId, seasonId, episodeId }), [videoId, seasonId, episodeId])
 
   const screenshotUrl = useMemo(() => {
@@ -49,72 +50,54 @@ export default function CanvasVodPlayer() {
   const meta = useMemo(() => ({
     key: progressKey, title, episodeTitle, screenshotUrl, params: searchParams.toString(),
   }), [progressKey, title, episodeTitle, screenshotUrl, searchParams])
-  const metaRef = useRef(meta)
-  useEffect(() => { metaRef.current = meta }, [meta])
-
   const [duration, setDuration] = useState(0)
   const [startAt, setStartAt] = useState(null)
-  const [error, setError] = useState('')
-  const durationRef = useRef(0)
-  useEffect(() => { durationRef.current = duration }, [duration])
 
-  const progressRef = useRef({ position: 0, duration: 0 })
+  // Saves the position if it moved since the last save. One paused or stopped
+  // doesn't, so it can't overwrite where another device has got to.
+  const positionRef = useRef(0)
+  const savedRef = useRef(0)
   const persist = useCallback(() => {
-    const { position, duration: dur } = progressRef.current
-    if (dur > 0 && position > 0) saveVodProgress({ ...metaRef.current, position, duration: dur })
-  }, [])
-  const onTime = useCallback((position, dur) => {
-    progressRef.current = { position, duration: dur || durationRef.current }
-  }, [])
+    if (!(duration > 0) || positionRef.current === savedRef.current) return
+    savedRef.current = positionRef.current
+    saveVodProgress({ ...meta, position: positionRef.current, duration })
+  }, [duration, meta])
+  const onTime = useCallback((position) => { positionRef.current = position }, [])
 
-  // Save every few seconds while playing, and once more when leaving the player.
+  // Every few seconds while playing, and once more when leaving the player.
   useEffect(() => {
     const id = setInterval(persist, 5_000)
     return () => { clearInterval(id); persist() }
   }, [persist])
 
   useEffect(() => {
-    if (!videoId) { setError('No video ID provided.'); return }
+    if (!videoId) return
     let cancelled = false
-    persist()
-    setError('')
-    setStartAt(null)
-    setDuration(0)
-    progressRef.current = { position: 0, duration: 0 }
-    fetchCanvasInfo(infoParams)
-      .then((r) => {
-        if (cancelled) return
-        const dur = Number(r.duration) || (durationMin > 0 ? durationMin * 60 : 0)
-        const saved = getVodProgress(progressKey)
-        const start = saved && dur > 0 && saved.position >= VOD_RESUME_MIN_SECS && saved.position < dur * VOD_DONE_FRACTION
-          ? saved.position : 0
-        setDuration(dur)
-        setStartAt(start)
-        progressRef.current = { position: start, duration: dur }
-      })
-      .catch(() => {
-        if (cancelled) return
-        // The stream may still start even if ffprobe couldn't measure it.
-        const dur = durationMin > 0 ? durationMin * 60 : 0
-        setDuration(dur)
-        setStartAt(0)
-        progressRef.current = { position: 0, duration: dur }
-      })
+    // The stream may still start even if ffprobe couldn't measure it.
+    Promise.all([fetchCanvasInfo(infoParams).catch(() => null), loadWatch()]).then(([info]) => {
+      if (cancelled) return
+      const saved = getVodProgress(progressKey)
+      const dur = Number(info?.duration) || durationMin * 60 || saved?.duration || 0
+      const start = saved && saved.position >= VOD_RESUME_MIN_SECS && saved.position < dur * VOD_DONE_FRACTION
+        ? saved.position : 0
+      positionRef.current = savedRef.current = start
+      setDuration(dur)
+      setStartAt(start)
+    })
     return () => { cancelled = true }
-  }, [infoParams, videoId, progressKey, durationMin, persist])
+  }, [infoParams, videoId, progressKey, durationMin])
 
   const handleSeek = useCallback((sec) => {
+    positionRef.current = sec
     persist()
-    progressRef.current = { ...progressRef.current, position: sec }
-    setStartAt(sec)
   }, [persist])
 
-  if (error) {
+  if (!videoId) {
     return (
       <div className="relative flex h-[calc(100dvh-3.5rem)] lg:h-dvh flex-col items-center justify-center gap-3 bg-black px-6 text-center text-white/80">
         <div className="absolute top-2 right-2 z-30"><CanvasModeMenu menuClassName="top-full bottom-auto mt-2" /></div>
         <AlertCircle size={32} className="text-[var(--color-live)]" />
-        <p className="text-sm">{error}</p>
+        <p className="text-sm">No video ID provided.</p>
         <button type="button" onClick={goBack} className="flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-sm)] bg-white/15 hover:bg-white/25 text-xs text-white">
           <ArrowLeft size={14} /> Go back
         </button>
@@ -139,7 +122,6 @@ export default function CanvasVodPlayer() {
     <div className="relative flex h-[calc(100dvh-3.5rem)] lg:h-dvh bg-black">
       <CanvasPlayer
         wsUrl={wsUrl}
-        isLive={false}
         startAt={startAt}
         duration={duration}
         title={displayTitle}

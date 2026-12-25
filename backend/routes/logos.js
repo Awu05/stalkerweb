@@ -10,24 +10,7 @@
 
 const express = require('express');
 const sessionMiddleware = require('../middleware/session');
-
-// Blocks SSRF into private/loopback/link-local networks (including the
-// 169.254.169.254 cloud metadata address). A real channel/override logo is
-// always a public image URL, so this can't break legitimate use.
-function isPrivateOrLoopbackHost(hostname) {
-  const h = (hostname || '').toLowerCase();
-  if (!h || h === 'localhost') return true;
-  const m = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-  if (m) {
-    const a = parseInt(m[1], 10), b = parseInt(m[2], 10);
-    if (a === 127 || a === 10 || a === 0) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 169 && b === 254) return true;
-    return false;
-  }
-  return h === '::1' || h.startsWith('fe80:') || h.startsWith('fc') || h.startsWith('fd');
-}
+const { isPrivateOrLoopbackHost } = require('../lib/privateHost');
 
 module.exports = function logosModule(logoManager, appState) {
   const router = express.Router();
@@ -61,6 +44,7 @@ module.exports = function logosModule(logoManager, appState) {
     try {
       let hostname;
       try { hostname = new URL(url).hostname; } catch { return res.status(400).send('invalid url'); }
+      // A real logo is always a public image URL.
       if (isPrivateOrLoopbackHost(hostname)) {
         return res.status(403).send('Forbidden');
       }

@@ -10,13 +10,21 @@
 const express = require('express');
 const sessionMiddleware = require('../middleware/session');
 const FfmpegService = require('../stalker/FfmpegService');
+const { vodKey } = require('../lib/activity');
+const { isPrivateOrLoopbackHost } = require('../lib/privateHost');
 const log = require('../logger');
 const TAG = 'canvas';
+
+function headersFor(manager, url) {
+  try { return manager.client?.streamHeadersFor?.(url) || {}; } catch { return {}; }
+}
 
 /**
  * Resolve what a canvas WebSocket or info request should play, from query
  * parameters shaped like the player URLs: type=live&id=… or type=vod&videoId=…
- * Returns { url, headers, live, title }. Throws { status, message } on error.
+ * Returns { url, headers, live, title, activityId, fallback }: activityId is
+ * the title's id in Settings → Activity, fallback a second { url, headers } to
+ * try, or null. Throws { status, message } on error.
  */
 async function resolveCanvasTarget(appState, params) {
   const type = String(params.type || '');
@@ -33,10 +41,16 @@ async function resolveCanvasTarget(appState, params) {
     }
     const url = resolved?.url;
     if (!url) throw Object.assign(new Error('Could not resolve stream URL'), { status: 502 });
-    let headers = {};
-    try { headers = appState.channelManager.client?.streamHeadersFor?.(url) || {}; } catch { /* use none */ }
+    // Some portals' create_link answers with a broken link while the channel's
+    // own works (see /proxy/stream).
+    const rawUrl = appState.channelManager.getRawStreamUrl?.(channel);
+    const fallback = rawUrl && /^https?:\/\//i.test(rawUrl) && rawUrl !== url
+      ? { url: rawUrl, headers: headersFor(appState.channelManager, rawUrl) } : null;
     appState.touchActivity?.();
-    return { url, headers, live: true, title: channel.name || '', channelId: rawId };
+    return {
+      url, headers: headersFor(appState.channelManager, url), fallback,
+      live: true, title: channel.name || '', channelId: rawId, activityId: String(channel.uniqueId ?? rawId),
+    };
   }
 
   if (type === 'vod') {
@@ -52,10 +66,18 @@ async function resolveCanvasTarget(appState, params) {
       throw Object.assign(new Error(e.message || 'Stream resolution failed'), { status: 502 });
     }
     if (!url) throw Object.assign(new Error('Could not resolve stream URL'), { status: 502 });
-    let headers = {};
-    try { headers = appState.vodManager.client?.streamHeadersFor?.(url) || {}; } catch { /* use none */ }
+    // The resolution can hand back the caller's own `cmd` as the link.
+    let host;
+    try { host = new URL(url).hostname; } catch { throw Object.assign(new Error('Invalid stream URL'), { status: 502 }); }
+    if (isPrivateOrLoopbackHost(host)) {
+      log.warn(TAG, `blocked a VOD link to a private address: ${host}`);
+      throw Object.assign(new Error('Forbidden'), { status: 403 });
+    }
     appState.touchActivity?.();
-    return { url, headers, live: false, title: String(params.title || '') };
+    return {
+      url, headers: headersFor(appState.vodManager, url), fallback: null,
+      live: false, title: String(params.title || ''), activityId: vodKey(params),
+    };
   }
 
   throw Object.assign(new Error('Unknown canvas stream type'), { status: 400 });

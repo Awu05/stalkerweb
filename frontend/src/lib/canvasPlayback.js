@@ -38,11 +38,11 @@ export function useCanvasPlayback() {
   return [on, set]
 }
 
-/** The absolute ws:// or wss:// URL for a canvas stream, with only meaningful params. */
+/** The absolute ws:// or wss:// URL for this viewer's canvas stream, with only meaningful params. */
 export function canvasWsUrl(params, loc = window.location) {
   const url = new URL('/api/canvas/stream', loc.href)
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
-  for (const [k, v] of Object.entries(params)) {
+  for (const [k, v] of Object.entries({ ...params, viewer: getViewerId() })) {
     if (v === undefined || v === null || v === '' || v === 0 || v === '0') continue
     url.searchParams.set(k, String(v))
   }
@@ -65,20 +65,62 @@ export async function fetchCanvasInfo(params) {
   return body
 }
 
+/**
+ * A JSMpeg `source` class for one WebSocket. Unlike JSMpeg's own it reports
+ * every close and never reconnects by itself: the player decides that.
+ */
+export function socketSource({ onData, onClose }) {
+  return class {
+    streaming = true
+    established = false
+    completed = false
+    progress = 0
+
+    constructor(url) { this.url = url }
+    connect(destination) { this.destination = destination }
+    start() {
+      this.socket = new WebSocket(this.url)
+      this.socket.binaryType = 'arraybuffer'
+      this.socket.onmessage = (ev) => {
+        this.established = true
+        this.destination.write(ev.data)
+        onData()
+      }
+      this.socket.onclose = (ev) => onClose(ev.code, ev.reason)
+    }
+    resume() {}
+    destroy() {
+      if (!this.socket) return
+      this.socket.onmessage = this.socket.onclose = null
+      this.socket.close()
+    }
+  }
+}
+
+/**
+ * Compiles JSMpeg's decoder up front. A player made before it's ready opens
+ * its socket later on its own, even if it was destroyed meanwhile.
+ */
+function wasmReady(JSMpeg) {
+  if (!JSMpeg.WASMModule.IsSupported()) return JSMpeg
+  const module = JSMpeg.WASMModule.GetModule()
+  if (module.ready) return JSMpeg
+  return new Promise((resolve) => {
+    module.loadFromBuffer(JSMpeg.Base64ToArrayBuffer(JSMpeg.WASM_BINARY_INLINED), () => resolve(JSMpeg))
+  })
+}
+
 let scriptPromise = null
 
 /** Loads the vendored JSMpeg decoder on first use. */
 export function loadJSMpeg() {
-  if (typeof window !== 'undefined' && window.JSMpeg) return Promise.resolve(window.JSMpeg)
-  if (!scriptPromise) {
-    scriptPromise = new Promise((resolve, reject) => {
-      const script = document.createElement('script')
-      script.src = JSMPEG_URL
-      script.async = true
-      script.onload = () => (window.JSMpeg ? resolve(window.JSMpeg) : reject(new Error('JSMpeg did not load')))
-      script.onerror = () => reject(new Error('JSMpeg did not load'))
-      document.head.appendChild(script)
-    }).catch((e) => { scriptPromise = null; throw e })
-  }
-  return scriptPromise
+  scriptPromise ??= window.JSMpeg ? Promise.resolve(window.JSMpeg) : new Promise((resolve, reject) => {
+    const script = document.createElement('script')
+    script.src = JSMPEG_URL
+    script.async = true
+    script.onload = () => (window.JSMpeg ? resolve(window.JSMpeg) : reject(new Error('JSMpeg did not load')))
+    script.onerror = () => reject(new Error('JSMpeg did not load'))
+    document.head.appendChild(script)
+  }).catch((e) => { scriptPromise = null; throw e })
+  return scriptPromise.then(wasmReady)
 }

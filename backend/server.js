@@ -568,6 +568,7 @@ if (config.httpsPort) {
 // Canvas playback (Tesla Drive): MPEG-TS over WebSocket, decoded by JSMpeg.
 const canvasWs = require('./lib/canvasWebSocket').attachCanvasWebSocket({
   servers: [httpServer, httpsServer].filter(Boolean),
+  app,
   appState,
   access,
 });

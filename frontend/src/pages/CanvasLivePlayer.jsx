@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { List, Search, X } from 'lucide-react'
 import CanvasPlayer from '@/components/CanvasPlayer'
@@ -8,6 +8,7 @@ import { getCachedChannelData, subscribeChannelUpdates } from '@/lib/channelCach
 import { useApp } from '@/lib/appContext'
 import { isAdult } from '@/lib/adultFilter'
 import { isLanguageDisabled } from '@/lib/languages'
+import { ROW_H, useVirtualList } from '@/lib/useVirtualList'
 import { cn } from '@/lib/utils'
 
 function ChannelPicker({ channels, activeId, query, onQuery, onPick, onClose, inline = false }) {
@@ -16,6 +17,8 @@ function ChannelPicker({ channels, activeId, query, onQuery, onPick, onClose, in
     () => (q ? channels.filter((ch) => (ch.name || '').toLowerCase().includes(q)) : channels),
     [channels, q],
   )
+  const scrollRef = useRef(null)
+  const { visibleItems, totalHeight, offsetY } = useVirtualList(shown, scrollRef)
   const body = (
     <div className={cn(
       'flex flex-col bg-[var(--color-surface)] border-[var(--color-border)]',
@@ -40,25 +43,30 @@ function ChannelPicker({ channels, activeId, query, onQuery, onPick, onClose, in
           className="w-full rounded-[var(--radius-sm)] bg-[var(--color-surface-2)] border border-[var(--color-border)] pl-7 pr-2 py-1.5 text-xs text-[var(--color-text)] placeholder:text-[var(--color-muted)] outline-none focus:border-[var(--color-primary-light)]"
         />
       </div>
-      <div className="flex-1 overflow-y-auto p-1">
+      <div ref={scrollRef} className="flex-1 overflow-y-auto [overflow-anchor:none]">
         {shown.length === 0 && <p className="p-3 text-xs text-[var(--color-muted)]">No channels match.</p>}
-        {shown.map((ch) => {
-          const active = String(ch.uniqueId) === String(activeId)
-          return (
-            <button
-              key={ch.uniqueId}
-              type="button"
-              onClick={() => onPick(ch)}
-              className={cn(
-                'w-full flex items-center gap-2 px-3 py-2 rounded-[var(--radius-sm)] text-left text-xs transition-colors',
-                active ? 'bg-[var(--color-primary)]/15 text-[var(--color-primary-light)] font-medium' : 'text-[var(--color-text)] hover:bg-[var(--color-surface-2)]',
-              )}
-            >
-              <span className="min-w-0 flex-1 truncate">{ch.name}</span>
-              {active && <span className="text-[10px] uppercase tracking-wide text-[var(--color-muted)]">Playing</span>}
-            </button>
-          )
-        })}
+        <div style={{ height: totalHeight }}>
+          <div className="px-1" style={{ transform: `translateY(${offsetY}px)` }}>
+            {visibleItems.map((ch) => {
+              const active = String(ch.uniqueId) === String(activeId)
+              return (
+                <button
+                  key={ch.uniqueId}
+                  type="button"
+                  onClick={() => onPick(ch)}
+                  style={{ height: ROW_H }}
+                  className={cn(
+                    'w-full flex items-center gap-2 px-3 rounded-[var(--radius-sm)] text-left text-xs transition-colors',
+                    active ? 'bg-[var(--color-primary)]/15 text-[var(--color-primary-light)] font-medium' : 'text-[var(--color-text)] hover:bg-[var(--color-surface-2)]',
+                  )}
+                >
+                  <span className="min-w-0 flex-1 truncate">{ch.name}</span>
+                  {active && <span className="text-[10px] uppercase tracking-wide text-[var(--color-muted)]">Playing</span>}
+                </button>
+              )
+            })}
+          </div>
+        </div>
       </div>
     </div>
   )
@@ -141,11 +149,8 @@ export default function CanvasLivePlayer() {
   return (
     <div className="relative flex h-[calc(100dvh-3.5rem)] lg:h-dvh bg-black">
       <CanvasPlayer
-        key={channelId}
         wsUrl={wsUrl}
         isLive
-        startAt={0}
-        duration={0}
         title={title}
         onBack={goBack}
         headerExtra={(
@@ -159,17 +164,18 @@ export default function CanvasLivePlayer() {
             <List size={16} /> Channels
           </button>
         )}
-      />
-      {pickerOpen && (
-        <ChannelPicker
-          channels={channels}
-          activeId={channelId}
-          query={query}
-          onQuery={setQuery}
-          onPick={pick}
-          onClose={() => setPickerOpen(false)}
-        />
-      )}
+      >
+        {pickerOpen && (
+          <ChannelPicker
+            channels={channels}
+            activeId={channelId}
+            query={query}
+            onQuery={setQuery}
+            onPick={pick}
+            onClose={() => setPickerOpen(false)}
+          />
+        )}
+      </CanvasPlayer>
     </div>
   )
 }

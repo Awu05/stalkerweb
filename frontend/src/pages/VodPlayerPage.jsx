@@ -1032,5 +1032,5 @@ export default function VodPlayerPage() {
   const [canvas] = useCanvasPlayback()
   const [searchParams] = useSearchParams()
   const recording = searchParams.get('recording') || ''
-  return canvas && !recording ? <CanvasVodPlayer /> : <NormalVodPlayerPage />
+  return canvas && !recording ? <CanvasVodPlayer key={searchParams.toString()} /> : <NormalVodPlayerPage />
 }

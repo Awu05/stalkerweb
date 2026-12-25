@@ -302,7 +302,7 @@ function createAccess({ key = '', logToken = false, logger = log, now = Date.now
     return router;
   }
 
-  return { enabled, shareToken, stripPrefix, gate, routes };
+  return { enabled, shareToken, stripPrefix, gate, grantOf, routes };
 }
 
 module.exports = { createAccess, levelFor, normalPath };
