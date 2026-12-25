@@ -10,6 +10,9 @@ import {
 } from 'lucide-react'
 import { Slider } from '@/components/ui/slider'
 import { Badge } from '@/components/ui/badge'
+import CanvasModeMenu from '@/components/CanvasModeMenu'
+import { useCanvasPlayback } from '@/lib/canvasPlayback'
+import CanvasLivePlayer from './CanvasLivePlayer'
 import { cn } from '@/lib/utils'
 import { useSpaceToPlay, isTypingTarget } from '@/lib/useSpaceToPlay'
 import { startPlaying } from '@/lib/startPlaying'
@@ -103,6 +106,7 @@ function Controls({
           </select>
         )}
         <StatsButton open={statsOpen} onToggle={onToggleStats} />
+        <CanvasModeMenu />
         <RecordButton channel={recordChannel} programme={recordProgramme} />
         {cast && <CastButtons cast={cast} />}
         {/* PiP button — only shown when browser supports it */}
@@ -495,7 +499,7 @@ function useNarrow() {
 const isBackKey = (e) => e.key === 'Backspace' || e.key === 'GoBack' || e.key === 'XF86Back' || e.keyCode === 461 || e.keyCode === 10009
 
 // ── Player page ───────────────────────────────────────────────────────────
-export default function PlayerPage() {
+function NormalPlayerPage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const navigate = useNavigate()
   const location = useLocation()
@@ -1439,4 +1443,10 @@ export default function PlayerPage() {
       )}
     </div>
   )
+}
+
+/** The Live TV player route: canvas playback for Tesla Drive mode, else the normal <video> player. */
+export default function PlayerPage() {
+  const [canvas] = useCanvasPlayback()
+  return canvas ? <CanvasLivePlayer /> : <NormalPlayerPage />
 }

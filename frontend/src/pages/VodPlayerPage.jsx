@@ -33,6 +33,8 @@ import { episodeNeighbours } from '@/lib/episodeNav'
 import { seasonNoOf, episodeRowLabel, episodeLabel } from '@/lib/seriesProgress'
 import { releaseMedia, allowRemotePlayback } from '@/lib/mediaRelease'
 import { reportPlayerError, mediaErrorText, hlsErrorText } from '@/lib/playerReport'
+import { useCanvasPlayback } from '@/lib/canvasPlayback'
+import CanvasVodPlayer from './CanvasVodPlayer'
 import { rangesOf } from '@/lib/stallRecovery'
 import { vodBufferFractions } from '@/lib/bufferBar'
 import {
@@ -51,7 +53,7 @@ function saveSideOpen(open) {
   try { localStorage.setItem(SIDE_KEY, open ? 'open' : 'closed') } catch { /* private mode */ }
 }
 
-export default function VodPlayerPage() {
+function NormalVodPlayerPage() {
   const [searchParams] = useSearchParams()
   const navigate        = useNavigate()
   const location        = useLocation()
@@ -1023,4 +1025,12 @@ function MetaChip({ icon: Icon, label }) {
       {label}
     </span>
   )
+}
+
+/** The VOD player route: canvas playback for Tesla Drive mode, else the normal <video> player. */
+export default function VodPlayerPage() {
+  const [canvas] = useCanvasPlayback()
+  const [searchParams] = useSearchParams()
+  const recording = searchParams.get('recording') || ''
+  return canvas && !recording ? <CanvasVodPlayer /> : <NormalVodPlayerPage />
 }
