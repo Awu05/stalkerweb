@@ -181,6 +181,35 @@ describe('streams', () => {
     expect(procs).toHaveLength(1)
   })
 
+  it('sends the format asked for, on the fallback link too', async () => {
+    await start()
+    open('type=live&id=7&format=mp4')
+    await started()
+    procs[0].emit('close', 1, null)
+    await started(2)
+    for (const p of procs) expect(p.args).toContain('libx264')
+    open()
+    await started(3)
+    expect(procs[2].args).toContain('mpeg1video')
+  })
+
+  it('holds FFmpeg back while the browser has enough', async () => {
+    await start()
+    const ws = open('type=live&id=7&format=mp4')
+    const got = []
+    ws.on('message', (d) => got.push(String(d)))
+    await started()
+    procs[0].stdout.write('a')
+    await vi.waitFor(() => expect(got).toEqual(['a']))
+    ws.send('pause')
+    await vi.waitFor(() => expect(procs[0].stdout.isPaused()).toBe(true))
+    procs[0].stdout.write('b')
+    await new Promise((r) => setTimeout(r, 100))
+    expect(got).toEqual(['a'])
+    ws.send('resume')
+    await vi.waitFor(() => expect(got).toEqual(['a', 'b']))
+  })
+
   it('stops the stream of a browser that no longer answers pings, and keeps one that does', async () => {
     await start({ pingMs: 100 })
     open('type=live&id=7', { autoPong: false })

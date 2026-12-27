@@ -26,6 +26,16 @@ describe('canvasArgs', () => {
     expect(args.slice(args.indexOf('-bf'), args.indexOf('-bf') + 2)).toEqual(['-bf', '0'])
   })
 
+  it('encodes H.264/AAC in fragmented MP4 for WebCodecs, unpaced so the browser can buffer', () => {
+    const args = FfmpegService.canvasArgs('https://cdn.example/movie.mkv', { 'User-Agent': 'UA' }, 42, 'mp4')
+    expect(args).not.toContain('-re')
+    expect(args.slice(args.indexOf('-ss'), args.indexOf('-ss') + 2)).toEqual(['-ss', '42'])
+    expect(args).toContain('-user_agent')
+    for (const a of ['libx264', 'aac', 'mp4']) expect(args).toContain(a)
+    expect(args[args.indexOf('-movflags') + 1]).toContain('empty_moov')
+    expect(args.slice(args.indexOf('-bf'), args.indexOf('-bf') + 2)).toEqual(['-bf', '0'])
+  })
+
   it('does not seek for a live or from-the-start stream', () => {
     const args = FfmpegService.canvasArgs('https://cdn.example/live.m3u8')
     expect(args).not.toContain('-ss')

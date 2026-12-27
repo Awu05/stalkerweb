@@ -3,7 +3,7 @@ import {
   AlertCircle, ArrowLeft, Loader2, Maximize, Minimize, Pause, Play, RotateCcw, Volume2, VolumeX,
 } from 'lucide-react'
 import { formatTime } from '@/lib/formatTime'
-import { loadJSMpeg, socketSource } from '@/lib/canvasPlayback'
+import { loadCanvasEngine } from '@/lib/canvasPlayback'
 import { Slider } from '@/components/ui/slider'
 import CanvasModeMenu from '@/components/CanvasModeMenu'
 
@@ -23,26 +23,11 @@ function savedVolume() {
 }
 
 /**
- * While the browser holds audio back (until the first tap), JSMpeg would queue
- * it all and play it late. Marked locked, it drops the sound and keeps time.
- */
-function dropAudioWhileSuspended(out) {
-  if (!out) return
-  const sync = () => {
-    const running = out.context.state === 'running'
-    if (running && !out.unlocked) out.resetEnqueuedTime()
-    out.unlocked = running
-  }
-  out.context.onstatechange = sync
-  sync()
-}
-
-/**
- * Plays a /api/canvas/stream WebSocket through JSMpeg on a canvas, with
- * WebAudio sound — no <video> or <audio> element, so Tesla's Drive-mode browser
- * has nothing to pause. Used for both Live TV and VOD.
+ * Plays a /api/canvas/stream WebSocket on a canvas, with WebAudio sound — no
+ * <video> or <audio> element, so Tesla's Drive-mode browser has nothing to
+ * pause. Used for both Live TV and VOD.
  *
- * The server sends in real time and can't be paused, so each `run` is one
+ * A paused player holds no FFmpeg process on the server: each `run` is one
  * stream from one position: pausing ends it, and playing, seeking and retrying
  * start another. `startAt` is only where the first one starts.
  */
@@ -55,7 +40,7 @@ export default function CanvasPlayer({
   const playerRef = useRef(null)
   const haltRef = useRef(null)
   const timeRef = useRef(startAt)
-  const playedUrlRef = useRef(null)   // the last wsUrl that sent anything
+  const playedUrlRef = useRef(null)   // the last wsUrl that played
 
   const [volume, setVolume] = useState(savedVolume)
   const [muted, setMuted] = useState(false)
@@ -90,7 +75,7 @@ export default function CanvasPlayer({
     const tick = () => {
       if (!started || isLive) return
       const { duration: total, onTime: report } = latest.current
-      const at = run.from + Math.max(0, player.currentTime)
+      const at = run.from + player.currentTime
       timeRef.current = total > 0 ? Math.min(total, at) : at
       setTime(timeRef.current)
       report?.(timeRef.current)
@@ -104,7 +89,7 @@ export default function CanvasPlayer({
       over = true
       clearInterval(ticker)
       clearTimeout(silence)
-      if (player) { player.pause(); player.source.destroy() }
+      player?.stop()
     }
     const fail = (message) => { setError(message); setStatus('error') }
 
@@ -118,7 +103,7 @@ export default function CanvasPlayer({
           setStatus('connecting')
           reconnect = setTimeout(() => setRun({ from: 0 }), RECONNECT_MS)
         } else fail(reason || 'Could not start the canvas stream.')
-      } else if (code === 1000 && started) {
+      } else if (code === 1000 && (started || run.from > 0)) {   // or nothing left from there
         setStatus('ended')
         latest.current.onPause?.()
       } else {
@@ -130,16 +115,16 @@ export default function CanvasPlayer({
     const awaitData = () => {
       clearTimeout(silence)
       silence = setTimeout(() => {
+        if (player?.idle) return awaitData()
         if (started) return lost(1006, 'no data from the server')
         halt()
         fail('The canvas stream did not start. The server or the source is not answering.')
       }, SILENCE_TIMEOUT_MS)
     }
 
-    const onData = () => {
-      if (over) return
-      awaitData()
-      if (started) return
+    const onData = () => { if (!over) awaitData() }
+    const onStart = () => {
+      if (over || started) return
       started = true
       playedUrlRef.current = wsUrl
       setStatus('playing')
@@ -152,23 +137,15 @@ export default function CanvasPlayer({
     setTime(run.from)
     awaitData()
 
-    loadJSMpeg().then((JSMpeg) => {
+    loadCanvasEngine().then(({ Player, format }) => {
       if (over) return
       const url = new URL(wsUrl)
       if (run.from >= 1) url.searchParams.set('start', String(Math.floor(run.from)))
-      player = new JSMpeg.Player(url.toString(), {
-        source: socketSource({ onData, onClose: lost }),
-        canvas: canvasRef.current,
-        audio: true,
-        loop: false,
-        pauseWhenHidden: false,
-        maxAudioLag: 1,
-        videoBufferSize: 1024 * 1024,
-        audioBufferSize: 256 * 1024,
+      if (format) url.searchParams.set('format', format)
+      player = new Player(url.toString(), {
+        canvas: canvasRef.current, volume: latest.current.gain, onData, onStart, onClose: lost,
       })
       playerRef.current = player
-      player.volume = latest.current.gain
-      dropAudioWhileSuspended(player.audioOut)
     }).catch((e) => {
       if (over) return
       halt()
@@ -180,15 +157,9 @@ export default function CanvasPlayer({
       halt()
       clearTimeout(reconnect)
       playerRef.current = null
-      if (player?.audioOut) player.audioOut.context.onstatechange = null
       player?.destroy()
     }
   }, [wsUrl, isLive, run])
-
-  function unlockAudio() {
-    const context = playerRef.current?.audioOut?.context
-    if (context?.state === 'suspended') context.resume().catch(() => {})
-  }
 
   const playFrom = (at) => setRun({ from: isLive ? 0 : at })
 
@@ -224,7 +195,7 @@ export default function CanvasPlayer({
     <div
       ref={containerRef}
       className="relative w-full h-full bg-black overflow-hidden select-none"
-      onPointerDown={unlockAudio}
+      onPointerDown={() => playerRef.current?.resumeAudio()}
     >
       <canvas ref={canvasRef} className="absolute inset-0 w-full h-full object-contain" />
 

@@ -1,13 +1,15 @@
 // lib/canvasWebSocket.js
 // WebSocket transport for the canvas player: /api/canvas/stream?type=…&…
 //
-// Each connection runs one FFmpeg process producing MPEG1 video + MP2 audio
-// in MPEG-TS, the pair JSMpeg decodes on a canvas/WebAudio without a <video>
-// or <audio> element. Tesla's Drive-mode browser pauses those elements at the
-// vehicle level; this path has neither, so a passenger can keep watching.
+// Each connection runs one FFmpeg process whose output the browser decodes
+// itself and draws on a canvas, with WebAudio sound: fragmented MP4 for
+// WebCodecs with format=mp4, else MPEG-TS for JSMpeg (FfmpegService.canvasArgs).
+// Tesla's Drive-mode browser pauses <video> and <audio> elements at the vehicle
+// level; this path has neither, so a passenger can keep watching.
 //
-// Traffic is one-way (server → browser). The browser stops the stream by
-// closing the socket, which kills its FFmpeg process.
+// The browser sends 'pause' when it has buffered enough and 'resume' when it
+// wants more. It stops the stream by closing the socket, which kills its FFmpeg
+// process.
 
 'use strict';
 
@@ -76,12 +78,13 @@ function attachCanvasWebSocket({ servers, app, appState, access, pingMs = PING_M
     let closed = false;
     let holdsSlot = false;
     let ffmpeg = null;
-    let resumeTimer = null;
+    let drainTimer = null;
+    let browserFull = false;
 
     const cleanup = () => {
       if (closed) return;
       closed = true;
-      clearInterval(resumeTimer);
+      clearInterval(drainTimer);
       ffmpeg?.kill('SIGKILL');
       if (holdsSlot) active--;
     };
@@ -89,8 +92,29 @@ function attachCanvasWebSocket({ servers, app, appState, access, pingMs = PING_M
     ws.on('error', cleanup);
     const markAlive = watchLiveness(ws, pingMs);
 
-    const run = (target, { url, headers }, fallback, startSec) => {
-      const proc = spawnProcess('ffmpeg', FfmpegService.canvasArgs(url, headers, startSec), { stdio: ['ignore', 'pipe', 'pipe'] });
+    // FFmpeg waits while the browser has enough, or the network is behind.
+    const flow = () => {
+      if (closed || !ffmpeg) return;
+      if (ws.bufferedAmount > HIGH_WATER && !drainTimer) {
+        drainTimer = setInterval(() => {
+          if (ws.bufferedAmount > LOW_WATER) return;
+          clearInterval(drainTimer);
+          drainTimer = null;
+          flow();
+        }, 100);
+      }
+      const wait = browserFull || !!drainTimer;
+      if (wait !== ffmpeg.stdout.isPaused()) ffmpeg.stdout[wait ? 'pause' : 'resume']();
+    };
+    ws.on('message', (data) => {
+      const said = data.toString();
+      if (said !== 'pause' && said !== 'resume') return;
+      browserFull = said === 'pause';
+      flow();
+    });
+
+    const run = (target, { url, headers }, fallback, startSec, format) => {
+      const proc = spawnProcess('ffmpeg', FfmpegService.canvasArgs(url, headers, startSec, format), { stdio: ['ignore', 'pipe', 'pipe'] });
       ffmpeg = proc;
       let stderrTail = '';
       let sentAny = false;
@@ -106,14 +130,7 @@ function attachCanvasWebSocket({ servers, app, appState, access, pingMs = PING_M
           if (target.live) appState.channelManager?.recordStreamSuccess?.(target.channelId);
         }
         ws.send(chunk, (err) => { if (!err) markAlive(); });
-        if (ws.bufferedAmount > HIGH_WATER && !proc.stdout.isPaused()) {
-          proc.stdout.pause();
-          resumeTimer = setInterval(() => {
-            if (ws.bufferedAmount > LOW_WATER) return;
-            clearInterval(resumeTimer);
-            proc.stdout.resume();
-          }, 100);
-        }
+        flow();
       });
 
       proc.on('error', (err) => {
@@ -130,7 +147,7 @@ function attachCanvasWebSocket({ servers, app, appState, access, pingMs = PING_M
           log.warn(TAG, `FFmpeg exited code=${code} signal=${signal}${why ? ` — ${why}` : ''}`);
           if (!sentAny && fallback && ws.readyState === WebSocket.OPEN) {
             log.info(TAG, `retrying "${target.title}" with the channel's own link`);
-            run(target, fallback, null, startSec);
+            run(target, fallback, null, startSec, format);
             return;
           }
           if (target.live) appState.channelManager?.recordStreamError?.(target.channelId);
@@ -154,7 +171,7 @@ function attachCanvasWebSocket({ servers, app, appState, access, pingMs = PING_M
 
       const startSec = target.live ? 0 : Math.max(0, Number(params.start) || 0);
       log.info(TAG, `start ${params.type} "${target.title || target.activityId}"${startSec ? ` @${Math.round(startSec)}s` : ''}`);
-      run(target, target, target.fallback, startSec);
+      run(target, target, target.fallback, startSec, params.format);
 
       appState.attachStreamHeartbeat?.(req, ws);
       const playing = {

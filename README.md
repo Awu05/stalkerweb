@@ -379,7 +379,7 @@ StalkerWeb over HTTPS in one of these ways:
   `HTTPS_CERT` and `HTTPS_KEY` pointing at a PEM certificate and key mounted
   into the container. HTTP keeps running on `PORT` as before. The certificate
   must be trusted by the device running Stremio; a self-signed one usually
-  isn't.
+  isn't, including the one StalkerWeb makes when you set only `HTTPS_PORT`.
 
 ```yaml
     environment:
@@ -393,6 +393,36 @@ StalkerWeb over HTTPS in one of these ways:
 The streams are the same `/proxy` links as every other export, so the device
 playing them must be able to reach StalkerWeb's address. The same filters
 apply as for the M3U and Xtream.
+
+---
+
+## Watching in a moving Tesla
+
+Tesla's browser stops normal video when the car leaves Park. **Canvas playback**
+draws the picture itself instead, so passengers can keep watching. Turn it on
+from the gear button in the player. The setting is kept per browser and is off
+by default.
+
+Open StalkerWeb over **HTTPS** in the car. Browsers only offer the video decoder
+it needs (WebCodecs) on HTTPS pages. Over plain HTTP it falls back to a basic
+540p picture. A reverse proxy, a tunnel or Tailscale works, and so does the
+built-in HTTPS, which makes its own certificate:
+
+```yaml
+    environment:
+      - HTTPS_PORT=8443
+      # Optional: names or addresses to put in the certificate
+      - HTTPS_HOSTS=tv.lan,192.168.1.50
+    ports:
+      - "8443:8443"
+```
+
+Then open `https://<server>:8443` and accept the certificate warning once. The
+certificate is kept in the data folder. Signing in with an
+[access key](#access-key) is separate for the HTTP and HTTPS addresses.
+
+The server converts the video to 720p H.264 with FFmpeg while you watch, which
+takes more CPU than normal playback. Up to four canvas streams run at once.
 
 ---
 
