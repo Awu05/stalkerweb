@@ -26,6 +26,9 @@ export function CanvasModeSwitch({ className }) {
       <span className="min-w-0">
         <span className="block font-medium text-white">Canvas playback</span>
         <span className="block text-[10px] leading-relaxed text-white/50">For the Tesla browser while the car is moving. Passengers only.</span>
+        {canvas && !window.isSecureContext && (
+          <span className="block mt-1 text-[10px] leading-relaxed text-amber-300">Basic picture on this page. Open StalkerWeb at an https:// address for the full one.</span>
+        )}
       </span>
     </button>
   )

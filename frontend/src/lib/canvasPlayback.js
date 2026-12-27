@@ -1,9 +1,13 @@
 // Canvas playback for Tesla's in-car browser (for passengers).
 //
 // Tesla pauses every <video>/<audio> element when the car leaves Park. The
-// canvas player connects to /api/canvas/stream instead, where FFmpeg sends
-// MPEG1 + MP2 in MPEG-TS and JSMpeg draws it on a canvas with WebAudio. No
-// media element is involved, so the car has nothing to pause.
+// canvas player connects to /api/canvas/stream instead, decodes the video itself
+// and draws it on a canvas with WebAudio sound. No media element is involved,
+// so the car has nothing to pause.
+//
+// WebCodecs (webCodecsPlayer.js) does the decoding: H.264 and AAC, in 720p.
+// Browsers only offer it on HTTPS pages (and localhost); elsewhere JSMpeg does,
+// from MPEG1 and MP2.
 
 import { useCallback, useEffect, useState } from 'react'
 import { getViewerId } from './viewer'
@@ -69,7 +73,7 @@ export async function fetchCanvasInfo(params) {
  * A JSMpeg `source` class for one WebSocket. Unlike JSMpeg's own it reports
  * every close and never reconnects by itself: the player decides that.
  */
-export function socketSource({ onData, onClose }) {
+function socketSource({ onData, onClose }) {
   return class {
     streaming = true
     established = false
@@ -113,7 +117,7 @@ function wasmReady(JSMpeg) {
 let scriptPromise = null
 
 /** Loads the vendored JSMpeg decoder on first use. */
-export function loadJSMpeg() {
+function loadJSMpeg() {
   scriptPromise ??= window.JSMpeg ? Promise.resolve(window.JSMpeg) : new Promise((resolve, reject) => {
     const script = document.createElement('script')
     script.src = JSMPEG_URL
@@ -123,4 +127,72 @@ export function loadJSMpeg() {
     document.head.appendChild(script)
   }).catch((e) => { scriptPromise = null; throw e })
   return scriptPromise.then(wasmReady)
+}
+
+/**
+ * While the browser holds audio back (until the first tap), JSMpeg would queue
+ * it all and play it late. Marked locked, it drops the sound and keeps time.
+ */
+function dropAudioWhileSuspended(out) {
+  if (!out) return
+  const sync = () => {
+    const running = out.context.state === 'running'
+    if (running && !out.unlocked) out.resetEnqueuedTime()
+    out.unlocked = running
+  }
+  out.context.onstatechange = sync
+  sync()
+}
+
+/** JSMpeg with the interface of WebCodecsPlayer. */
+function jsmpegPlayer(JSMpeg) {
+  return class {
+    buffered = false
+
+    constructor(url, { canvas, volume, onData, onStart, onClose }) {
+      this.player = new JSMpeg.Player(url, {
+        source: socketSource({ onData: () => { onData(); onStart() }, onClose }),
+        canvas,
+        audio: true,
+        loop: false,
+        pauseWhenHidden: false,
+        maxAudioLag: 1,
+        videoBufferSize: 1024 * 1024,
+        audioBufferSize: 256 * 1024,
+      })
+      this.volume = volume
+      dropAudioWhileSuspended(this.player.audioOut)
+    }
+    set volume(v) { this.player.volume = v }
+    get currentTime() { return Math.max(0, this.player.currentTime) }
+    resumeAudio() {
+      const context = this.player.audioOut?.context
+      if (context?.state === 'suspended') context.resume().catch(() => {})
+    }
+    stop() {
+      this.player.pause()
+      this.player.source.destroy()
+    }
+    destroy() {
+      if (this.player.audioOut) this.player.audioOut.context.onstatechange = null
+      this.player.destroy()
+    }
+  }
+}
+
+async function canUseWebCodecs() {
+  if (typeof VideoDecoder !== 'function' || typeof AudioDecoder !== 'function') return false
+  try {
+    const [video, audio] = await Promise.all([
+      VideoDecoder.isConfigSupported({ codec: 'avc1.64001f' }),
+      AudioDecoder.isConfigSupported({ codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2 }),
+    ])
+    return video.supported && audio.supported
+  } catch { return false }
+}
+
+/** The best player this browser can run: { Player, format }, `format` being the stream it takes. */
+export async function loadCanvasEngine() {
+  if (await canUseWebCodecs()) return { Player: (await import('./webCodecsPlayer')).default, format: 'mp4' }
+  return { Player: jsmpegPlayer(await loadJSMpeg()), format: '' }
 }

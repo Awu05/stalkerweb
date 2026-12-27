@@ -270,10 +270,22 @@ function buildDownloadArgs(streamUrl, headers, outPath, probe = null) {
 }
 
 // ── Canvas (Tesla Drive) playback ───────────────────────────────────────────
-// MPEG1 video + MP2 audio in MPEG-TS, the only pair JSMpeg decodes. The browser
-// draws it on a canvas through Web Audio, with no <video>/<audio> element for
-// Tesla's Drive-mode browser to pause. `startSec` restarts a VOD title at that
-// point; -re paces both live and VOD so the browser receives real-time frames.
+// The browser draws the video on a canvas and plays the sound through Web Audio,
+// with no <video>/<audio> element for Tesla's Drive-mode browser to pause.
+// `startSec` starts a VOD title at that point. Two formats:
+//   'mp4'     H.264 + AAC in fragmented MP4, for WebCodecs (HTTPS pages only).
+//             Sent as fast as the browser asks, so it can buffer ahead. No
+//             B-frames: they would shift the picture against the sound.
+//   'mpegts'  MPEG1 + MP2 in MPEG-TS, the only pair JSMpeg decodes. -re paces
+//             it, as JSMpeg takes frames in real time.
+const CANVAS_MP4 = [
+  '-map', '0:v:0?', '-vf', "scale=-2:'min(720,trunc(ih/2)*2)',format=yuv420p",
+  '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-maxrate', '5000k', '-bufsize', '10000k',
+  '-profile:v', 'high', '-bf', '0', '-g', '60',
+  '-map', '0:a:0?', '-c:a', 'aac', '-b:a', '160k', '-ar', '48000', '-ac', '2',
+  '-max_muxing_queue_size', '1024',
+  '-movflags', 'frag_keyframe+empty_moov+default_base_moof', '-frag_duration', '1000000', '-f', 'mp4', 'pipe:1',
+];
 const CANVAS_VIDEO = [
   '-map', '0:v:0?',
   '-vf', 'scale=960:540:force_original_aspect_ratio=decrease,pad=960:540:(ow-iw)/2:(oh-ih)/2:black',
@@ -281,12 +293,13 @@ const CANVAS_VIDEO = [
 ];
 const CANVAS_AUDIO = ['-map', '0:a:0?', '-c:a', 'mp2', '-b:a', '128k', '-ar', '44100', '-ac', '2'];
 
-function canvasArgs(streamUrl, headers = null, startSec = 0) {
+function canvasArgs(streamUrl, headers = null, startSec = 0, format = 'mpegts') {
   const start = Number.isFinite(Number(startSec)) && Number(startSec) > 0 ? Math.floor(Number(startSec)) : 0;
   const seek = start > 0 ? ['-ss', String(start)] : [];
+  const input = [...seek, ..._inputArgs(streamUrl, headers), '-i', streamUrl];
+  if (format === 'mp4') return ['-hide_banner', '-loglevel', 'warning', ...input, ...CANVAS_MP4];
   return [
-    '-hide_banner', '-loglevel', 'warning', '-re', ...seek, ..._inputArgs(streamUrl, headers),
-    '-i', streamUrl, ...CANVAS_VIDEO, ...CANVAS_AUDIO,
+    '-hide_banner', '-loglevel', 'warning', '-re', ...input, ...CANVAS_VIDEO, ...CANVAS_AUDIO,
     '-muxdelay', '0.001', '-muxpreload', '0', '-f', 'mpegts', 'pipe:1',
   ];
 }

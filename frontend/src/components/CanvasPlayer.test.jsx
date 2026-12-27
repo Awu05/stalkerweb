@@ -24,6 +24,15 @@ vi.mock('@/lib/channelCache', () => ({
 }))
 vi.mock('@/lib/appContext', () => ({ useApp: () => ({ showAdult: true }) }))
 
+const engine = vi.hoisted(() => ({ made: [] }))
+vi.mock('@/lib/webCodecsPlayer', () => ({
+  default: class {
+    constructor(url, options) { Object.assign(this, { url, options, currentTime: 0, buffered: false }); engine.made.push(this) }
+    stop() {}
+    destroy() {}
+  },
+}))
+
 let sockets, players, audioState, root, host
 
 class FakeSocket {
@@ -69,6 +78,7 @@ beforeEach(() => {
   localStorage.clear()
   sockets = []
   players = []
+  engine.made = []
   audioState = 'running'
   watch.saved = null
   watch.save.mockClear()
@@ -180,6 +190,55 @@ describe('connecting', () => {
     ready()
     await flush()
     expect(sockets).toHaveLength(0)
+  })
+})
+
+describe('a browser with WebCodecs', () => {
+  const start = async (video, audio = true) => {
+    vi.stubGlobal('VideoDecoder', class { static isConfigSupported = async () => ({ supported: video }) })
+    vi.stubGlobal('AudioDecoder', audio === null ? undefined : class { static isConfigSupported = async () => ({ supported: audio }) })
+    await render(vod({ startAt: 100 }))
+    await vi.waitFor(() => expect(engine.made.length + sockets.length).toBe(1))
+  }
+  const [player, options] = [() => engine.made.at(-1), () => engine.made.at(-1).options]
+
+  it('gets MP4 from the same second', async () => {
+    await start(true)
+    const { searchParams } = new URL(player().url)
+    expect(searchParams.get('format')).toBe('mp4')
+    expect(searchParams.get('start')).toBe('100')
+    expect(options().volume).toBe(0.8)
+  })
+
+  it.each([['H.264', false, true], ['AAC', true, false], ['any sound', true, null]])('falls back to JSMpeg when it cannot decode %s', async (_what, video, audio) => {
+    await start(video, audio)
+    expect(engine.made).toHaveLength(0)
+    expect(last().url.searchParams.has('format')).toBe(false)
+  })
+
+  it('shows as playing from the first picture, not the first bytes', async () => {
+    await start(true)
+    act(() => options().onData())
+    expect(host.textContent).toContain('Connecting')
+    act(() => options().onStart())
+    expect(button('Pause')).toBeTruthy()
+  })
+
+  it('plays on through a gap in the connection while something is buffered', async () => {
+    await start(true)
+    act(() => { options().onData(); options().onStart() })
+    player().buffered = true
+    await advance(40_000)
+    expect(button('Pause')).toBeTruthy()
+    player().buffered = false
+    await advance(15_000)
+    expect(host.textContent).toContain('no data from the server')
+  })
+
+  it('is finished when nothing is left after the second asked for', async () => {
+    await start(true)
+    act(() => options().onClose(1000, 'Stream ended'))
+    expect(host.textContent).toContain('Finished.')
   })
 })
 

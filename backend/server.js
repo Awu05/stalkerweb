@@ -532,13 +532,17 @@ if (config.solo) {
 // Optional HTTPS, alongside HTTP. Stremio only installs addons over HTTPS
 // (except from 127.0.0.1), so this lets a TV or phone use the Stremio addon
 // without a reverse proxy. Set HTTPS_PORT, HTTPS_CERT and HTTPS_KEY (PEM files).
+// With only HTTPS_PORT it uses a self-signed certificate: not enough for
+// Stremio, but it lets a car's browser play on a canvas (WebCodecs).
 // Problems here are logged and HTTP keeps serving — HTTPS is an add-on.
 // Renewed certificates (Let's Encrypt, Tailscale: every ~90 days) are picked
 // up without a restart: the files are checked every minute and reloaded when
 // they change.
 let httpsServer = null;
 if (config.httpsPort) {
-  const readTls = () => ({ cert: fs.readFileSync(config.httpsCert), key: fs.readFileSync(config.httpsKey) });
+  const readTls = () => require('./lib/tlsCert').loadOrCreateTlsOptions({
+    dataDir: config.dataDir, certFile: config.httpsCert, keyFile: config.httpsKey, hosts: config.httpsHosts,
+  });
   try {
     httpsServer = require('https').createServer(readTls(), app);
     httpsServer.on('error', (e) => {
@@ -556,7 +560,7 @@ if (config.httpsPort) {
         log.warn('server', `HTTPS certificate changed but could not be reloaded (keeping the old one): ${e.message}`);
       }
     };
-    for (const file of new Set([config.httpsCert, config.httpsKey])) {
+    for (const file of new Set([config.httpsCert, config.httpsKey].filter(Boolean))) {
       fs.watchFile(file, { interval: 60_000 }, reload).unref?.();
     }
   } catch (e) {
@@ -565,7 +569,7 @@ if (config.httpsPort) {
   }
 }
 
-// Canvas playback (Tesla Drive): MPEG-TS over WebSocket, decoded by JSMpeg.
+// Canvas playback (Tesla Drive): video over a WebSocket, drawn on a canvas.
 const canvasWs = require('./lib/canvasWebSocket').attachCanvasWebSocket({
   servers: [httpServer, httpsServer].filter(Boolean),
   app,
