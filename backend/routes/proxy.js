@@ -231,7 +231,7 @@ async function fetchFromPortal(_httpClient, headers, url, timeoutMs = 15_000, ch
 // `fresh`: over a new connection of its own instead of the stream's — to
 // reach whichever server behind the address has a file the stream's server
 // says it doesn't.
-async function fetchStreamFromPortal(headers, url, timeoutMs = 15_000, channel = null, { fresh = false } = {}) {
+async function fetchStreamFromPortal(headers, url, timeoutMs = 15_000, channel = null, { fresh = false, signal } = {}) {
   if (fresh) {
     return axios.get(url, {
       headers: { ...headers, Connection: 'close' },
@@ -240,6 +240,7 @@ async function fetchStreamFromPortal(headers, url, timeoutMs = 15_000, channel =
       maxRedirects: 5,
       responseType: 'stream',
       timeout: timeoutMs,
+      signal,
       validateStatus: () => true,
     });
   }
@@ -248,16 +249,31 @@ async function fetchStreamFromPortal(headers, url, timeoutMs = 15_000, channel =
     headers,
     responseType: 'stream',
     timeout: timeoutMs,
+    signal,
     validateStatus: () => true,
   });
   noteConnection(entry, response, channel);
   return response;
 }
 
-// ── Route factory ─────────────────────────────────────────────────────────────
+/**
+ * Runs `fetch(signal)`, given up when the client leaves before it answers. The
+ * answer would otherwise come with nobody to read it, and keep the stream's one
+ * socket for good. Throws then; `res.destroyed` tells that from a failure.
+ */
+async function fetchWhileOpen(res, fetch) {
+  const ctrl = new AbortController();
+  const stop = () => ctrl.abort();
+  if (res.destroyed) stop();
+  res.once('close', stop);
+  try {
+    return await fetch(ctrl.signal);
+  } finally {
+    res.off('close', stop);
+  }
+}
 
-// Exported for unit tests
-module.exports.helpers = { encodeProxyUrl, decodeProxyUrl, rewriteM3u8, isPlaylistUrl, resolveUrl, isM3u8Body, fetchFromPortal, signProxyUrl, containerLabel }
+// ── Route factory ─────────────────────────────────────────────────────────────
 
 // Waits before asking again for a segment the server says it doesn't have.
 const SEGMENT_RETRY_MS = [500, 1000, 1500, 2000];
@@ -275,10 +291,19 @@ module.exports = function proxyModule(appState, { segmentRetryMs = SEGMENT_RETRY
   };
   const viaFfmpeg = (req) => ({ onDelivery: (d) => noteDelivery(req, d) });
 
+  const isOwnRequest = (req) => !!appState.internalUA && req.get('user-agent') === appState.internalUA;
+
+  // Counts a request as an open stream. A film this server reads itself is one
+  // canvas playback, which counts for as long as it plays (lib/canvasWebSocket.js).
+  const countStream = (req, res, { film = false } = {}) => {
+    if (film && isOwnRequest(req)) return appState.touchActivity?.();
+    appState.attachStreamHeartbeat?.(req, res);
+  };
+
   router.use((req, res, next) => {
     const what = appState.activity ? streamOf(req.path, req.query) : null;
     const ua = req.get('user-agent') || '';
-    if (what && !(appState.internalUA && ua === appState.internalUA)) {
+    if (what && !isOwnRequest(req)) {
       const named = req.get('x-viewer') || (typeof req.query.viewer === 'string' ? req.query.viewer : null) || req.viewerFromPath || null;
       const viewers = appState.viewers;
       const viewerId = (named && viewers?.get(String(named))?.id) || (req.activityViewerName && viewers?.findByName(req.activityViewerName)?.id) || null;
@@ -338,11 +363,11 @@ module.exports = function proxyModule(appState, { segmentRetryMs = SEGMENT_RETRY
   // failed segment badly — VLC stops the stream, Stremio retried one for a
   // minute — so ask again first, each time over a fresh connection, which can
   // reach another of those servers. `gone()`: the viewer left, stop asking.
-  async function fetchSegmentResponse(headers, realUrl, ch, gone = () => false) {
+  async function fetchSegmentResponse(headers, realUrl, ch, gone = () => false, signal = undefined) {
     const name = realUrl.split('?')[0].split('/').slice(-2).join('/');
     const startedAt = Date.now();
     for (let attempt = 0; ; attempt++) {
-      const response = await fetchStreamFromPortal(headers, realUrl, undefined, ch, { fresh: attempt > 0 });
+      const response = await fetchStreamFromPortal(headers, realUrl, undefined, ch, { fresh: attempt > 0, signal });
       if (response.status !== 404 || attempt >= segmentRetryMs.length || gone()) {
         if (attempt > 0 && ch) {
           const waited = ((Date.now() - startedAt) / 1000).toFixed(1);
@@ -549,8 +574,9 @@ module.exports = function proxyModule(appState, { segmentRetryMs = SEGMENT_RETRY
 
     let response;
     try {
-      response = await fetchStreamFromPortal(headers, realUrl, 30_000, channelId);
+      response = await fetchWhileOpen(res, (signal) => fetchStreamFromPortal(headers, realUrl, 30_000, channelId, { signal }));
     } catch (e) {
+      if (res.destroyed) return;
       if (fallbackUrl && fallbackUrl !== realUrl) {
         log.warn(TAG, `stream fetch failed on create_link URL (${e.message}) — retrying with raw channel cmd`);
         return serveStream(req, res, fallbackUrl, trusted, channelId, null);
@@ -732,6 +758,12 @@ module.exports = function proxyModule(appState, { segmentRetryMs = SEGMENT_RETRY
     }
 
     const body = Buffer.from(response.data).toString('utf8');
+    if (!isM3u8Body(body)) {
+      // A decryption key or an fMP4 init segment (rewriteM3u8's URI="…"): its bytes as they are.
+      res.set('Content-Type', response.headers['content-type'] || 'application/octet-stream');
+      setCors();
+      return res.send(Buffer.from(response.data));
+    }
     if (channelId) diag.playlist(channelId, realUrl, body, Date.now() - fetchStart);
     const proxyOrigin = baseUrl(req);
     const smoothed = await smoothPlaylist(channelId, realUrl, body);
@@ -760,7 +792,7 @@ module.exports = function proxyModule(appState, { segmentRetryMs = SEGMENT_RETRY
     const { vodManager, client } = appState;  // snapshot before any await to avoid race
     if (!vodManager) return res.status(503).send('VOD not available');
 
-    appState.attachStreamHeartbeat?.(req, res);   // keep idle timer alive for the whole pipe
+    countStream(req, res, { film: true });   // keep idle timer alive for the whole pipe
 
     const { videoId, series = '0', seasonId = '', episodeId = '' } = req.query;
     const cmd = req.query.cmd || '';
@@ -817,13 +849,15 @@ module.exports = function proxyModule(appState, { segmentRetryMs = SEGMENT_RETRY
 
       let response;
       try {
-        response = await portalHttp.get(streamUrl, {
+        response = await fetchWhileOpen(res, (signal) => portalHttp.get(streamUrl, {
           headers:        streamHeaders,
           responseType:   'stream',
           timeout:        30_000,
+          signal,
           validateStatus: () => true,
-        });
+        }));
       } catch (e) {
+        if (res.destroyed) return;
         log.error(TAG, `VOD proxy: fetch failed: ${e.message}`);
         return res.status(502).send(`Fetch failed: ${e.message}`);
       }
@@ -911,7 +945,7 @@ module.exports = function proxyModule(appState, { segmentRetryMs = SEGMENT_RETRY
   router.get('/stream/:channelId', channelIdRules, async (req, res) => {
     noteDelivery(req, null);   // until this attempt says how — a failed one shows nothing
     if (!(await requireSessionReconnecting(res))) return;
-    appState.attachStreamHeartbeat?.(req, res);   // covers both finite playlists and single long-lived pipes
+    countStream(req, res);   // covers both finite playlists and single long-lived pipes
 
     const { channelManager } = appState;
     const uniqueId = req.params.channelId;
@@ -1042,7 +1076,7 @@ module.exports = function proxyModule(appState, { segmentRetryMs = SEGMENT_RETRY
   // ── GET /proxy/hls?url=<encoded> — sub-playlist proxy ────────────────────
   router.get('/hls', hlsUrlRules, async (req, res) => {
     if (!requireSession(res)) return;
-    appState.attachStreamHeartbeat?.(req, res);
+    countStream(req, res, { film: !req.query.ch });
 
     const encoded = req.query.url;
     if (!encoded) return res.status(400).send('Missing url parameter');
@@ -1072,7 +1106,7 @@ module.exports = function proxyModule(appState, { segmentRetryMs = SEGMENT_RETRY
   // regardless of the actual container (FFmpeg detects format from content bytes).
   router.get('/hls/seg/:encoded', async (req, res) => {
     if (!requireSession(res)) return;
-    appState.attachStreamHeartbeat?.(req, res);
+    countStream(req, res, { film: !req.query.ch });
 
     // Strip the .ts (or any other) extension we appended for FFmpeg compatibility
     let encoded = req.params.encoded.replace(/\.[^.]+$/, '');
@@ -1114,8 +1148,9 @@ module.exports = function proxyModule(appState, { segmentRetryMs = SEGMENT_RETRY
       if (!res.writableEnded) response?.data?.destroy();
     });
     try {
-      response = await fetchSegmentResponse(headers, realUrl, ch, () => gone);
+      response = await fetchWhileOpen(res, (signal) => fetchSegmentResponse(headers, realUrl, ch, () => gone, signal));
     } catch (e) {
+      if (gone) return;
       log.error(TAG, `segment fetch failed: ${e.message}`);
       return res.status(502).send(`Fetch failed: ${e.message}`);
     }
@@ -1205,3 +1240,6 @@ module.exports = function proxyModule(appState, { segmentRetryMs = SEGMENT_RETRY
 
   return router;
 };
+
+// Set last: the assignment above replaces the whole exports object.
+module.exports.helpers = { encodeProxyUrl, decodeProxyUrl, rewriteM3u8, isPlaylistUrl, resolveUrl, isM3u8Body, fetchFromPortal, signProxyUrl, containerLabel }

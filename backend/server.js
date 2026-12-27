@@ -307,15 +307,14 @@ const downloadsRoutes = require('./routes/downloads')(downloadManager, appState)
 
 const channelRoutes = require('./routes/channels')(appState);
 const epgRoutes = require('./routes/epg')(appState);
-// This server pulling its own /proxy/stream (the cast packager, a format probe):
+// This server pulling its own /proxy/stream (the cast packager, canvas playback, a format probe):
 // under the share token, with a user agent of its own — so Settings → Activity
 // can leave these out without guessing (a real FFmpeg-based player on this
 // machine still shows).
 appState.internalUA = `StalkerWeb-internal/${require('crypto').randomBytes(8).toString('hex')}`;
-function selfStreamUrl(id) {
-  const prefix = access.shareToken ? `/k/${access.shareToken}` : '';
-  return `http://127.0.0.1:${config.port}${prefix}/proxy/stream/${encodeURIComponent(id)}`;
-}
+log.hide(access.shareToken);
+appState.selfUrl = (path) => `http://127.0.0.1:${config.port}${access.shareToken ? `/k/${access.shareToken}` : ''}${path}`;
+const selfStreamUrl = (id) => appState.selfUrl(`/proxy/stream/${encodeURIComponent(id)}`);
 
 // Cast devices: links under the playback-only share token, and live channels
 // cut into HLS while they're cast (the segmenter reading this server's own

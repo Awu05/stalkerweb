@@ -78,12 +78,16 @@ function attachCanvasWebSocket({ servers, app, appState, access, pingMs = PING_M
     let closed = false;
     let holdsSlot = false;
     let ffmpeg = null;
+    let explainSilence = null;
+    const leaving = new AbortController();
     let drainTimer = null;
     let browserFull = false;
 
     const cleanup = () => {
       if (closed) return;
       closed = true;
+      leaving.abort();
+      explainSilence?.();
       clearInterval(drainTimer);
       ffmpeg?.kill('SIGKILL');
       if (holdsSlot) active--;
@@ -113,11 +117,17 @@ function attachCanvasWebSocket({ servers, app, appState, access, pingMs = PING_M
       flow();
     });
 
-    const run = (target, { url, headers }, fallback, startSec, format) => {
-      const proc = spawnProcess('ffmpeg', FfmpegService.canvasArgs(url, headers, startSec, format), { stdio: ['ignore', 'pipe', 'pipe'] });
+    const run = (target, { url, headers, proxied = false }, fallback, startSec, format) => {
+      const proc = spawnProcess('ffmpeg', FfmpegService.canvasArgs(url, headers, startSec, format, { oneRequest: proxied }), { stdio: ['ignore', 'pipe', 'pipe'] });
       ffmpeg = proc;
       let stderrTail = '';
       let sentAny = false;
+      const startedAt = Date.now();
+      const seconds = () => ((Date.now() - startedAt) / 1000).toFixed(1);
+      const lastError = () => stderrTail.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).pop();
+      explainSilence = () => {
+        if (!sentAny) log.warn(TAG, `"${target.title}" stopped after ${seconds()}s without any video — FFmpeg: ${lastError() || 'no message, still waiting for the source'}`);
+      };
 
       proc.stderr.on('data', (chunk) => {
         stderrTail = (stderrTail + chunk.toString()).slice(-2000);
@@ -128,12 +138,14 @@ function attachCanvasWebSocket({ servers, app, appState, access, pingMs = PING_M
         if (!sentAny) {
           sentAny = true;
           if (target.live) appState.channelManager?.recordStreamSuccess?.(target.channelId);
+          log.info(TAG, `"${target.title}" first video after ${seconds()}s`);
         }
         ws.send(chunk, (err) => { if (!err) markAlive(); });
         flow();
       });
 
       proc.on('error', (err) => {
+        explainSilence = null;
         log.warn(TAG, `FFmpeg error: ${err.message}`);
         ws.close(1011, 'Player unavailable');
         cleanup();
@@ -141,10 +153,10 @@ function attachCanvasWebSocket({ servers, app, appState, access, pingMs = PING_M
 
       proc.on('close', (code, signal) => {
         if (closed) return;
+        explainSilence = null;
         const failed = code !== 0 || !sentAny;
         if (failed) {
-          const why = stderrTail.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).pop() || '';
-          log.warn(TAG, `FFmpeg exited code=${code} signal=${signal}${why ? ` — ${why}` : ''}`);
+          log.warn(TAG, `FFmpeg exited code=${code} signal=${signal}${lastError() ? ` — ${lastError()}` : ''}`);
           if (!sentAny && fallback && ws.readyState === WebSocket.OPEN) {
             log.info(TAG, `retrying "${target.title}" with the channel's own link`);
             run(target, fallback, null, startSec, format);
@@ -166,14 +178,15 @@ function attachCanvasWebSocket({ servers, app, appState, access, pingMs = PING_M
       if (!(await ensurePortal(appState))) return ws.close(1011, 'Not connected to a portal');
 
       const params = Object.fromEntries(new URL(req.url, 'http://localhost').searchParams);
-      const target = await resolveCanvasTarget(appState, params);
+      const target = await resolveCanvasTarget(appState, params, { signal: leaving.signal });
       if (closed || ws.readyState !== WebSocket.OPEN) return;
 
       const startSec = target.live ? 0 : Math.max(0, Number(params.start) || 0);
-      log.info(TAG, `start ${params.type} "${target.title || target.activityId}"${startSec ? ` @${Math.round(startSec)}s` : ''}`);
+      log.info(TAG, `start ${params.type} "${target.title || target.activityId}"${startSec ? ` @${Math.round(startSec)}s` : ''} (${params.format === 'mp4' ? 'H.264' : 'basic'})`);
       run(target, target, target.fallback, startSec, params.format);
 
-      appState.attachStreamHeartbeat?.(req, ws);
+      // A live channel's requests to the proxy count as the open stream already.
+      if (!(target.live && target.proxied)) appState.attachStreamHeartbeat?.(req, ws);
       const playing = {
         ip: req.ip, ua: req.get('user-agent') || '', kind: target.live ? 'live' : 'vod', id: target.activityId,
         viewerId: appState.viewers?.get(params.viewer)?.id ?? null,
@@ -181,6 +194,7 @@ function attachCanvasWebSocket({ servers, app, appState, access, pingMs = PING_M
       appState.activity?.claim({ ...playing, title: target.title });
       if (appState.activity) ws.once('close', appState.activity.touch(playing));
     } catch (e) {
+      if (closed) return;
       log.warn(TAG, `could not start stream: ${e.message}`);
       ws.close(1011, 'Could not start the stream');
       cleanup();

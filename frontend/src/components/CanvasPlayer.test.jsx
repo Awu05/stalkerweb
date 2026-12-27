@@ -172,9 +172,11 @@ describe('a movie', () => {
 })
 
 describe('connecting', () => {
-  it('gives up on a stream that connects but sends nothing', async () => {
+  it('gives a slow start 30 seconds, then gives up', async () => {
     await render(live())
-    await advance(15_000)
+    await advance(29_000)
+    expect(host.textContent).toContain('Connecting')
+    await advance(1_000)
     expect(host.textContent).toContain('did not start')
     expect(last().open).toBe(false)
     expect(button('Retry')).toBeTruthy()

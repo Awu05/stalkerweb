@@ -60,8 +60,11 @@ function ts() {
   return `${hh}:${mm}:${ss}`;
 }
 
+const hidden = new Set();
+
 function write(level, tag, msg) {
   if (LEVELS[level] < MIN) return;
+  for (const secret of hidden) msg = String(msg).replaceAll(secret, '***');
   capture(level, tag, msg);
   const line = [
     c('dim', ts()),
@@ -79,6 +82,9 @@ module.exports = {
   info:  (tag, msg) => write('info',  tag, msg),
   warn:  (tag, msg) => write('warn',  tag, msg),
   error: (tag, msg) => write('error', tag, msg),
+
+  /** Never writes this text out: a key or token that could turn up in a logged URL. */
+  hide: (secret) => { if (secret) hidden.add(secret); },
 
   // Live log monitor hooks (see routes/logs.js)
   events: emitter,   // emits 'log' with each captured record

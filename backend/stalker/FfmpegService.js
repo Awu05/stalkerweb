@@ -101,12 +101,13 @@ function probeFailureReason(stderr) {
   return lines.filter((l) => !PROBE_NOISE.test(l)).pop() || lines.pop() || null;
 }
 
-async function probeCodecs(streamUrl, headers = null) {
-  const cacheKey = probeCacheKey(streamUrl);
+/** `sourceUrl`: the provider's link behind `streamUrl`, to cache under. `signal`: ends the probe early. */
+async function probeCodecs(streamUrl, headers = null, { oneRequest = false, sourceUrl = streamUrl, signal } = {}) {
+  const cacheKey = probeCacheKey(sourceUrl);
   const hit = _probeCache.get(cacheKey);
   if (hit && Date.now() - hit.ts < PROBE_TTL_MS) return hit.probe;
 
-  const inputArgs = _inputArgs(streamUrl, headers);
+  const inputArgs = [..._inputArgs(streamUrl, headers), ...(oneRequest ? ONE_REQUEST : [])];
   return new Promise((resolve) => {
     const probe = spawn('ffprobe', [
       ...inputArgs,
@@ -124,7 +125,12 @@ async function probeCodecs(streamUrl, headers = null) {
     probe.stdout.on('data', d => { out += d.toString(); });
     probe.stderr.on('data', d => { if (errOut.length < 4000) errOut += d.toString(); });
 
+    const stop = () => probe.kill('SIGKILL');
+    signal?.addEventListener('abort', stop);
+    if (signal?.aborted) stop();
+
     const finish = (result) => {
+      signal?.removeEventListener('abort', stop);
       // A probe that read nothing (a stalled source, a stale token) isn't kept.
       if (result && (result.video || result.audio)) _probeCache.set(cacheKey, { probe: result, ts: Date.now() });
       resolve(result);
@@ -185,6 +191,11 @@ function describeStreams(v, a, container) {
 }
 
 // ── Input args for each protocol ─────────────────────────────────────────────
+
+// An HLS playlist read one piece at a time. By default FFmpeg asks for the next
+// piece while it reads one, and waits for that answer: over a single connection
+// (routes/proxy.js) it never comes. FFmpeg refuses the option for other inputs.
+const ONE_REQUEST = ['-http_multiple', '0'];
 
 function _inputArgs(url, headers = null) {
   const lower = url.toLowerCase();
@@ -278,8 +289,9 @@ function buildDownloadArgs(streamUrl, headers, outPath, probe = null) {
 //             B-frames: they would shift the picture against the sound.
 //   'mpegts'  MPEG1 + MP2 in MPEG-TS, the only pair JSMpeg decodes. -re paces
 //             it, as JSMpeg takes frames in real time.
+const CANVAS_HEIGHT = 720;
 const CANVAS_MP4 = [
-  '-map', '0:v:0?', '-vf', "scale=-2:'min(720,trunc(ih/2)*2)',format=yuv420p",
+  '-map', '0:v:0?', '-vf', `scale=-2:'min(${CANVAS_HEIGHT},trunc(ih/2)*2)',format=yuv420p`,
   '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-maxrate', '5000k', '-bufsize', '10000k',
   '-profile:v', 'high', '-bf', '0', '-g', '60',
   '-map', '0:a:0?', '-c:a', 'aac', '-b:a', '160k', '-ar', '48000', '-ac', '2',
@@ -293,10 +305,10 @@ const CANVAS_VIDEO = [
 ];
 const CANVAS_AUDIO = ['-map', '0:a:0?', '-c:a', 'mp2', '-b:a', '128k', '-ar', '44100', '-ac', '2'];
 
-function canvasArgs(streamUrl, headers = null, startSec = 0, format = 'mpegts') {
+function canvasArgs(streamUrl, headers = null, startSec = 0, format = 'mpegts', { oneRequest = false } = {}) {
   const start = Number.isFinite(Number(startSec)) && Number(startSec) > 0 ? Math.floor(Number(startSec)) : 0;
   const seek = start > 0 ? ['-ss', String(start)] : [];
-  const input = [...seek, ..._inputArgs(streamUrl, headers), '-i', streamUrl];
+  const input = [...seek, ..._inputArgs(streamUrl, headers), ...(oneRequest ? ONE_REQUEST : []), '-i', streamUrl];
   if (format === 'mp4') return ['-hide_banner', '-loglevel', 'warning', ...input, ...CANVAS_MP4];
   return [
     '-hide_banner', '-loglevel', 'warning', '-re', ...input, ...CANVAS_VIDEO, ...CANVAS_AUDIO,
@@ -375,4 +387,4 @@ async function transcode(streamUrl, req, res, headers = null, { onDelivery } = {
   });
 }
 
-module.exports = { isAvailable, transcode, deliveryOf, _codecPlan, probeCodecs, browserDirectPlayable, buildDownloadArgs, canvasArgs, describeStreams, probeCacheKey, probeFailureReason, _containerFromFormat };
+module.exports = { isAvailable, transcode, deliveryOf, _codecPlan, probeCodecs, browserDirectPlayable, buildDownloadArgs, canvasArgs, CANVAS_HEIGHT, describeStreams, probeCacheKey, probeFailureReason, _containerFromFormat };
