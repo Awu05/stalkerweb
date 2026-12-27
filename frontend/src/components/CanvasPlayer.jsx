@@ -7,6 +7,7 @@ import { loadCanvasEngine } from '@/lib/canvasPlayback'
 import { Slider } from '@/components/ui/slider'
 import CanvasModeMenu from '@/components/CanvasModeMenu'
 
+const START_TIMEOUT_MS = 30_000     // a 4K channel on a small server takes a while
 const SILENCE_TIMEOUT_MS = 15_000
 const RECONNECT_MS = 5_000
 const DEFAULT_VOLUME = 80
@@ -119,13 +120,14 @@ export default function CanvasPlayer({
         if (started) return lost(1006, 'no data from the server')
         halt()
         fail('The canvas stream did not start. The server or the source is not answering.')
-      }, SILENCE_TIMEOUT_MS)
+      }, started ? SILENCE_TIMEOUT_MS : START_TIMEOUT_MS)
     }
 
     const onData = () => { if (!over) awaitData() }
     const onStart = () => {
       if (over || started) return
       started = true
+      awaitData()
       playedUrlRef.current = wsUrl
       setStatus('playing')
     }

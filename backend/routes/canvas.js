@@ -12,6 +12,8 @@ const sessionMiddleware = require('../middleware/session');
 const FfmpegService = require('../stalker/FfmpegService');
 const { vodKey } = require('../lib/activity');
 const { isPrivateOrLoopbackHost } = require('../lib/privateHost');
+const { oneVariant } = require('../lib/hlsVariant');
+const { isPlaylistUrl } = require('./proxy').helpers;
 const log = require('../logger');
 const TAG = 'canvas';
 
@@ -20,22 +22,46 @@ function headersFor(manager, url) {
 }
 
 /**
+ * How FFmpeg reads a stream: { url, headers, proxied, sourceUrl }. Ordinary HLS
+ * goes through this server's own /proxy (at `path`), as the players read it: the
+ * provider's stream servers take one connection per link and hang any other
+ * (routes/proxy.js). FFmpeg opens one for the playlist and one for the video;
+ * the proxy sends both over one. Anything else is one connection already, and
+ * is read straight from the provider.
+ */
+async function sourceOf(appState, manager, url, path, isHls, signal) {
+  const direct = { url, headers: headersFor(manager, url), proxied: false, sourceUrl: url };
+  if (!isHls) return direct;
+  const headers = { 'User-Agent': appState.internalUA };
+  try {
+    const picked = await oneVariant(appState.selfUrl(path), headers, FfmpegService.CANVAS_HEIGHT, { signal });
+    if (picked) return { url: picked, headers, proxied: true, sourceUrl: url };
+  } catch (e) {
+    if (signal?.aborted) throw e;
+    log.warn(TAG, `could not read the stream through the proxy (${e.message}) — reading it directly`);
+  }
+  return direct;
+}
+
+/**
  * Resolve what a canvas WebSocket or info request should play, from query
  * parameters shaped like the player URLs: type=live&id=… or type=vod&videoId=…
- * Returns { url, headers, live, title, activityId, fallback }: activityId is
- * the title's id in Settings → Activity, fallback a second { url, headers } to
- * try, or null. Throws { status, message } on error.
+ * Returns sourceOf()'s fields and { live, title, activityId, fallback }:
+ * activityId is the title's id in Settings → Activity, fallback a second
+ * { url, headers } to try, or null. Throws { status, message } on error, and
+ * when `signal` aborts.
  */
-async function resolveCanvasTarget(appState, params) {
+async function resolveCanvasTarget(appState, params, { signal } = {}) {
   const type = String(params.type || '');
   if (type === 'live') {
     const rawId = String(params.id ?? '');
     if (!/^\d+$/.test(rawId)) throw Object.assign(new Error('Invalid channel ID'), { status: 400 });
-    const channel = await appState.channelManager?.waitForChannel(rawId);
+    const manager = appState.channelManager;
+    const channel = await manager?.waitForChannel(rawId);
     if (!channel) throw Object.assign(new Error('Channel not found'), { status: 404 });
     let resolved;
     try {
-      resolved = await appState.channelManager.resolveStream(channel);
+      resolved = await manager.resolveStream(channel);
     } catch (e) {
       throw Object.assign(new Error(`Stream resolution failed: ${e.message}`), { status: 502 });
     }
@@ -43,12 +69,13 @@ async function resolveCanvasTarget(appState, params) {
     if (!url) throw Object.assign(new Error('Could not resolve stream URL'), { status: 502 });
     // Some portals' create_link answers with a broken link while the channel's
     // own works (see /proxy/stream).
-    const rawUrl = appState.channelManager.getRawStreamUrl?.(channel);
+    const rawUrl = manager.getRawStreamUrl?.(channel);
     const fallback = rawUrl && /^https?:\/\//i.test(rawUrl) && rawUrl !== url
-      ? { url: rawUrl, headers: headersFor(appState.channelManager, rawUrl) } : null;
+      ? { url: rawUrl, headers: headersFor(manager, rawUrl) } : null;
+    const source = await sourceOf(appState, manager, url, `/proxy/stream/${rawId}`, resolved.type === 'hls', signal);
     appState.touchActivity?.();
     return {
-      url, headers: headersFor(appState.channelManager, url), fallback,
+      ...source, fallback,
       live: true, title: channel.name || '', channelId: rawId, activityId: String(channel.uniqueId ?? rawId),
     };
   }
@@ -73,9 +100,13 @@ async function resolveCanvasTarget(appState, params) {
       log.warn(TAG, `blocked a VOD link to a private address: ${host}`);
       throw Object.assign(new Error('Forbidden'), { status: 403 });
     }
+    const q = new URLSearchParams({
+      videoId, cmd: params.cmd || '', series: String(series), seasonId: params.seasonId || '', episodeId: params.episodeId || '',
+    });
+    const source = await sourceOf(appState, appState.vodManager, url, `/proxy/vod/stream?${q}`, isPlaylistUrl(url), signal);
     appState.touchActivity?.();
     return {
-      url, headers: headersFor(appState.vodManager, url), fallback: null,
+      ...source, fallback: null,
       live: false, title: String(params.title || ''), activityId: vodKey(params),
     };
   }
@@ -88,9 +119,12 @@ module.exports = function canvasRoutes(appState) {
   const requireSession = sessionMiddleware(appState);
 
   router.get('/info', requireSession, async (req, res) => {
+    const ctrl = new AbortController();
+    res.once('close', () => ctrl.abort());
+    const { signal } = ctrl;
     try {
-      const target = await resolveCanvasTarget(appState, req.query);
-      const probe = await FfmpegService.probeCodecs(target.url, target.headers);
+      const target = await resolveCanvasTarget(appState, req.query, { signal });
+      const probe = await FfmpegService.probeCodecs(target.url, target.headers, { oneRequest: target.proxied, sourceUrl: target.sourceUrl, signal });
       res.json({
         duration: probe?.duration || null,
         video: probe?.video || null,
@@ -98,6 +132,7 @@ module.exports = function canvasRoutes(appState) {
         title: target.title,
       });
     } catch (e) {
+      if (signal.aborted) return;
       const status = e.status || 502;
       if (status >= 500) log.warn(TAG, `info failed: ${e.message}`);
       res.status(status).json({ error: e.message || 'Could not read the stream' });

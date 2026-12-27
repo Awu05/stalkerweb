@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { spawn, spawnSync } from 'node:child_process'
 import express from 'express'
 import fs from 'node:fs'
@@ -76,39 +76,84 @@ describe('canvasArgs', () => {
 })
 
 describe('resolveCanvasTarget', () => {
-  const appState = (resolved = { url: 'https://cdn.example/live.m3u8' }) => {
+  const appState = (vodUrl = 'https://cdn.example/movie.mp4') => {
     const s = {
       touched: false,
       lastVod: null,
       channelManager: {
         waitForChannel: async (id) => (id === '7' ? { number: 7, name: 'News' } : null),
-        resolveStream: async () => resolved,
+        resolveStream: async () => ({ url: 'https://cdn.example/live.m3u8', type: 'hls' }),
+        getRawStreamUrl: () => 'http://cdn.example/raw',
         client: { streamHeadersFor: () => ({ 'User-Agent': 'Lavf' }) },
       },
       vodManager: {
-        getStreamUrl: async (...args) => { s.lastVod = args; return 'https://cdn.example/movie.m3u8' },
+        getStreamUrl: async (...args) => { s.lastVod = args; return vodUrl },
         client: { streamHeadersFor: () => ({ Authorization: 'Bearer token' }) },
       },
+      internalUA: 'internal',
+      selfUrl: (p) => `http://self${p}`,
       touchActivity: () => { s.touched = true },
     }
     return s
   }
 
-  it('resolves a live channel', async () => {
+  afterEach(() => vi.unstubAllGlobals())
+  const proxyAnswers = (body, type = 'application/vnd.apple.mpegurl', status = 200) => {
+    const fetch = vi.fn(async () => new globalThis.Response(body, { status, headers: { 'Content-Type': type } }))
+    vi.stubGlobal('fetch', fetch)
+    return fetch
+  }
+  const MEDIA = '#EXTM3U\n#EXTINF:2,\na.ts\n'
+
+  it("reads an HLS channel through this server's own proxy", async () => {
     const s = appState()
+    proxyAnswers(MEDIA)
     const target = await resolveCanvasTarget(s, { type: 'live', id: '7' })
-    expect(target).toMatchObject({ url: 'https://cdn.example/live.m3u8', headers: { 'User-Agent': 'Lavf' }, live: true, title: 'News' })
+    expect(target).toMatchObject({
+      url: 'http://self/proxy/stream/7', headers: { 'User-Agent': 'internal' }, proxied: true, sourceUrl: 'https://cdn.example/live.m3u8',
+      fallback: { url: 'http://cdn.example/raw', headers: { 'User-Agent': 'Lavf' } }, live: true, title: 'News',
+    })
     expect(s.touched).toBe(true)
+  })
+
+  it.each(['mpegts', 'native', 'unsupported'])('reads a %s channel straight from the provider', async (type) => {
+    const s = appState()
+    const fetch = proxyAnswers(MEDIA)
+    s.channelManager.resolveStream = async () => ({ url: 'http://cdn.example/x', type })
+    expect(await resolveCanvasTarget(s, { type: 'live', id: '7' })).toMatchObject({ url: 'http://cdn.example/x', headers: { 'User-Agent': 'Lavf' }, proxied: false })
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['is a raw stream after all', 'G', 'video/mp2t', 200],
+    ['has pieces that are byte ranges', '#EXTM3U\n#EXTINF:2,\n#EXT-X-BYTERANGE:10@0\na.ts\n', undefined, 200],
+    ['has its sound in a separate track', '#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",URI="a.m3u8"\n#EXT-X-STREAM-INF:BANDWIDTH=1,AUDIO="a"\nv.m3u8\n', undefined, 200],
+    ['the proxy could not open', '', undefined, 502],
+  ])('reads a link straight from the provider when it %s', async (_name, body, type, status) => {
+    proxyAnswers(body, type, status)
+    expect(await resolveCanvasTarget(appState(), { type: 'live', id: '7' })).toMatchObject({ url: 'https://cdn.example/live.m3u8', proxied: false })
+  })
+
+  it('stops opening when the browser has left', async () => {
+    let stopped = false
+    vi.stubGlobal('fetch', (_url, { signal }) => new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => { stopped = true; reject(signal.reason) })
+    }))
+    const ctrl = new globalThis.AbortController()
+    const opening = resolveCanvasTarget(appState(), { type: 'live', id: '7' }, { signal: ctrl.signal })
+    setTimeout(() => ctrl.abort(), 20)
+    await expect(opening).rejects.toThrow()
+    expect(stopped).toBe(true)
   })
 
   it('rejects an unknown live channel', async () => {
     await expect(resolveCanvasTarget(appState(), { type: 'live', id: '8' })).rejects.toMatchObject({ status: 404 })
   })
 
-  it('resolves a VOD title with its episode query', async () => {
+  it('reads a movie file straight from its server, with the portal headers', async () => {
     const s = appState()
     const target = await resolveCanvasTarget(s, { type: 'vod', videoId: '12', cmd: 'movie', series: '2', seasonId: 's1', episodeId: 'e3' })
-    expect(target).toMatchObject({ live: false, headers: { Authorization: 'Bearer token' } })
+    expect(target).toMatchObject({ url: 'https://cdn.example/movie.mp4', proxied: false, live: false, headers: { Authorization: 'Bearer token' } })
     expect(s.lastVod).toEqual(['12', 'movie', 2, { seasonId: 's1', episodeId: 'e3' }])
   })
 
@@ -116,14 +161,6 @@ describe('resolveCanvasTarget', () => {
     const s = appState()
     s.vodManager.getStreamUrl = async () => url
     await expect(resolveCanvasTarget(s, { type: 'vod', videoId: '12', cmd: url })).rejects.toMatchObject({ status: 403 })
-  })
-
-  it("offers the channel's own link as a fallback, only when it differs", async () => {
-    const s = appState()
-    s.channelManager.getRawStreamUrl = () => 'http://cdn.example/raw'
-    expect((await resolveCanvasTarget(s, { type: 'live', id: '7' })).fallback).toEqual({ url: 'http://cdn.example/raw', headers: { 'User-Agent': 'Lavf' } })
-    s.channelManager.getRawStreamUrl = () => 'https://cdn.example/live.m3u8'
-    expect((await resolveCanvasTarget(s, { type: 'live', id: '7' })).fallback).toBeNull()
   })
 
   it('rejects unknown stream types and missing VOD ids', async () => {
@@ -150,7 +187,7 @@ it.skipIf(!hasFfmpeg)('serves the canvas info endpoint and streams MPEG-TS over 
   const mediaUrl = `http://127.0.0.1:${media.address().port}/src.ts`
   const appState = {
     sessionManager: { isAuthenticated: () => true },
-    channelManager: { waitForChannel: async () => ({ name: 'News' }), resolveStream: async () => ({ url: mediaUrl }) },
+    channelManager: { waitForChannel: async () => ({ name: 'News' }), resolveStream: async () => ({ url: mediaUrl, type: 'mpegts' }) },
     touchActivity: () => {},
   }
   const app = express()

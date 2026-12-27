@@ -298,4 +298,4 @@ async function fetchPiece({ url, range }, o, file, start, onBytes, idleMs) {
   }
 }
 
-module.exports = { hlsConcat };
+module.exports = { hlsConcat, attrsOf, separateAudio };

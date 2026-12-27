@@ -12,6 +12,7 @@ const FfmpegService = require('../stalker/FfmpegService')
 const { createAccess } = require('../lib/access')
 const { ActivityTracker } = require('../lib/activity')
 const { inUse } = require('../lib/streamLimit')
+const log = require('../logger')
 const { attachCanvasWebSocket } = require('../lib/canvasWebSocket')
 
 const KEY = 'a-long-enough-access-key'
@@ -67,11 +68,14 @@ beforeEach(() => {
     sessionManager: { isAuthenticated: () => true },
     channelManager: {
       waitForChannel: async () => ({ uniqueId: 'u7', name: 'News' }),
-      resolveStream: async () => ({ url: 'http://cdn.example/live' }),
+      resolveStream: async () => ({ url: 'http://cdn.example/live', type: 'mpegts' }),
       getRawStreamUrl: () => 'http://cdn.example/raw',
       recordStreamSuccess: vi.fn(),
       recordStreamError: vi.fn(),
     },
+    vodManager: { getStreamUrl: async () => 'http://cdn.example/film.mp4' },
+    internalUA: 'internal',
+    selfUrl: (path) => `http://self${path}`,
   }
 })
 afterEach(async () => {
@@ -154,16 +158,41 @@ describe('streams', () => {
     expect(procs[0].killed).toBe(true)
   })
 
+  // Its own requests to /proxy are stubbed away here: what counts is this socket.
+  it.each([
+    ['a film', 'type=vod&videoId=5', 1],
+    ['a live channel, which its requests to the proxy count already', 'type=live&id=7', 0],
+  ])('counts HLS read through the proxy: %s', async (_name, query, count) => {
+    const realFetch = globalThis.fetch
+    vi.stubGlobal('fetch', async (url, o) => (String(url).startsWith('http://self') ? new globalThis.Response('#EXTM3U\n#EXTINF:2,\na.ts\n', { headers: { 'Content-Type': 'application/vnd.apple.mpegurl' } }) : realFetch(url, o)))
+    appState.vodManager.getStreamUrl = async () => 'http://cdn.example/film.m3u8'
+    appState.channelManager.resolveStream = async () => ({ url: 'http://cdn.example/live.m3u8', type: 'hls' })
+    try {
+      await start()
+      const ws = open(query)
+      await started()
+      expect(procs[0].args[procs[0].args.indexOf('-i') + 1]).toMatch(/^http:\/\/self\/proxy/)
+      expect(procs[0].args).toContain('-http_multiple')
+      await vi.waitFor(() => expect(appState.activity.list()).toHaveLength(1))
+      expect(appState.activeStreams).toBe(count)
+      ws.close()
+      await vi.waitFor(() => expect(appState.activeStreams).toBe(0))
+    } finally { vi.unstubAllGlobals() }
+  })
+
   it("tries the channel's own link once when the first gives nothing", async () => {
     await start()
-    const ws = open()
+    const ws = open('type=live&id=7&format=mp4')
     await started()
     procs[0].emit('close', 1, null)
     await started(2)
     expect(procs[0].args).toContain('http://cdn.example/live')
     expect(procs[1].args).toContain('http://cdn.example/raw')
+    expect(procs[1].args).toContain('libx264')
+    const warn = vi.spyOn(log, 'warn')
     procs[1].emit('close', 1, null)
     expect(await ws.closed).toEqual({ code: 1011, reason: 'Stream stopped' })
+    expect(warn.mock.calls.filter(([, msg]) => /without any video/.test(msg))).toEqual([])
     expect(appState.channelManager.recordStreamSuccess).not.toHaveBeenCalled()
     expect(appState.channelManager.recordStreamError).toHaveBeenCalledTimes(1)
   })
@@ -181,16 +210,25 @@ describe('streams', () => {
     expect(procs).toHaveLength(1)
   })
 
-  it('sends the format asked for, on the fallback link too', async () => {
+  it('says in the log when the browser gave up before any video, and what FFmpeg was at', async () => {
+    const warn = vi.spyOn(log, 'warn')
+    await start()
+    const ws = open()
+    await started()
+    procs[0].stderr.write('Opening http://x\nConnection timed out\n')
+    await new Promise((r) => setTimeout(r, 50))
+    ws.close()
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledWith('canvas', expect.stringMatching(/"News" stopped after .* without any video .*Connection timed out/)))
+  })
+
+  it('sends the format asked for', async () => {
     await start()
     open('type=live&id=7&format=mp4')
     await started()
-    procs[0].emit('close', 1, null)
-    await started(2)
-    for (const p of procs) expect(p.args).toContain('libx264')
+    expect(procs[0].args).toContain('libx264')
     open()
-    await started(3)
-    expect(procs[2].args).toContain('mpeg1video')
+    await started(2)
+    expect(procs[1].args).toContain('mpeg1video')
   })
 
   it('holds FFmpeg back while the browser has enough', async () => {
