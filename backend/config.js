@@ -30,10 +30,13 @@ const config = {
   castIdleMs: parseInt(process.env.CAST_IDLE_MS || '', 10) > 0 ? parseInt(process.env.CAST_IDLE_MS, 10) : 10 * 60 * 1000,
   dataDir: process.env.DATA_DIR || path.join(__dirname, '..', 'data'),
   nodeEnv: process.env.NODE_ENV || 'development',
-  // Optional HTTPS listener (see server.js): port plus PEM certificate and key.
+  // Optional HTTPS listener (see server.js): its port, and a PEM certificate and
+  // key. Without those a self-signed one is made (lib/tlsCert.js), also naming
+  // the hosts in HTTPS_HOSTS.
   httpsPort: parseInt(process.env.HTTPS_PORT || '0', 10) || 0,
   httpsCert: process.env.HTTPS_CERT || '',
   httpsKey: process.env.HTTPS_KEY || '',
+  httpsHosts: (process.env.HTTPS_HOSTS || '').split(',').map((h) => h.trim()).filter(Boolean),
   // Optional access key (see lib/access.js). Unset = no login, as before.
   accessKey: (process.env.ACCESS_KEY || '').trim(),
   // Live delay buffer default, seconds (0 = off); Settings can override.

@@ -29,6 +29,10 @@ const log = require('../logger');
 const TAG = 'access';
 
 const COOKIE = 'sw_session';
+// Browsers share cookies between ports but won't let an HTTP page replace a
+// Secure one, so the built-in HTTPS listener uses its own name. Otherwise
+// signing in there would block signing in on the HTTP address.
+const cookieName = (req) => (req.socket?.encrypted ? `${COOKIE}_tls` : COOKIE);
 const COOKIE_MAX_AGE_S = 365 * 24 * 3600;
 const FAIL_LIMIT = 10;                   // wrong keys from one address…
 const GLOBAL_FAIL_LIMIT = 200;           // …or from everywhere together…
@@ -220,7 +224,7 @@ function createAccess({ key = '', logToken = false, logger = log, now = Date.now
   // The grant a request carries without a /k/ prefix (or 'locked').
   function grantOf(req) {
     if (req.accessGrant) return req.accessGrant;
-    if (sameSecret(readCookie(req, COOKIE), sessionToken)) return 'full';
+    if (sameSecret(readCookie(req, cookieName(req)), sessionToken)) return 'full';
     const bearer = /^Bearer\s+(.+)$/i.exec(req.get('authorization') || '');
     if (bearer) {
       const grant = check(req, bearer[1].trim());
@@ -259,7 +263,7 @@ function createAccess({ key = '', logToken = false, logger = log, now = Date.now
   // ── /api/access ─────────────────────────────────────────────────────────────
 
   function setCookie(req, res, value, maxAge) {
-    const parts = [`${COOKIE}=${value}`, 'Path=/', 'HttpOnly', 'SameSite=Lax', `Max-Age=${maxAge}`];
+    const parts = [`${cookieName(req)}=${value}`, 'Path=/', 'HttpOnly', 'SameSite=Lax', `Max-Age=${maxAge}`];
     if (req.secure) parts.push('Secure');
     res.append('Set-Cookie', parts.join('; '));
   }

@@ -61,8 +61,9 @@ module.exports = function settingsModule(config, appState = null, access = null)
       idle_timeout_minutes:    appState ? Math.round(appState.idleTimeoutMs / 60000) : null,
       idle_timeout_default:    appState?.idleTimeoutDefaultMinutes ?? null,
       // Built-in HTTPS port (HTTPS_PORT), so the Setup page can offer an
-      // https:// Stremio link while the UI itself is open over HTTP.
-      https_port:              config.httpsPort || null,
+      // https:// Stremio link while the UI itself is open over HTTP. Not with
+      // the self-signed certificate, which Stremio refuses.
+      https_port:              (config.httpsCert && config.httpsPort) || null,
       // Live delay buffer, seconds (0 = off): saved, else LIVE_BUFFER_SECONDS.
       live_buffer_seconds:     saved.live_buffer_seconds ?? config.liveBufferSeconds ?? 0,
       live_buffer_default:     config.liveBufferSeconds ?? 0,
