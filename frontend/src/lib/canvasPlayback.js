@@ -147,7 +147,7 @@ function dropAudioWhileSuspended(out) {
 /** JSMpeg with the interface of WebCodecsPlayer. */
 function jsmpegPlayer(JSMpeg) {
   return class {
-    idle = false
+    buffered = false
 
     constructor(url, { canvas, volume, onData, onStart, onClose }) {
       this.player = new JSMpeg.Player(url, {
@@ -181,8 +181,14 @@ function jsmpegPlayer(JSMpeg) {
 }
 
 async function canUseWebCodecs() {
-  if (typeof VideoDecoder !== 'function' || typeof AudioContext !== 'function') return false
-  try { return (await VideoDecoder.isConfigSupported({ codec: 'avc1.64001f' })).supported } catch { return false }
+  if (typeof VideoDecoder !== 'function' || typeof AudioDecoder !== 'function') return false
+  try {
+    const [video, audio] = await Promise.all([
+      VideoDecoder.isConfigSupported({ codec: 'avc1.64001f' }),
+      AudioDecoder.isConfigSupported({ codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2 }),
+    ])
+    return video.supported && audio.supported
+  } catch { return false }
 }
 
 /** The best player this browser can run: { Player, format }, `format` being the stream it takes. */

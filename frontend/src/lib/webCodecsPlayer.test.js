@@ -2,18 +2,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import WebCodecsPlayer from './webCodecsPlayer'
 
-// MP4Box, handing over what a test says arrived.
-const box = vi.hoisted(() => ({ last: null }))
-vi.mock('mp4box', () => ({
-  Endianness: {},
-  DataStream: class { buffer = new ArrayBuffer(16) },
-  createFile: () => (box.last = {
-    appendBuffer({ samples }) { samples.forEach((s) => this.onSamples(...s)) }, flush() {}, start() {}, setExtractionOptions() {}, releaseUsedSamples: vi.fn(),
-    getTrackById: () => ({ mdia: { minf: { stbl: { stsd: { entries: [{ avcC: { write() {} } }] } } } } }),
-  }),
+// The MP4 reader, handing over what a test says arrived.
+const mp4 = vi.hoisted(() => ({ last: null }))
+vi.mock('./mp4Stream', () => ({
+  default: class {
+    constructor(hooks) { Object.assign(this, hooks); mp4.last = this }
+    push(samples) { samples.forEach((s) => this.onSamples(...s)) }
+  },
 }))
 
-let audio, socket, videoDecoder, drawn, sounds, hooks, player
+let audio, socket, videoDecoder, audioDecoder, drawn, sounds, hooks, player
 const FPS = 10
 const advance = (ms) => vi.advanceTimersByTimeAsync(ms)
 
@@ -31,6 +29,7 @@ class FakeVideoDecoder extends Decoder {
   decode({ timestamp }) { this.init.output({ timestamp, displayWidth: 1280, displayHeight: 720, close: vi.fn() }) }
 }
 class FakeAudioDecoder extends Decoder {
+  constructor(init) { super(init); audioDecoder = this }
   decode({ timestamp }) {
     this.init.output({ timestamp, numberOfChannels: 1, numberOfFrames: 4800, sampleRate: 48000, copyTo() {}, close() {} })
   }
@@ -39,16 +38,13 @@ class FakeAudioDecoder extends Decoder {
 /** `seconds` more of picture and sound arrive. */
 let sent
 function arrive(seconds, tracks = ['video', 'audio']) {
-  const samples = tracks.map((kind) => [kind === 'video' ? 1 : 2, kind, Array.from({ length: seconds * FPS }, (_, i) => ({
-    is_sync: i === 0, cts: sent * FPS + i, duration: 1, timescale: FPS, data: new Uint8Array(1), number: i,
+  const samples = tracks.map((kind) => [kind, Array.from({ length: seconds * FPS }, (_, i) => ({
+    is_sync: i === 0, cts: sent * FPS + i, duration: 1, timescale: FPS, data: new Uint8Array(1),
   }))])
-  socket.onmessage({ data: { byteLength: 8, samples } })
+  socket.onmessage({ data: samples })
   sent += seconds
 }
-const TRACKS = {
-  videoTracks: [{ id: 1, codec: 'avc1' }],
-  audioTracks: [{ id: 2, codec: 'mp4a', audio: { sample_rate: 48000, channel_count: 2 } }],
-}
+const TRACKS = { video: { codec: 'avc1' }, audio: { codec: 'mp4a' } }
 function open(state = 'running', tracks = TRACKS) {
   audio = {
     state, startedAt: performance.now(), get currentTime() { return this.state === 'running' ? (performance.now() - this.startedAt) / 1000 : 0 },
@@ -63,7 +59,7 @@ function open(state = 'running', tracks = TRACKS) {
   const canvas = { getContext: () => ({ drawImage: (f) => drawn.push(f.timestamp / 1e6) }) }
   hooks = { onData: vi.fn(), onStart: vi.fn(), onClose: vi.fn() }
   player = new WebCodecsPlayer('ws://tv/', { canvas, volume: 1, ...hooks })
-  box.last.onReady(tracks)
+  mp4.last.onTracks(tracks)
 }
 
 beforeEach(() => {
@@ -124,11 +120,65 @@ describe('playing', () => {
   })
 
   it('plays a channel that only has sound', async () => {
-    open('running', { ...TRACKS, videoTracks: [] })
+    open('running', { ...TRACKS, video: null })
     arrive(3, ['audio'])
     await advance(1000)
     expect(hooks.onStart).toHaveBeenCalledTimes(1)
     expect(player.currentTime).toBeCloseTo(1, 1)
+  })
+})
+
+describe('one track without the other', () => {
+  it('plays the sound on under a single picture, like cover art, to its end', async () => {
+    open()
+    arrive(1)
+    arrive(9, ['audio'])
+    await advance(5000)
+    expect(player.currentTime).toBeCloseTo(5, 1)
+    expect(sounds.at(-1).when).toBeGreaterThan(5)
+    socket.onclose({ code: 1000, reason: 'Stream ended' })
+    await advance(4000)
+    expect(hooks.onClose).not.toHaveBeenCalled()
+    await advance(1500)
+    expect(hooks.onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows the picture again once it comes back', async () => {
+    open()
+    arrive(2)
+    arrive(3, ['audio'])
+    arrive(5)
+    await advance(4000)
+    expect(drawn.at(-1)).toBeLessThan(2)
+    await advance(2500)
+    expect(drawn.at(-1)).toBeCloseTo(6.5, 0)
+  })
+
+  it('goes on in silence after a sound decoding error, keeping none of the sound', async () => {
+    open()
+    arrive(3)
+    audioDecoder.init.error(new Error('bad aac'))
+    for (let i = 0; i < 5; i++) arrive(3)
+    expect(player.audioChunks).toHaveLength(0)
+    await advance(10_000)
+    expect(player.currentTime).toBeCloseTo(10, 1)
+    expect(drawn.at(-1)).toBeCloseTo(10, 0)
+    expect(hooks.onClose).not.toHaveBeenCalled()
+  })
+
+  it('waits for the picture after such an error, even if more sound had arrived', async () => {
+    open()
+    arrive(2)
+    arrive(5, ['audio'])
+    audioDecoder.init.error(new Error('bad aac'))
+    await advance(4000)
+    expect(player.currentTime).toBeCloseTo(2, 0)
+  })
+
+  it('reports a sound decoding error when there is no picture', () => {
+    open('running', { ...TRACKS, video: null })
+    audioDecoder.init.error(new Error('bad aac'))
+    expect(hooks.onClose.mock.calls).toEqual([[1011, 'bad aac']])
   })
 })
 
@@ -137,12 +187,21 @@ describe('buffering', () => {
     open()
     arrive(31)
     expect(socket.send.mock.calls).toEqual([['pause']])
-    expect(player.idle).toBe(true)
+    expect(player.buffered).toBe(true)
     await advance(10_000)
     expect(socket.send).toHaveBeenCalledTimes(1)
     await advance(2000)
     expect(socket.send.mock.calls).toEqual([['pause'], ['resume']])
-    expect(player.idle).toBe(false)
+  })
+
+  it('has something to play until the buffer runs dry', async () => {
+    open()
+    expect(player.buffered).toBe(false)
+    arrive(5)
+    await advance(4500)
+    expect(player.buffered).toBe(true)
+    await advance(1000)
+    expect(player.buffered).toBe(false)
   })
 })
 

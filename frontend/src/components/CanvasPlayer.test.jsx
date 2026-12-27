@@ -27,7 +27,7 @@ vi.mock('@/lib/appContext', () => ({ useApp: () => ({ showAdult: true }) }))
 const engine = vi.hoisted(() => ({ made: [] }))
 vi.mock('@/lib/webCodecsPlayer', () => ({
   default: class {
-    constructor(url, options) { Object.assign(this, { url, options, currentTime: 0, idle: false }); engine.made.push(this) }
+    constructor(url, options) { Object.assign(this, { url, options, currentTime: 0, buffered: false }); engine.made.push(this) }
     stop() {}
     destroy() {}
   },
@@ -194,9 +194,9 @@ describe('connecting', () => {
 })
 
 describe('a browser with WebCodecs', () => {
-  const start = async (supported) => {
-    vi.stubGlobal('VideoDecoder', class { static isConfigSupported = async () => ({ supported }) })
-    vi.stubGlobal('AudioContext', class {})
+  const start = async (video, audio = true) => {
+    vi.stubGlobal('VideoDecoder', class { static isConfigSupported = async () => ({ supported: video }) })
+    vi.stubGlobal('AudioDecoder', audio === null ? undefined : class { static isConfigSupported = async () => ({ supported: audio }) })
     await render(vod({ startAt: 100 }))
     await vi.waitFor(() => expect(engine.made.length + sockets.length).toBe(1))
   }
@@ -210,8 +210,8 @@ describe('a browser with WebCodecs', () => {
     expect(options().volume).toBe(0.8)
   })
 
-  it('falls back to JSMpeg when it cannot decode H.264', async () => {
-    await start(false)
+  it.each([['H.264', false, true], ['AAC', true, false], ['any sound', true, null]])('falls back to JSMpeg when it cannot decode %s', async (_what, video, audio) => {
+    await start(video, audio)
     expect(engine.made).toHaveLength(0)
     expect(last().url.searchParams.has('format')).toBe(false)
   })
@@ -224,13 +224,13 @@ describe('a browser with WebCodecs', () => {
     expect(button('Pause')).toBeTruthy()
   })
 
-  it('does not take a full buffer for a dead stream', async () => {
+  it('plays on through a gap in the connection while something is buffered', async () => {
     await start(true)
     act(() => { options().onData(); options().onStart() })
-    player().idle = true
+    player().buffered = true
     await advance(40_000)
     expect(button('Pause')).toBeTruthy()
-    player().idle = false
+    player().buffered = false
     await advance(15_000)
     expect(host.textContent).toContain('no data from the server')
   })

@@ -263,6 +263,11 @@ function createAccess({ key = '', logToken = false, logger = log, now = Date.now
   // ── /api/access ─────────────────────────────────────────────────────────────
 
   function setCookie(req, res, value, maxAge) {
+    // Built-in HTTPS used to share the HTTP address's cookie name. One it left
+    // is Secure, which blocks signing in over HTTP until it's removed here.
+    if (cookieName(req) !== COOKIE && readCookie(req, COOKIE) !== null) {
+      res.append('Set-Cookie', `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure`);
+    }
     const parts = [`${cookieName(req)}=${value}`, 'Path=/', 'HttpOnly', 'SameSite=Lax', `Max-Age=${maxAge}`];
     if (req.secure) parts.push('Secure');
     res.append('Set-Cookie', parts.join('; '));

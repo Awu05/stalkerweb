@@ -74,7 +74,7 @@ it('signing in over HTTPS leaves the HTTP address its own cookie', async () => {
     }, (res) => {
       let text = ''
       res.on('data', (d) => { text += d })
-      res.on('end', () => resolve({ json: JSON.parse(text), cookie: res.headers['set-cookie']?.[0] }))
+      res.on('end', () => resolve({ json: JSON.parse(text), cookie: res.headers['set-cookie']?.[0], cookies: res.headers['set-cookie'] }))
     })
     req.on('error', reject)
     req.end(body && JSON.stringify(body))
@@ -88,6 +88,13 @@ it('signing in over HTTPS leaves the HTTP address its own cookie', async () => {
     expect((await ask(1, 'GET', 'status', { cookie: pair(secure.cookie) })).json.authenticated).toBe(true)
     expect((await ask(0, 'GET', 'status', { cookie: pair(plain.cookie) })).json.authenticated).toBe(true)
     expect(name((await ask(1, 'POST', 'logout')).cookie)).toBe(name(secure.cookie))
+
+    // One left from when both shared a name is removed, over HTTPS only.
+    const left = { body: { key: KEY }, cookie: pair(plain.cookie) }
+    const removed = expect.stringMatching(/^sw_session=;.*Max-Age=0/)
+    expect((await ask(1, 'POST', 'login', left)).cookies).toEqual([removed, expect.stringMatching(/^sw_session_tls=./)])
+    expect((await ask(1, 'POST', 'logout', left)).cookies).toContainEqual(removed)
+    expect((await ask(0, 'POST', 'login', left)).cookies).toEqual([expect.stringMatching(/^sw_session=./)])
   } finally {
     for (const s of servers) s.close()
   }

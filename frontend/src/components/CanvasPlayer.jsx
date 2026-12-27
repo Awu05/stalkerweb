@@ -115,7 +115,7 @@ export default function CanvasPlayer({
     const awaitData = () => {
       clearTimeout(silence)
       silence = setTimeout(() => {
-        if (player?.idle) return awaitData()
+        if (player?.buffered) return awaitData()
         if (started) return lost(1006, 'no data from the server')
         halt()
         fail('The canvas stream did not start. The server or the source is not answering.')
