@@ -290,15 +290,19 @@ function buildDownloadArgs(streamUrl, headers, outPath, probe = null) {
 //   'mpegts'  MPEG1 + MP2 in MPEG-TS, the only pair JSMpeg decodes. -re paces
 //             it, as JSMpeg takes frames in real time.
 const CANVAS_HEIGHT = 720;
-// Sound from the first moment on, with silence wherever the source has none:
-// browsers' AAC decoder and JSMpeg count samples, not timestamps, so a gap would
-// close up and leave the sound ahead of the picture for good.
-const CANVAS_NO_GAPS = 'aresample=async=1:first_pts=0';
+// Silence wherever the source's sound has a gap: browsers' AAC decoder and JSMpeg
+// count samples, not timestamps, and would close it up. Not first_pts=0 for a late
+// start: FFmpeg sets its filters up anew when the sound's format changes, and would
+// then add silence as long as all that had played. The players see to the start.
+const CANVAS_NO_GAPS = 'aresample=async=1';
+// FFmpeg takes mono down 3 dB on its way to stereo, and browsers don't: raised by as much first.
+const CANVAS_MONO = 'aeval=val(ch)*if(eq(nb_in_channels\\,1)\\,sqrt(2)\\,1):c=same';
+const CANVAS_SOUND = `${CANVAS_MONO},${CANVAS_NO_GAPS}`;
 const CANVAS_MP4 = [
   '-map', '0:v:0?', '-vf', `scale=-2:'min(${CANVAS_HEIGHT},trunc(ih/2)*2)',format=yuv420p`,
   '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-maxrate', '5000k', '-bufsize', '10000k',
   '-profile:v', 'high', '-bf', '0', '-g', '60',
-  '-map', '0:a:0?', '-af', CANVAS_NO_GAPS, '-c:a', 'aac', '-b:a', '160k', '-ar', '48000', '-ac', '2',
+  '-map', '0:a:0?', '-af', CANVAS_SOUND, '-c:a', 'aac', '-b:a', '160k', '-ar', '48000', '-ac', '2',
   '-max_muxing_queue_size', '1024',
   '-movflags', 'frag_keyframe+empty_moov+default_base_moof', '-frag_duration', '1000000', '-f', 'mp4', 'pipe:1',
 ];
@@ -310,7 +314,7 @@ const CANVAS_VIDEO = [
 // Mixed to stereo as float: straight to MP2's 16-bit samples FFmpeg turns a 5.1
 // mix down by 7.6 dB to rule out clipping, and dialogue ends up far too quiet.
 // The limiter takes down only the peaks that would clip.
-const CANVAS_AUDIO = ['-map', '0:a:0?', '-af', `${CANVAS_NO_GAPS},aformat=sample_fmts=fltp:channel_layouts=stereo,alimiter=limit=0.95:level=false`, '-c:a', 'mp2', '-b:a', '128k', '-ar', '44100', '-ac', '2'];
+const CANVAS_AUDIO = ['-map', '0:a:0?', '-af', `${CANVAS_SOUND},aformat=sample_fmts=fltp:channel_layouts=stereo,alimiter=limit=0.95:level=false`, '-c:a', 'mp2', '-b:a', '128k', '-ar', '44100', '-ac', '2'];
 
 function canvasArgs(streamUrl, headers = null, startSec = 0, format = 'mpegts', { oneRequest = false } = {}) {
   const start = Number.isFinite(Number(startSec)) && Number(startSec) > 0 ? Math.floor(Number(startSec)) : 0;

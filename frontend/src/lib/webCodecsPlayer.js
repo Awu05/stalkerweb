@@ -8,6 +8,8 @@ const DECODE_QUEUE = 8
 const AUDIO_DECODE_SECS = 2     // sound decoded this far ahead
 const AUDIO_SCHEDULE_SECS = 1.5 // and handed to Web Audio, past the 1 s timers of a hidden tab
 const STEP_MS = 100
+const AAC_FRAME = 1024          // samples
+const DRIFT_US = 50_000
 
 /**
  * Plays one H.264/AAC stream from /api/canvas/stream?format=mp4: WebCodecs
@@ -34,6 +36,7 @@ export default class WebCodecsPlayer {
     this.flushed = null      // null, 'pending' or 'done'
     this.videoChunks = []
     this.audioChunks = []
+    this.audioDue = null     // where the decoder will put the next sound, in µs
     this.frames = []
     this.sounds = []         // { ts, end, buffer, source }
 
@@ -132,18 +135,42 @@ export default class WebCodecsPlayer {
       this.videoDecoder.configure(video)
     }
     if (audio) {
-      this.audioDecoder = new AudioDecoder({
-        output: (data) => this.addSound(data),
-        error: (e) => {
-          if (!this.videoDecoder) return this.end(1011, e.message)
-          // The picture goes on without sound.
-          this.audioDecoder = null
-          this.audioChunks = []
-          this.arrived.audio = 0
-        },
-      })
-      this.audioDecoder.configure(audio)
+      this.audioConfig = audio
+      this.openAudioDecoder()
     }
+  }
+
+  openAudioDecoder() {
+    const decoder = new AudioDecoder({
+      output: (data) => this.addSound(data),
+      error: (e) => {
+        if (this.audioDecoder !== decoder) return   // replaced since
+        if (!this.videoDecoder) return this.end(1011, e.message)
+        // The picture goes on without sound.
+        this.audioDecoder = null
+        this.audioChunks = []
+        this.arrived.audio = 0
+      },
+    })
+    this.audioDecoder = decoder
+    decoder.configure(this.audioConfig)
+  }
+
+  /**
+   * Decoders take only their first sound's timestamp and count on from there: a
+   * jump needs a new one. Sound for a time that already has some is left out.
+   */
+  decodeSound(chunk) {
+    const frame = (AAC_FRAME * 1e6) / this.audioConfig.sampleRate
+    if (this.audioDue !== null && chunk.timestamp < this.audioDue - frame) return
+    if (this.audioDue !== null && chunk.timestamp > this.audioDue + DRIFT_US) {
+      const old = this.audioDecoder
+      old.flush().catch(() => {}).then(() => { if (old.state !== 'closed') old.close() })
+      this.openAudioDecoder()
+      this.audioDue = null
+    }
+    this.audioDue = (this.audioDue ?? chunk.timestamp) + frame
+    this.audioDecoder.decode(chunk)
   }
 
   receive(kind, samples) {
@@ -231,13 +258,13 @@ export default class WebCodecsPlayer {
   }
 
   decode() {
-    const { videoDecoder: video, audioDecoder: audio } = this
+    const video = this.videoDecoder
     while (this.videoChunks.length && this.frames.length < DECODED_FRAMES && video.decodeQueueSize < DECODE_QUEUE) {
       video.decode(this.videoChunks.shift())
     }
     const until = (this.currentTime + AUDIO_DECODE_SECS) * 1e6
-    while (audio?.state === 'configured' && this.audioChunks.length && this.audioChunks[0].timestamp < until) {
-      audio.decode(this.audioChunks.shift())
+    while (this.audioDecoder?.state === 'configured' && this.audioChunks.length && this.audioChunks[0].timestamp < until) {
+      this.decodeSound(this.audioChunks.shift())
     }
     if (this.closing && !this.videoChunks.length && !this.flushed) {
       this.flushed = 'pending'

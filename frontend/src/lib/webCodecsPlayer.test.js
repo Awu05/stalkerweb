@@ -30,8 +30,11 @@ class FakeVideoDecoder extends Decoder {
 }
 class FakeAudioDecoder extends Decoder {
   constructor(init) { super(init); audioDecoder = this }
+  // As the real one: it counts on from its first sound's time.
   decode({ timestamp }) {
-    this.init.output({ timestamp, numberOfChannels: 1, numberOfFrames: 4800, sampleRate: 48000, copyTo() {}, close() {} })
+    this.next ??= timestamp
+    this.init.output({ timestamp: this.next, numberOfChannels: 1, numberOfFrames: 1024, sampleRate: 10240, copyTo() {}, close() {} })
+    this.next += 1e5
   }
 }
 
@@ -44,7 +47,7 @@ function arrive(seconds, tracks = ['video', 'audio']) {
   socket.onmessage({ data: samples })
   sent += seconds
 }
-const TRACKS = { video: { codec: 'avc1' }, audio: { codec: 'mp4a' } }
+const TRACKS = { video: { codec: 'avc1' }, audio: { codec: 'mp4a', sampleRate: 10240 } }
 function open(state = 'running', tracks = TRACKS) {
   audio = {
     state, startedAt: performance.now(), get currentTime() { return this.state === 'running' ? (performance.now() - this.startedAt) / 1000 : 0 },
@@ -126,6 +129,52 @@ describe('playing', () => {
     expect(hooks.onStart).toHaveBeenCalledTimes(1)
     expect(player.currentTime).toBeCloseTo(1, 1)
   })
+})
+
+it('keeps the sound at its time over a jump in it', async () => {
+  open()
+  const before = audioDecoder
+  arrive(2)
+  await advance(1000)
+  expect(audioDecoder).toBe(before)
+  arrive(1, ['video'])
+  arrive(3)   // no sound from 2 to 3 s
+  await advance(3500)
+  const starts = sounds.map((s) => s.when).filter((w) => w > 0)
+  const gaps = starts.slice(1).map((w, i) => +(w - starts[i]).toFixed(2)).filter((g) => g !== 0.1)
+  expect(gaps).toEqual([1.1])
+  expect(before.state).toBe('closed')
+  expect(audioDecoder.state).toBe('configured')
+})
+
+it('keeps the sound when a decoder it no longer uses fails', async () => {
+  open()
+  const before = audioDecoder
+  arrive(2)
+  arrive(1, ['video'])
+  arrive(3)
+  await advance(2500)
+  expect(audioDecoder).not.toBe(before)
+  before.init.error(new Error('damaged'))
+  const heard = sounds.length
+  arrive(3)
+  await advance(6000)
+  expect(sounds.length).toBeGreaterThan(heard + 35)   // more than was decoded by then
+  expect(hooks.onClose).not.toHaveBeenCalled()
+})
+
+it('plays no sound over other sound where the source has them overlap', async () => {
+  open()
+  arrive(2)
+  sent = 1.5
+  arrive(3)
+  await advance(4000)
+  const starts = sounds.map((s) => s.when).filter((w) => w > 0)
+  const steps = starts.slice(1).map((w, i) => w - starts[i])
+  expect(sounds.length).toBeGreaterThanOrEqual(45)   // 4.5 s
+  expect(sounds.length).toBeLessThanOrEqual(46)
+  expect(Math.min(...steps)).toBeCloseTo(0.1)
+  expect(Math.max(...steps)).toBeCloseTo(0.1)
 })
 
 describe('one track without the other', () => {

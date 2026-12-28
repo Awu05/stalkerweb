@@ -74,10 +74,10 @@ describe('canvasArgs', () => {
     }
   })
 
-  // What FFmpeg measures in the canvas sound made from a 5.1 source, given each channel's tone.
-  const soundOf = async (channels, format) => {
+  // What FFmpeg measures in the canvas sound made from a source with these channels' tones.
+  const soundOf = async (channels, format, layout = '5.1') => {
     const made = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=size=320x240:rate=25',
-      '-f', 'lavfi', '-i', `aevalsrc=${channels}:s=48000:c=5.1`, '-t', '1', '-c:v', 'mpeg2video',
+      '-f', 'lavfi', '-i', `aevalsrc=${channels}:s=48000:c=${layout}`, '-t', '1', '-c:v', 'mpeg2video',
       // The file says how loud its centre goes into stereo, and newer FFmpeg does as it says.
       '-c:a', 'ac3', '-center_mixlev', '0.707', '-f', 'mpegts', 'pipe:1'], { maxBuffer: 1e8 })
     expect(made.status, made.stderr?.toString()).toBe(0)
@@ -102,6 +102,14 @@ describe('canvasArgs', () => {
     expect(Math.abs(rms + 12)).toBeLessThan(1)
   })
 
+  it.skipIf(!hasFfmpeg).each([
+    ['mono', 'mpegts'], ['mono', 'mp4'], ['stereo', 'mpegts'], ['stereo', 'mp4'],
+  ])('keeps %s as loud as its source, in %s', async (layout, format) => {
+    const tone = '0.5*sin(2*PI*440*t)'
+    const { rms } = await soundOf(layout === 'mono' ? tone : `${tone}|${tone}`, format, layout)
+    expect(Math.abs(rms + 9)).toBeLessThan(1)
+  })
+
   it.skipIf(!hasFfmpeg).each(['mpegts', 'mp4'])('fills the gaps in a source\'s sound with silence, in %s', async (format) => {
     // Sound packets of 24 ms: none for the first 0.5 s, nor from 1.5 to 2.5 s.
     const made = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=size=320x240:rate=25', '-f', 'lavfi', '-i', 'sine=sample_rate=48000',
@@ -114,13 +122,32 @@ describe('canvasArgs', () => {
       const chunks = []
       ff.stdout.on('data', (d) => chunks.push(d))
       await new Promise((resolve) => ff.on('close', resolve))
-      // Its samples alone, as those decoders count them.
+      // Its samples alone, as those decoders count them; the players see to the late start.
       const pcm = spawnSync('ffmpeg', ['-loglevel', 'error', '-i', 'pipe:0', '-map', '0:a', '-ac', '1', '-ar', '8000', '-f', 's16le', 'pipe:1'], { input: Buffer.concat(chunks), maxBuffer: 1e8 }).stdout
-      expect(Math.abs(pcm.length / 2 / 8000 - 4)).toBeLessThan(0.2)
+      expect(Math.abs(pcm.length / 2 / 8000 - 3.5)).toBeLessThan(0.2)
     } finally {
       server.close()
     }
   }, 20_000)   // read at its own speed
+
+  // At an ad break, say: FFmpeg sets its filters up anew, which mustn't add or lose sound.
+  it.skipIf(!hasFfmpeg).each(['mpegts', 'mp4'])('goes on when the sound changes between mono and 5.1, in %s', async (format) => {
+    const part = (layout, at) => spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=size=320x240:rate=25', '-f', 'lavfi', '-i', `anoisesrc=r=48000:a=0.2,aformat=channel_layouts=${layout}`,
+      '-t', '2', '-c:v', 'mpeg2video', '-c:a', 'ac3', '-output_ts_offset', String(at), '-f', 'mpegts', 'pipe:1'], { maxBuffer: 1e8 }).stdout
+    const source = Buffer.concat([part('mono', 0), part('5.1', 2), part('mono', 4)])
+    const server = http.createServer((_req, res) => res.end(source))
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const ff = spawn('ffmpeg', FfmpegService.canvasArgs(`http://127.0.0.1:${server.address().port}/a.ts`, null, 0, format), { stdio: ['ignore', 'pipe', 'ignore'] })
+      const chunks = []
+      ff.stdout.on('data', (d) => chunks.push(d))
+      await new Promise((resolve) => ff.on('close', resolve))
+      const pcm = spawnSync('ffmpeg', ['-loglevel', 'error', '-i', 'pipe:0', '-map', '0:a', '-ac', '1', '-ar', '8000', '-f', 's16le', 'pipe:1'], { input: Buffer.concat(chunks), maxBuffer: 1e8 }).stdout
+      expect(Math.abs(pcm.length / 2 / 8000 - 6)).toBeLessThan(0.3)
+    } finally {
+      server.close()
+    }
+  }, 20_000)
 
   it.skipIf(!hasFfmpeg)('does not clip loud 5.1 for JSMpeg', async () => {
     const loud = '0.8*sin(2*PI*440*t)'
