@@ -250,8 +250,9 @@ describe('the LAN listener', () => {
     })
     await wait(200)
     expect(soloCast.listenerAddress()).not.toBe(null)   // a channel is being cast
-    cast = 0
     const long = new Promise((resolve) => http.get(`${origin}${prefix}/proxy/long`, (r) => { r.resume(); r.on('end', resolve) }))
+    await vi.waitFor(() => expect(release).toBeTruthy())   // being answered, before the cast ends
+    cast = 0
     await wait(200)
     expect(soloCast.listenerAddress()).not.toBe(null)   // a movie being read, one long request
     release()
