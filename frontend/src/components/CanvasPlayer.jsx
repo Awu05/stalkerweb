@@ -3,7 +3,10 @@ import {
   AlertCircle, ArrowLeft, Loader2, Maximize, Minimize, Pause, Play, RotateCcw, Volume2, VolumeX,
 } from 'lucide-react'
 import { formatTime } from '@/lib/formatTime'
+import { cn } from '@/lib/utils'
 import { loadCanvasEngine } from '@/lib/canvasPlayback'
+import { useIdleControls } from '@/lib/useIdleControls'
+import { useSeekDrag } from '@/lib/useSeekDrag'
 import { Slider } from '@/components/ui/slider'
 import CanvasModeMenu from '@/components/CanvasModeMenu'
 
@@ -49,7 +52,7 @@ export default function CanvasPlayer({
   const [error, setError] = useState('')
   const [run, setRun] = useState({ from: startAt })
   const [time, setTime] = useState(startAt)
-  const [scrub, setScrub] = useState(null)
+  const { dragged: scrub, cancel: cancelDrag, sliderProps } = useSeekDrag(seekTo)
   const [isFullscreen, setIsFullscreen] = useState(false)
 
   const latest = useRef({})
@@ -134,7 +137,7 @@ export default function CanvasPlayer({
 
     setStatus('connecting')
     setError('')
-    setScrub(null)
+    cancelDrag()
     timeRef.current = run.from
     setTime(run.from)
     awaitData()
@@ -161,7 +164,7 @@ export default function CanvasPlayer({
       playerRef.current = null
       player?.destroy()
     }
-  }, [wsUrl, isLive, run])
+  }, [wsUrl, isLive, run, cancelDrag])
 
   const playFrom = (at) => setRun({ from: isLive ? 0 : at })
 
@@ -173,7 +176,6 @@ export default function CanvasPlayer({
   }
 
   function seekTo(at) {
-    setScrub(null)
     onSeek?.(at)
     playFrom(at)
   }
@@ -192,17 +194,23 @@ export default function CanvasPlayer({
   const shownTime = scrub != null ? scrub : time
   const playing = status === 'playing'
   const waiting = status === 'connecting' || status === 'error' || status === 'ended'
+  const { showControls, wake, handlers } = useIdleControls(containerRef, !playing || scrub != null)
 
   return (
     <div
       ref={containerRef}
-      className="relative w-full h-full bg-black overflow-hidden select-none"
-      onPointerDown={() => playerRef.current?.resumeAudio()}
+      className={cn('relative w-full h-full bg-black overflow-hidden select-none', !showControls && 'cursor-none')}
+      {...handlers}
+      onPointerDown={(e) => { playerRef.current?.resumeAudio(); handlers.onPointerDown(e) }}
+      onClick={wake}
     >
       <canvas ref={canvasRef} className="absolute inset-0 w-full h-full object-contain" />
 
       {/* Top bar */}
-      <div className="absolute top-0 inset-x-0 z-20 flex items-center gap-2 h-14 px-3 bg-gradient-to-b from-black/80 to-transparent">
+      <div className={cn(
+        'absolute top-0 inset-x-0 z-20 flex items-center gap-2 h-14 px-3 bg-gradient-to-b from-black/80 to-transparent transition-opacity duration-300',
+        showControls ? 'opacity-100' : 'opacity-0 pointer-events-none',
+      )}>
         {onBack && (
           <button
             type="button"
@@ -257,14 +265,16 @@ export default function CanvasPlayer({
       )}
 
       {/* Bottom controls */}
-      <div className="absolute bottom-0 inset-x-0 z-20 px-4 pt-2 pb-3 bg-gradient-to-t from-black/85 to-transparent">
+      <div className={cn(
+        'absolute bottom-0 inset-x-0 z-20 px-4 pt-2 pb-3 bg-gradient-to-t from-black/85 to-transparent transition-opacity duration-300',
+        showControls ? 'opacity-100' : 'opacity-0 pointer-events-none',
+      )}>
         {!isLive && duration > 0 && (
           <div>
             <Slider
               min={0} max={duration} step={1}
               value={[Math.min(duration, Math.max(0, shownTime))]}
-              onValueChange={([v]) => setScrub(v)}
-              onValueCommit={([v]) => seekTo(v)}
+              {...sliderProps}
               aria-label="Seek"
               className="w-full py-1.5 cursor-pointer"
             />

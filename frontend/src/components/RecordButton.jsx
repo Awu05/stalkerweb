@@ -78,6 +78,7 @@ export default function RecordButton({ channel, programme }) {
       <button
         onClick={() => (recordingId ? stop() : setOpen((o) => !o))}
         aria-label={recordingId ? 'Stop recording' : 'Record'}
+        aria-expanded={recordingId ? undefined : open}
         data-tooltip={recordingId ? 'Stop recording' : 'Record'}
         className={cn('p-1 transition-colors', recordingId ? 'text-[var(--color-live)] animate-pulse' : 'text-white/90 hover:text-white')}
       >
