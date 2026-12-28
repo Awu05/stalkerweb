@@ -32,11 +32,25 @@ vi.mock('@/lib/webCodecsPlayer', () => ({
     destroy() {}
   },
 }))
+// Its timing has tests of its own: here a stream plays, and ends, at once.
+vi.mock('@/lib/jsmpegSync', () => ({
+  default: class {
+    buffered = false
+    constructor(player, { ask, onEnd }) { Object.assign(this, { player, ask, finish: onEnd }); player.sync = this }
+    get currentTime() { return this.player.currentTime }
+    step() {}
+    stop() {}
+  },
+}))
 
 let sockets, players, audioState, root, host
 
 class FakeSocket {
+  static OPEN = 1
+  readyState = 1
+  sent = []
   constructor(url) { this.url = new URL(url); this.open = true; sockets.push(this) }
+  send(word) { this.sent.push(word) }
   close() { this.open = false }
   data() { act(() => this.onmessage?.({ data: new ArrayBuffer(1) })) }
   drop(code, reason = '') { this.open = false; act(() => this.onclose?.({ code, reason })) }
@@ -180,6 +194,19 @@ describe('connecting', () => {
     expect(host.textContent).toContain('did not start')
     expect(last().open).toBe(false)
     expect(button('Retry')).toBeTruthy()
+  })
+
+  it('asks the server to wait, and stays playing while it does', async () => {
+    await render(vod())
+    last().data()
+    players[0].sync.ask('pause')
+    expect(last().sent).toEqual(['pause'])
+    players[0].sync.buffered = true
+    await advance(60_000)
+    expect(button('Pause')).toBeTruthy()
+    players[0].sync.buffered = false
+    await advance(15_000)
+    expect(host.textContent).toContain('no data from the server')
   })
 
   it('opens nothing once left', async () => {

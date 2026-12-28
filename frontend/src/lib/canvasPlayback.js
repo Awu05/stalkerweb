@@ -10,6 +10,7 @@
 // from MPEG1 and MP2.
 
 import { useCallback, useEffect, useState } from 'react'
+import JSMpegSync from './jsmpegSync'
 import { getViewerId } from './viewer'
 
 const JSMPEG_URL = '/jsmpeg.min.js'
@@ -93,6 +94,7 @@ function socketSource({ onData, onClose }) {
       this.socket.onclose = (ev) => onClose(ev.code, ev.reason)
     }
     resume() {}
+    send(word) { if (this.socket.readyState === WebSocket.OPEN) this.socket.send(word) }
     destroy() {
       if (!this.socket) return
       this.socket.onmessage = this.socket.onclose = null
@@ -149,33 +151,35 @@ const JSMPEG_GAIN = 2   // its MP2 decoder puts sound out at half strength
 /** JSMpeg with the interface of WebCodecsPlayer. */
 function jsmpegPlayer(JSMpeg) {
   return class {
-    buffered = false
-
     constructor(url, { canvas, volume, onData, onStart, onClose }) {
       this.player = new JSMpeg.Player(url, {
-        source: socketSource({ onData: () => { onData(); onStart() }, onClose }),
+        source: socketSource({ onData: () => { onData(); onStart(); this.sync.step() }, onClose: (code, reason) => this.sync.finish(code, reason) }),
         canvas,
         audio: true,
         loop: false,
         pauseWhenHidden: false,
-        maxAudioLag: 1,
-        videoBufferSize: 1024 * 1024,
-        audioBufferSize: 256 * 1024,
+        // Well over the seconds jsmpegSync.js lets arrive before they play.
+        videoBufferSize: 6 * 1024 * 1024,
+        audioBufferSize: 512 * 1024,
       })
+      this.sync = new JSMpegSync(this.player, { ask: (word) => this.player.source.send(word), onEnd: onClose })
       this.volume = volume
       dropAudioWhileSuspended(this.player.audioOut)
     }
     set volume(v) { this.player.volume = v * JSMPEG_GAIN }
-    get currentTime() { return Math.max(0, this.player.currentTime) }
+    get currentTime() { return this.sync.currentTime }
+    get buffered() { return this.sync.buffered }
     resumeAudio() {
       const context = this.player.audioOut?.context
       if (context?.state === 'suspended') context.resume().catch(() => {})
     }
     stop() {
+      this.sync.stop()
       this.player.pause()
       this.player.source.destroy()
     }
     destroy() {
+      this.sync.stop()
       if (this.player.audioOut) this.player.audioOut.context.onstatechange = null
       this.player.destroy()
     }

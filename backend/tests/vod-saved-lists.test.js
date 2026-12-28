@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -108,9 +108,10 @@ describe('VodManager with saved lists', () => {
     }
     const vm = new VodManager(client, { pageGapMs: 0, store, now: () => now })
     await Promise.all(['1', '2', '3'].map((id) => vm.getAllItems('series', id)))
-    await new Promise((r) => setTimeout(r, 100))
+    await vi.waitFor(() => {
+      for (const id of ['1', '2', '3']) expect(ids(store.get('series', id).items)).toEqual(['new' + id])
+    }, 3000)
     expect(most).toBe(1)
-    expect(ids(store.get('series', '3').items)).toEqual(['new3'])
   })
 
   // Review: a portal hiccup ("0 titles") mustn't empty a category for a day.
