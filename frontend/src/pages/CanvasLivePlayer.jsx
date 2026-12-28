@@ -153,7 +153,7 @@ export default function CanvasLivePlayer() {
         isLive
         title={title}
         onBack={goBack}
-        headerExtra={(
+        controls={(
           <button
             type="button"
             onClick={() => setPickerOpen((o) => !o)}
@@ -161,7 +161,7 @@ export default function CanvasLivePlayer() {
             title="Channel list"
             className="flex items-center gap-1.5 px-2 py-1.5 rounded text-xs text-white/85 hover:text-white hover:bg-white/10 transition-colors"
           >
-            <List size={16} /> Channels
+            <List size={16} /> <span className="hidden sm:inline">Channels</span>
           </button>
         )}
       >

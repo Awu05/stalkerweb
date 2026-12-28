@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from 'vitest'
-import { canvasPlaybackEnabled, canvasWsUrl, setCanvasPlayback } from './canvasPlayback'
+import { canvasPlaybackEnabled, canvasWsUrl, loadCanvasEngine, setCanvasPlayback } from './canvasPlayback'
 
 describe('canvasWsUrl', () => {
   beforeEach(() => localStorage.clear())
@@ -27,6 +27,17 @@ describe('canvasWsUrl', () => {
     expect(url.protocol).toBe('ws:')
     expect(Object.fromEntries(url.searchParams)).toEqual({ type: 'live', id: '7' })
   })
+})
+
+it("makes up for JSMpeg's half-strength sound", async () => {
+  class Player {}
+  window.JSMpeg = { Player, WASMModule: { IsSupported: () => false } }
+  const { Player: CanvasEngine } = await loadCanvasEngine()
+  const engine = new CanvasEngine('ws://tv/', { volume: 0.5 })
+  expect(engine.player.volume).toBe(1)
+  engine.volume = 0
+  expect(engine.player.volume).toBe(0)
+  delete window.JSMpeg
 })
 
 describe('canvasPlayback toggle', () => {

@@ -34,7 +34,7 @@ function savedVolume() {
  */
 export default function CanvasPlayer({
   wsUrl, isLive = false, startAt = 0, duration = 0, title = '',
-  onBack, onSeek, onTime, onPause, headerExtra, children,
+  onBack, onSeek, onTime, onPause, controls, children,
 }) {
   const containerRef = useRef(null)
   const canvasRef = useRef(null)
@@ -218,8 +218,6 @@ export default function CanvasPlayer({
           <p className="text-sm font-medium text-white truncate">{title}</p>
           {isLive && <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--color-live)]">Live</p>}
         </div>
-        {headerExtra}
-        <CanvasModeMenu iconSize={18} menuClassName="top-full bottom-auto mt-2" />
       </div>
 
       {waiting && (
@@ -306,7 +304,9 @@ export default function CanvasPlayer({
             />
           </div>
           <div className="flex-1" />
-          {isLive && <span className="text-[10px] uppercase tracking-wide text-white/50">Canvas</span>}
+          {isLive && <span className="hidden sm:inline text-[10px] uppercase tracking-wide text-white/50">Canvas</span>}
+          {controls}
+          <CanvasModeMenu buttonClassName="p-1" />
           <button
             type="button"
             onClick={toggleFullscreen}

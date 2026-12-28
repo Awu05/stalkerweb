@@ -103,7 +103,7 @@ function live(props) { return <CanvasPlayer wsUrl={URL_} isLive {...props} /> }
 describe('volume', () => {
   it('starts audible on a new browser', async () => {
     await render(vod())
-    expect(players[0].volume).toBe(0.8)
+    expect(players[0].volume).toBe(1.6)
   })
 
   it('unmutes a volume of 0', async () => {
@@ -111,7 +111,7 @@ describe('volume', () => {
     await render(vod())
     expect(players[0].volume).toBe(0)
     await click('Unmute')
-    expect(players[0].volume).toBe(0.8)
+    expect(players[0].volume).toBe(1.6)
   })
 
   it('drops sound until the browser allows it, then starts in step with the picture', async () => {
@@ -242,6 +242,15 @@ describe('a browser with WebCodecs', () => {
     act(() => options().onClose(1000, 'Stream ended'))
     expect(host.textContent).toContain('Finished.')
   })
+})
+
+it.each([['a movie', vod], ['live TV', live]])('has its buttons in the bottom bar, next to fullscreen: %s', async (_name, player) => {
+  await render(player({ controls: <button aria-label="Channel list" /> }))
+  const settings = button('Player settings')
+  expect(settings.parentElement.previousElementSibling).toBe(button('Channel list'))
+  expect(settings.parentElement.nextElementSibling).toBe(button('Fullscreen'))
+  act(() => settings.click())
+  expect(host.querySelector('[role=menu]').textContent).toContain('Canvas playback')
 })
 
 describe('live TV', () => {
