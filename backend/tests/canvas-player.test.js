@@ -102,6 +102,26 @@ describe('canvasArgs', () => {
     expect(Math.abs(rms + 12)).toBeLessThan(1)
   })
 
+  it.skipIf(!hasFfmpeg).each(['mpegts', 'mp4'])('fills the gaps in a source\'s sound with silence, in %s', async (format) => {
+    // Sound packets of 24 ms: none for the first 0.5 s, nor from 1.5 to 2.5 s.
+    const made = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=size=320x240:rate=25', '-f', 'lavfi', '-i', 'sine=sample_rate=48000',
+      '-t', '4', '-c:v', 'mpeg2video', '-c:a', 'mp2', '-bsf:a', "noise=drop='lt(n,21)+between(n,62,104)'", '-f', 'mpegts', 'pipe:1'], { maxBuffer: 1e8 })
+    expect(made.status, made.stderr?.toString()).toBe(0)
+    const server = http.createServer((_req, res) => res.end(made.stdout))
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const ff = spawn('ffmpeg', FfmpegService.canvasArgs(`http://127.0.0.1:${server.address().port}/a.ts`, null, 0, format), { stdio: ['ignore', 'pipe', 'ignore'] })
+      const chunks = []
+      ff.stdout.on('data', (d) => chunks.push(d))
+      await new Promise((resolve) => ff.on('close', resolve))
+      // Its samples alone, as those decoders count them.
+      const pcm = spawnSync('ffmpeg', ['-loglevel', 'error', '-i', 'pipe:0', '-map', '0:a', '-ac', '1', '-ar', '8000', '-f', 's16le', 'pipe:1'], { input: Buffer.concat(chunks), maxBuffer: 1e8 }).stdout
+      expect(Math.abs(pcm.length / 2 / 8000 - 4)).toBeLessThan(0.2)
+    } finally {
+      server.close()
+    }
+  }, 20_000)   // read at its own speed
+
   it.skipIf(!hasFfmpeg)('does not clip loud 5.1 for JSMpeg', async () => {
     const loud = '0.8*sin(2*PI*440*t)'
     expect((await soundOf([loud, loud, loud, 0, loud, loud].join('|'), 'mpegts')).clipped).toBeLessThan(1)
