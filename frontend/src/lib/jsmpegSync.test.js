@@ -4,14 +4,17 @@ import JSMpegSync from './jsmpegSync'
 // JSMpeg's decoders and audio output, as far as they concern time.
 const FRAME = 1 / 25
 const SOUND = 1152 / 44100
-let now, player, sync, asked, ended
+let now, player, sync, asked, ended, misplaced
 
 const track = (unit, onDecode) => ({
   canPlay: false, decodedTime: 0, startTime: 0, queue: [], decoded: [],
   write(pts, units) { this.queue.push(...units); this.canPlay = true },
   decode() {
     if (!this.queue.length) return false
-    this.decoded.push(this.queue.shift())
+    const next = this.queue.shift()
+    this.decoded.push(next)
+    // Silence put in between has no time of its own.
+    if (typeof next.at === 'number') misplaced = Math.max(misplaced, Math.abs(next.at - this.decodedTime))
     onDecode?.()
     this.decodedTime += unit
     return true
@@ -19,6 +22,7 @@ const track = (unit, onDecode) => ({
 })
 beforeEach(() => {
   now = 100
+  misplaced = 0
   asked = []
   ended = vi.fn()
   const audioOut = { enabled: true, unlocked: true, until: 0, heard: 0, get enqueuedTime() { return Math.max(0, this.until - now) } }
@@ -38,7 +42,11 @@ afterEach(() => sync.stop())
 /** `secs` of a track from `at`, in packets of 5 units. */
 const arrive = (kind, at, secs) => {
   const unit = kind === 'video' ? FRAME : SOUND
-  for (let n = 0; n < Math.round(secs / unit); n += 5) player[kind].write(at + n * unit, Array(5).fill(at + n * unit))
+  for (let n = 0; n < Math.round(secs / unit); n += 5) {
+    player[kind].write(at + n * unit, Array.from({ length: 5 }, (_, i) => ({
+      at: at + (n + i) * unit, length: 16_000 * unit, subarray: () => new Uint8Array([0xff, 0xfd, 0x86, 0x04]),
+    })))
+  }
 }
 const watch = (secs, each) => { for (let t = 0; t < secs; t += 1 / 60) { now += 1 / 60; each?.(); sync.step(now) } }
 const heardAt = () => player.audio.decodedTime - player.audioOut.enqueuedTime
@@ -65,10 +73,35 @@ describe('picture and sound', () => {
   it('stay together when the sound starts later than the picture', () => {
     arrive('video', 0, 6)
     arrive('audio', 1.2, 5)
-    watch(1)
-    expect(player.audioOut.heard).toBe(0)
-    watch(2)
+    watch(3)
+    expect(player.audio.decoded.at(-1).at).toBeGreaterThan(2.5)
+    expect(misplaced).toBeLessThan(0.05)
     expect(drift()).toBeLessThan(0.1)
+  })
+
+  it.each([1, 60])('stay together over a hole of %i s in the sound', (hole) => {
+    arrive('video', 0, 2)
+    arrive('audio', 0, 2)
+    for (let n = 0; n < hole * 5; n++) { arrive('video', 2 + n / 5, 0.2); watch(0.2) }
+    arrive('video', 2 + hole, 3)
+    arrive('audio', 2 + hole, 3)
+    // JSMpeg throws sound away past its buffer, in canvasPlayback.js.
+    expect(player.audio.queue.reduce((n, unit) => n + unit.length, 0)).toBeLessThan(512 * 1024)
+    let last = sync.currentTime
+    let leap = 0
+    watch(5, () => { leap = Math.max(leap, sync.currentTime - last); last = sync.currentTime })
+    expect(leap).toBeLessThan(0.1)
+    expect(player.audio.decoded.at(-1).at).toBeGreaterThan(2.5 + hole)
+    expect(misplaced).toBeLessThan(0.05)
+    expect(drift()).toBeLessThan(0.1)
+  })
+
+  it('has silence decoders can read put into a hole', () => {
+    arrive('video', 0, 2)
+    arrive('audio', 1, 1)
+    const [silence] = player.audio.queue
+    expect(silence).toHaveLength(417)
+    expect([...silence.subarray(0, 5)]).toEqual([0xff, 0xfd, 0x84, 0x04, 0])
   })
 
   it('wait for each other over a hiccup', () => {

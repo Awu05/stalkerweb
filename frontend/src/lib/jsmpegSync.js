@@ -5,8 +5,19 @@ const AUDIO_SCHEDULE_SECS = 1.5 // handed to Web Audio ahead, past a busy page a
 const LOCKED_SCHEDULE_SECS = 0.25 // while the browser holds sound back: the first tap drops this much
 const NO_SOUND_SECS = 2         // of picture waiting with no sound coming: it goes on alone
 const DRIFT_SECS = 0.05
+const MP2_BYTES_PER_SEC = 128_000 / 8   // as FfmpegService.js encodes it
+const MP2_FRAME_SECS = 1152 / 44_100
+const MAX_SILENCE_SECS = 20    // written into a hole in the sound; all before a longer one has been heard
 const FRAMES_PER_STEP = 8       // decoded at most per step, to catch up
 const STEP_MS = 100             // a hidden tab has no screen refreshes
+
+/** An MP2 frame like the one `sound` starts with, but empty. */
+function silentFrame(sound) {
+  const frame = new Uint8Array(Math.floor(MP2_FRAME_SECS * MP2_BYTES_PER_SEC))
+  frame.set(sound.subarray(0, 4))
+  frame[2] &= ~2   // not padded
+  return frame
+}
 
 /**
  * Keeps a streaming JSMpeg player's picture with its sound. By itself JSMpeg
@@ -43,14 +54,32 @@ export default class JSMpegSync {
   get ahead() { return this.received - this.position }
   get buffered() { return !!this.closing || (this.running && this.ahead > START_SECS) }
 
-  /** Starts a decoder's own count of time at its track's first timestamp. */
+  /** Starts a decoder's own count of time at its track's first timestamp, and keeps the sound's right. */
   watch(track) {
     const write = track.write
+    const isSound = track === this.player.audio
     let begun = false
+    let due = 0   // where the decoder will put the next sound
     track.write = (pts, buffers) => {
       if (this.first === null) this.first = this.position = this.received = pts
-      if (!begun) { begun = true; track.startTime = track.decodedTime = pts }
+      if (!begun) {
+        begun = true
+        track.startTime = track.decodedTime = due = isSound ? Math.min(pts, this.first) : pts
+      }
       this.received = Math.max(this.received, pts)
+      if (isSound) {
+        const hole = pts - due
+        if (hole > MAX_SILENCE_SECS) {
+          track.decodedTime += hole
+          this.sounding = false   // the picture gets there by the wall clock
+          due = pts
+        } else if (hole > DRIFT_SECS) {
+          const silence = Array(Math.round(hole / MP2_FRAME_SECS)).fill(silentFrame(buffers[0]))
+          write.call(track, due, silence)
+          due += silence.length * MP2_FRAME_SECS
+        }
+        due += buffers.reduce((n, b) => n + b.length, 0) / MP2_BYTES_PER_SEC
+      }
       write.call(track, pts, buffers)
       this.askForMore()
     }
