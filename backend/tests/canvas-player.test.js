@@ -73,6 +73,25 @@ describe('canvasArgs', () => {
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  it.skipIf(!hasFfmpeg).each(['mpegts', 'mp4'])('keeps 5.1 dialogue as loud as a browser does, in %s', async (format) => {
+    const made = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=size=320x240:rate=25',
+      '-f', 'lavfi', '-i', 'aevalsrc=0|0|0.5*sin(2*PI*440*t)|0|0|0:s=48000:c=5.1', '-t', '1', '-c:v', 'mpeg2video', '-c:a', 'ac3', '-f', 'mpegts', 'pipe:1'], { maxBuffer: 1e8 })
+    expect(made.status, made.stderr?.toString()).toBe(0)
+    const server = http.createServer((_req, res) => res.end(made.stdout))
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const ff = spawn('ffmpeg', FfmpegService.canvasArgs(`http://127.0.0.1:${server.address().port}/a.ts`, null, 0, format), { stdio: ['ignore', 'pipe', 'ignore'] })
+      const chunks = []
+      ff.stdout.on('data', (d) => chunks.push(d))
+      await new Promise((resolve) => ff.on('close', resolve))
+      const heard = spawnSync('ffmpeg', ['-i', 'pipe:0', '-map', '0:a', '-af', 'volumedetect', '-f', 'null', '-'], { input: Buffer.concat(chunks) })
+      // The sine's -9 dB, less 3 for a centre channel shared by two speakers.
+      expect(Math.abs(Number(/mean_volume: (\S+) dB/.exec(heard.stderr)[1]) + 12)).toBeLessThan(1)
+    } finally {
+      server.close()
+    }
+  })
 })
 
 describe('resolveCanvasTarget', () => {

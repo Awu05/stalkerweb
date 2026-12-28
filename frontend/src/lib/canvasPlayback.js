@@ -144,6 +144,8 @@ function dropAudioWhileSuspended(out) {
   sync()
 }
 
+const JSMPEG_GAIN = 2   // its MP2 decoder puts sound out at half strength
+
 /** JSMpeg with the interface of WebCodecsPlayer. */
 function jsmpegPlayer(JSMpeg) {
   return class {
@@ -163,7 +165,7 @@ function jsmpegPlayer(JSMpeg) {
       this.volume = volume
       dropAudioWhileSuspended(this.player.audioOut)
     }
-    set volume(v) { this.player.volume = v }
+    set volume(v) { this.player.volume = v * JSMPEG_GAIN }
     get currentTime() { return Math.max(0, this.player.currentTime) }
     resumeAudio() {
       const context = this.player.audioOut?.context
