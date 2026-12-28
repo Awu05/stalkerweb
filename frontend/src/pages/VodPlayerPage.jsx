@@ -6,6 +6,8 @@ import {
 } from 'lucide-react'
 import { Slider } from '@/components/ui/slider'
 import { cn } from '@/lib/utils'
+import { useIdleControls } from '@/lib/useIdleControls'
+import { useSeekDrag } from '@/lib/useSeekDrag'
 import { useSpaceToPlay, isTypingTarget } from '@/lib/useSpaceToPlay'
 import { startPlaying } from '@/lib/startPlaying'
 import { useSoundOnFirstGesture } from '@/lib/forcedMute'
@@ -99,7 +101,6 @@ function NormalVodPlayerPage() {
   const releasedAtRef = useRef(null)    // { key, at } — where this page was when it let go for the TV
   const onAirplayRef  = useRef(false)
   const containerRef = useRef(null)
-  const hideTimer    = useRef(null)
   const volumeRef    = useRef(80)
   // Muted by the viewer (the button, the volume at 0) — what each title starts
   // with. A mute the browser forced (no sound before a click) is the title's alone.
@@ -117,14 +118,13 @@ function NormalVodPlayerPage() {
   // Where the seek bar is being dragged to (percent), or null. The video only
   // seeks when the drag ends: one seek, not one per pixel moved, and the
   // playing position can't pull the handle back mid-drag.
-  const [scrubPct, setScrubPct]       = useState(null)
+  const { dragged: scrubPct, cancel: cancelDrag, sliderProps } = useSeekDrag(seek)
   // Which title the video element's media (and so `duration`) belongs to.
   // Switching episode in place keeps this page, and the old episode plays on
   // until the new stream loads: the resume point must wait for the new one.
   const streamKeyRef                  = useRef(null)
   const [mediaKey, setMediaKey]       = useState(null)
   const mediaKeyRef                   = useRef(null)
-  const [showControls, setShowControls] = useState(true)
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [isPiP, setIsPiP]               = useState(false)
   const [resumedFrom, setResumedFrom] = useState(0) // >0 → show "resumed" banner
@@ -425,7 +425,7 @@ function NormalVodPlayerPage() {
     streamKeyRef.current = recordingId ? `rec:${recordingId}` : makeVodKey({ videoId, seasonId, episodeId })
     mediaKeyRef.current = null
     setMediaKey(null)
-    setScrubPct(null)
+    cancelDrag()
 
     // A recording: its file as HLS byte ranges, from this server (routes/recordingFile.js).
     if (recordingId) { loadStreamUrl(recordingStreamUrl(recordingId)); return () => { cancelled = true } }
@@ -439,7 +439,7 @@ function NormalVodPlayerPage() {
       })
 
     return () => { cancelled = true }
-  }, [videoId, recordingId, cmd, seriesNo, seasonId, episodeId, onTv])
+  }, [videoId, recordingId, cmd, seriesNo, seasonId, episodeId, onTv, cancelDrag])
 
   function loadStreamUrl(url) {
     const video = videoRef.current
@@ -582,16 +582,7 @@ function NormalVodPlayerPage() {
     return () => { leftRef.current = true; hlsRef.current?.destroy(); releaseMedia(video) }
   }, [])
 
-  // Auto-hide controls when playing fullscreen
-  const resetHideTimer = useCallback(() => {
-    setShowControls(true)
-    clearTimeout(hideTimer.current)
-    if (playing && isFullscreen) {
-      hideTimer.current = setTimeout(() => setShowControls(false), 3000)
-    }
-  }, [playing, isFullscreen])
-
-  useEffect(() => { resetHideTimer(); return () => clearTimeout(hideTimer.current) }, [resetHideTimer])
+  const { showControls, wake, revealing, handlers } = useIdleControls(containerRef, status !== 'playing' || scrubPct != null)
 
   // Space: play / pause, on the video or its controls (lib/useSpaceToPlay.js).
   useSpaceToPlay(togglePlayPause)
@@ -609,11 +600,10 @@ function NormalVodPlayerPage() {
       const t = Math.min(Math.max(v.currentTime + (e.code === 'ArrowRight' ? SEEK_STEP_SECS : -SEEK_STEP_SECS), 0), v.duration)
       try { v.currentTime = t } catch { /* seek rejected */ }
       setCurrentTime(t)
-      resetHideTimer()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [resetHideTimer])
+  }, [])
 
   // Fullscreen sync
   useEffect(() => {
@@ -686,7 +676,7 @@ function NormalVodPlayerPage() {
   // Muted by the browser, not the viewer (no click yet): the first click or key brings the sound back.
   // (Every mute the viewer sets goes with setMuted, so this follows it.)
   const soundBlocked = muted && !userMutedRef.current && !onTv
-  useSoundOnFirstGesture(soundBlocked, videoRef, setMuted, { onPicture: resetHideTimer })
+  useSoundOnFirstGesture(soundBlocked, videoRef, setMuted, { onPicture: wake })
 
   function togglePlayPause() {
     if (onTv) { cast.togglePlay(); return }
@@ -720,7 +710,7 @@ function NormalVodPlayerPage() {
   const shownTime = scrubPct != null ? (scrubPct / 100) * duration : currentTime
   // The bar goes away with the duration (a new title loading): a drag in
   // progress then can't end, so it's dropped.
-  useEffect(() => { if (!duration) setScrubPct(null) }, [duration])
+  useEffect(() => { if (!duration) cancelDrag() }, [duration, cancelDrag])
 
   return (
     <div className="flex flex-col lg:flex-row h-[calc(100dvh-3.5rem)] lg:h-dvh bg-black">
@@ -729,10 +719,10 @@ function NormalVodPlayerPage() {
       <div
         ref={containerRef}
         className="relative flex-1 flex flex-col bg-black"
-        onMouseMove={resetHideTimer}
-        onMouseLeave={() => clearTimeout(hideTimer.current)}
+        {...handlers}
+        onClick={wake}
       >
-        {/* Back button (always visible, top-left) */}
+        {/* Back button and title, shown with the controls */}
         <div className={cn(
           'absolute top-0 inset-x-0 z-20 flex items-center gap-2 h-14 px-3 bg-gradient-to-b from-black/60 to-transparent transition-opacity duration-300',   // h-14: level with the sidebar's header
           showControls || status !== 'playing' ? 'opacity-100' : 'opacity-0 pointer-events-none',
@@ -772,13 +762,13 @@ function NormalVodPlayerPage() {
             instead, a 16:9 picture on an ultrawide screen in fullscreen came out
             taller than the screen and lost its top and bottom. */}
         <div
-          className="relative flex-1 min-h-0 cursor-pointer"
-          onClick={togglePlayPause}
+          className={cn('relative flex-1 min-h-0', showControls ? 'cursor-pointer' : 'cursor-none')}
+          onClick={() => { if (!revealing()) togglePlayPause() }}
         >
           <video ref={videoRef} className="absolute inset-0 w-full h-full object-contain" playsInline />
           <StreamStats open={statsOpen && !cast.mode} onClose={() => setStatsOpen(false)} videoRef={videoRef} sources={statsSources}
             kind="vod" id={makeVodKey({ videoId, seasonId, episodeId })} />
-          <CastingOverlay cast={cast} />
+          <CastingOverlay cast={cast} onActivity={wake} />
         </div>
 
         {/* Loading overlay */}
@@ -858,8 +848,7 @@ function NormalVodPlayerPage() {
                 min={0} max={100} step={0.1}
                 value={[scrubPct ?? progressPct]}
                 buffered={bufferedPct}
-                onValueChange={([v]) => setScrubPct(v)}
-                onValueCommit={([v]) => { seek(v); setScrubPct(null) }}
+                {...sliderProps}
                 aria-label="Seek"
                 className="w-full py-2.5 cursor-pointer"
               />

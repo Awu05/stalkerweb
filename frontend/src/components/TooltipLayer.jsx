@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { CONTROLS_HIDDEN } from '@/lib/useIdleControls'
 
 // One tooltip for the whole site, in the theme's style (.app-tooltip in
 // index.css): a button's name when the pointer rests on it or the keyboard
@@ -90,6 +91,7 @@ export default function TooltipLayer() {
     document.addEventListener('pointerout', onOut)
     document.addEventListener('focusin', onFocus)
     document.addEventListener('focusout', hide)
+    document.addEventListener(CONTROLS_HIDDEN, hide)   // the button is still focused, but can't be seen
     document.addEventListener('pointerdown', hide, true)
     document.addEventListener('keydown', onKey)
     window.addEventListener('scroll', hide, true)
@@ -100,6 +102,7 @@ export default function TooltipLayer() {
       document.removeEventListener('pointerout', onOut)
       document.removeEventListener('focusin', onFocus)
       document.removeEventListener('focusout', hide)
+      document.removeEventListener(CONTROLS_HIDDEN, hide)
       document.removeEventListener('pointerdown', hide, true)
       document.removeEventListener('keydown', onKey)
       window.removeEventListener('scroll', hide, true)

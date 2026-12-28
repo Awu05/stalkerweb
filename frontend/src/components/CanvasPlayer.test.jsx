@@ -280,6 +280,79 @@ it.each([['a movie', vod], ['live TV', live]])('has its buttons in the bottom ba
   expect(host.querySelector('[role=menu]').textContent).toContain('Canvas playback')
 })
 
+describe('the controls', () => {
+  const hidden = () => {
+    const bars = [button('Fullscreen').closest('.absolute'), button('Back').closest('.absolute')]
+    const gone = bars.map((b) => b.className.includes('opacity-0') && b.className.includes('pointer-events-none'))
+    expect(gone[0]).toBe(gone[1])
+    return gone[0]
+  }
+  const pointer = (type, x, pointerType = 'mouse') => act(() => {
+    const e = new MouseEvent(type, { bubbles: true, clientX: x })
+    Object.defineProperty(e, 'pointerType', { value: pointerType })
+    host.querySelector('canvas').dispatchEvent(e)
+  })
+  const start = async (player) => { await render(player({ onBack() {} })); last().data(); await flush() }
+
+  it.each([['a movie', vod], ['live TV', live]])('go after 3 idle seconds: %s', async (_name, player) => {
+    await start(player)
+    await advance(2_900)
+    expect(hidden()).toBe(false)
+    await advance(200)
+    expect(hidden()).toBe(true)
+  })
+
+  it('come back with the mouse or a key, and stay while used', async () => {
+    await start(vod)
+    await advance(3_100)
+    pointer('pointermove', 10)
+    expect(hidden()).toBe(false)
+    await advance(2_000)
+    pointer('pointermove', 20)
+    await advance(2_000)
+    expect(hidden()).toBe(false)
+    await advance(1_100)
+    expect(hidden()).toBe(true)
+    pointer('pointermove', 20)   // a resting mouse
+    expect(hidden()).toBe(true)
+    act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' })))
+    expect(hidden()).toBe(false)
+  })
+
+  it('come back once a finger has tapped, not before it is up', async () => {
+    await start(vod)
+    await advance(3_100)
+    pointer('pointerdown', 10, 'touch')
+    pointer('pointermove', 11, 'touch')
+    expect(hidden()).toBe(true)
+    pointer('click', 11, 'touch')
+    expect(hidden()).toBe(false)
+  })
+
+  it('stay while paused, and go again after playing on', async () => {
+    await start(vod)
+    await click('Pause')
+    await advance(60_000)
+    expect(hidden()).toBe(false)
+    await click('Play')
+    await advance(10_000)
+    expect(hidden()).toBe(false)   // still connecting
+    last().data()
+    await advance(3_100)
+    expect(hidden()).toBe(true)
+  })
+
+  it('stay while the settings menu is open', async () => {
+    await start(vod)
+    await click('Player settings')
+    await advance(9_100)
+    expect(hidden()).toBe(false)
+    await click('Player settings')
+    await advance(3_100)
+    expect(hidden()).toBe(true)
+  })
+})
+
 describe('live TV', () => {
   it('comes back after every drop', async () => {
     await render(live())

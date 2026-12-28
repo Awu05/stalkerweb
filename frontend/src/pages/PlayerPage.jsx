@@ -15,6 +15,7 @@ import { useCanvasPlayback } from '@/lib/canvasPlayback'
 import { ROW_H, useVirtualList } from '@/lib/useVirtualList'
 import CanvasLivePlayer from './CanvasLivePlayer'
 import { cn } from '@/lib/utils'
+import { useIdleControls } from '@/lib/useIdleControls'
 import { useSpaceToPlay, isTypingTarget } from '@/lib/useSpaceToPlay'
 import { startPlaying } from '@/lib/startPlaying'
 import { useSoundOnFirstGesture } from '@/lib/forcedMute'
@@ -483,7 +484,6 @@ function NormalPlayerPage() {
   const hlsRef       = useRef(null)
   const mpegtsRef    = useRef(null)
   const containerRef = useRef(null)
-  const hideTimer    = useRef(null)
   const retryCount   = useRef(0)
   // Distinct from retryCount (loadStream's own stream-URL-fetch retry) — hls.js
   // error recovery has its own independent allowances so consuming one doesn't
@@ -551,13 +551,12 @@ function NormalPlayerPage() {
   const [reloadKey, setReloadKey]   = useState(0)
   const [status, setStatus]         = useState('idle')
   const [errorMsg, setErrorMsg]     = useState('')
-  const [showControls, setShowControls] = useState(true)
+  const { showControls, wake, revealing, handlers } = useIdleControls(containerRef, status !== 'playing')
   const narrow = useNarrow()
   // Starts closed on a phone, where it covers the video; elsewhere as last left.
   const [showList, setShowList]     = useState(() => (isNarrowNow() ? false : (prefs.showList ?? true)))
   const [listFocus, setListFocus]   = useState(0)   // bump to put the highlight in the list
   const [showGuide, setShowGuide]   = useState(prefs.showGuide ?? true)
-  const lastPointer = useRef('mouse')
   const [playing, setPlaying]       = useState(false)
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [isPiP, setIsPiP]           = useState(false)
@@ -1075,15 +1074,6 @@ function NormalPlayerPage() {
     videoRef.current.muted = muted
   }, [volume, muted])
 
-  // Auto-hide controls
-  const resetHideTimer = useCallback(() => {
-    setShowControls(true)
-    clearTimeout(hideTimer.current)
-    hideTimer.current = setTimeout(() => setShowControls(false), 3000)
-  }, [])
-
-  useEffect(() => { resetHideTimer(); return () => clearTimeout(hideTimer.current) }, [resetHideTimer])
-
   // Fullscreen sync
   useEffect(() => {
     const handler = () => setIsFullscreen(!!document.fullscreenElement)
@@ -1113,12 +1103,11 @@ function NormalPlayerPage() {
 
   // ── Keyboard shortcuts ────────────────────────────────────────────────────
   // Space: play / pause, on the video or its controls (lib/useSpaceToPlay.js);
-  // onKey below brings the controls up for it, as for any key.
+  // any key brings the controls up (lib/useIdleControls.js), as a remote has no mouse.
   useSpaceToPlay(togglePlayPause)
   useEffect(() => {
     function onKey(e) {
       if (isTypingTarget(e.target)) return
-      resetHideTimer()   // a remote has no mouse: any key brings the controls up
 
       if (isBackKey(e)) {
         e.preventDefault()
@@ -1206,14 +1195,14 @@ function NormalPlayerPage() {
     }
     window.addEventListener('keydown', onKey)
     return () => { window.removeEventListener('keydown', onKey); clearTimeout(jumpTimer.current) }
-  }, [resetHideTimer])
+  }, [])
 
   // The key handler is bound once: through a ref, it sees casting start and stop.
   togglePlayPauseRef.current = togglePlayPause
   // Muted by the browser, not the viewer (no click yet): the first click or key brings the sound back.
   // (Every mute the viewer sets goes with setMuted, so this follows it.)
   const soundBlocked = muted && !userMutedRef.current && cast.mode !== 'chromecast'
-  useSoundOnFirstGesture(soundBlocked, videoRef, setMuted, { isMuteKey: isMuteShortcut, onPicture: resetHideTimer })
+  useSoundOnFirstGesture(soundBlocked, videoRef, setMuted, { isMuteKey: isMuteShortcut, onPicture: wake })
   function togglePlayPause() {
     if (cast.mode === 'chromecast') { cast.togglePlay(); return }
     const v = videoRef.current
@@ -1268,22 +1257,18 @@ function NormalPlayerPage() {
       <div
         ref={containerRef}
         tabIndex={-1}
-        className="@container relative flex-1 flex items-center justify-center bg-black outline-none"
-        onMouseMove={(e) => { if (lastPointer.current === 'mouse' && e.movementX + e.movementY !== 0) resetHideTimer() }}
-        onMouseLeave={() => clearTimeout(hideTimer.current)}
-        onPointerDown={(e) => { lastPointer.current = e.pointerType || 'mouse' }}
+        className={cn('@container relative flex-1 flex items-center justify-center bg-black outline-none', !showControls && 'cursor-none')}
+        {...handlers}
         onClick={() => {
-          // On a touch screen the first tap only brings the controls up.
-          if (lastPointer.current !== 'mouse' && !showControls && status === 'playing') { resetHideTimer(); return }
-          resetHideTimer()
-          togglePlayPause()
+          wake()
+          if (!revealing()) togglePlayPause()
         }}
       >
         {/* Pinned to the edges, so the whole picture fits any screen shape. */}
         <video ref={videoRef} className="absolute inset-0 w-full h-full object-contain" playsInline />
         <StreamStats open={statsOpen && !cast.mode} onClose={() => setStatsOpen(false)} videoRef={videoRef} sources={statsSources}
           kind="live" id={activeChannel ? String(activeChannel.uniqueId) : null} className="top-14" />
-        <CastingOverlay cast={cast} live onActivity={resetHideTimer} />
+        <CastingOverlay cast={cast} live onActivity={wake} />
         {soundBlocked && status === 'playing' && <ForcedMuteNote />}
 
         {/* Top bar: back to where the player was opened from. Shown with the controls. */}
