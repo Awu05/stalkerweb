@@ -74,9 +74,12 @@ describe('canvasArgs', () => {
     }
   })
 
-  it.skipIf(!hasFfmpeg).each(['mpegts', 'mp4'])('keeps 5.1 dialogue as loud as a browser does, in %s', async (format) => {
+  // What FFmpeg measures in the canvas sound made from a 5.1 source, given each channel's tone.
+  const soundOf = async (channels, format) => {
     const made = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=size=320x240:rate=25',
-      '-f', 'lavfi', '-i', 'aevalsrc=0|0|0.5*sin(2*PI*440*t)|0|0|0:s=48000:c=5.1', '-t', '1', '-c:v', 'mpeg2video', '-c:a', 'ac3', '-f', 'mpegts', 'pipe:1'], { maxBuffer: 1e8 })
+      '-f', 'lavfi', '-i', `aevalsrc=${channels}:s=48000:c=5.1`, '-t', '1', '-c:v', 'mpeg2video',
+      // The file says how loud its centre goes into stereo, and newer FFmpeg does as it says.
+      '-c:a', 'ac3', '-center_mixlev', '0.707', '-f', 'mpegts', 'pipe:1'], { maxBuffer: 1e8 })
     expect(made.status, made.stderr?.toString()).toBe(0)
     const server = http.createServer((_req, res) => res.end(made.stdout))
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -85,12 +88,23 @@ describe('canvasArgs', () => {
       const chunks = []
       ff.stdout.on('data', (d) => chunks.push(d))
       await new Promise((resolve) => ff.on('close', resolve))
-      const heard = spawnSync('ffmpeg', ['-i', 'pipe:0', '-map', '0:a', '-af', 'volumedetect', '-f', 'null', '-'], { input: Buffer.concat(chunks) })
-      // The sine's -9 dB, less 3 for a centre channel shared by two speakers.
-      expect(Math.abs(Number(/mean_volume: (\S+) dB/.exec(heard.stderr)[1]) + 12)).toBeLessThan(1)
+      const heard = spawnSync('ffmpeg', ['-i', 'pipe:0', '-map', '0:a', '-af', 'astats=measure_perchannel=none', '-f', 'null', '-'], { input: Buffer.concat(chunks) }).stderr.toString()
+      const read = (name) => Number(new RegExp(`${name}: (\\S+)`).exec(heard)[1])
+      return { rms: read('RMS level dB'), clipped: read('Flat factor') }
     } finally {
       server.close()
     }
+  }
+
+  it.skipIf(!hasFfmpeg).each(['mpegts', 'mp4'])('keeps 5.1 dialogue as loud as a browser does, in %s', async (format) => {
+    const { rms } = await soundOf('0|0|0.5*sin(2*PI*440*t)|0|0|0', format)
+    // The sine's -9 dB, less 3 for a centre channel shared by two speakers.
+    expect(Math.abs(rms + 12)).toBeLessThan(1)
+  })
+
+  it.skipIf(!hasFfmpeg)('does not clip loud 5.1 for JSMpeg', async () => {
+    const loud = '0.8*sin(2*PI*440*t)'
+    expect((await soundOf([loud, loud, loud, 0, loud, loud].join('|'), 'mpegts')).clipped).toBeLessThan(1)
   })
 })
 

@@ -305,7 +305,8 @@ const CANVAS_VIDEO = [
 ];
 // Mixed to stereo as float: straight to MP2's 16-bit samples FFmpeg turns a 5.1
 // mix down by 7.6 dB to rule out clipping, and dialogue ends up far too quiet.
-const CANVAS_AUDIO = ['-map', '0:a:0?', '-af', 'aformat=sample_fmts=fltp:channel_layouts=stereo', '-c:a', 'mp2', '-b:a', '128k', '-ar', '44100', '-ac', '2'];
+// The limiter takes down only the peaks that would clip.
+const CANVAS_AUDIO = ['-map', '0:a:0?', '-af', 'aformat=sample_fmts=fltp:channel_layouts=stereo,alimiter=limit=0.95:level=false', '-c:a', 'mp2', '-b:a', '128k', '-ar', '44100', '-ac', '2'];
 
 function canvasArgs(streamUrl, headers = null, startSec = 0, format = 'mpegts', { oneRequest = false } = {}) {
   const start = Number.isFinite(Number(startSec)) && Number(startSec) > 0 ? Math.floor(Number(startSec)) : 0;
