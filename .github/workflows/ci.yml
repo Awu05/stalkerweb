@@ -81,11 +81,6 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Restore signing keystore
-        run: |
-          mkdir -p ~/.android
-          echo "${{ secrets.KEYSTORE_B64 }}" | base64 -d > ~/.android/debug.keystore
-
       # Solo carries Node (nodejs-mobile, checked against a pinned SHA-256) and
       # the server itself; both are build outputs, made here before Gradle.
       - name: Which nodejs-mobile Solo pins
@@ -107,6 +102,30 @@ jobs:
       - name: Unit tests
         working-directory: android
         run: gradle :app:testMobileRemoteDebugUnitTest :app:testMobileSoloDebugUnitTest
+
+      # Debug and release builds alike, so one installs over the other. The real
+      # key when the secret is there, else a throwaway one made here (never committed).
+      - name: Signing key
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          ks="$RUNNER_TEMP/release.keystore"
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$ks"
+            {
+              echo "KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD"
+              echo "KEY_ALIAS=$ANDROID_KEY_ALIAS"
+              echo "KEY_PASSWORD=$ANDROID_KEY_PASSWORD"
+            } >> "$GITHUB_ENV"
+          else
+            echo "no ANDROID_KEYSTORE_BASE64 secret: a throwaway key"
+            keytool -genkeypair -keystore "$ks" -storepass android -keypass android -alias androiddebugkey \
+              -keyalg RSA -keysize 2048 -validity 1 -dname "CN=CI throwaway" -noprompt
+          fi
+          echo "KEYSTORE_PATH=$ks" >> "$GITHUB_ENV"
 
       - name: Build debug APKs (mobile + tv, remote + Solo)
         working-directory: android
@@ -152,22 +171,7 @@ jobs:
           check tvSolo/debug/app-tv-solo-debug.apk com.stalkerweb.android.tv.solo
 
       # The release builds too, as release.yml makes them on a tag — so a tag
-      # never finds out first (minified, signed). Signed with the real key when
-      # the secret is there, else a throwaway one made here (never committed).
-      - name: Signing key for the release builds
-        env:
-          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
-        run: |
-          ks="$RUNNER_TEMP/release.keystore"
-          if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > "$ks"
-          else
-            echo "no KEYSTORE_B64 secret: a throwaway key"
-            keytool -genkeypair -keystore "$ks" -storepass android -keypass android -alias androiddebugkey \
-              -keyalg RSA -keysize 2048 -validity 1 -dname "CN=CI throwaway" -noprompt
-          fi
-          echo "KEYSTORE_PATH=$ks" >> "$GITHUB_ENV"
-
+      # never finds out first (minified, signed).
       - name: Build release APKs (mobile + tv, remote + Solo)
         working-directory: android
         run: gradle :app:assembleMobileRemoteRelease :app:assembleTvRemoteRelease :app:assembleMobileSoloRelease :app:assembleTvSoloRelease -PversionName=0.0.0

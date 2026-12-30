@@ -91,6 +91,10 @@ android {
             )
             signingConfig = signingConfigs.getByName("release")
         }
+        debug {
+            // CI sets KEYSTORE_PATH; without it, Android's own debug key.
+            if (System.getenv("KEYSTORE_PATH") != null) signingConfig = signingConfigs.getByName("release")
+        }
     }
 
     compileOptions {
