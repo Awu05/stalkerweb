@@ -94,8 +94,11 @@ jobs:
           node-version: '20'
 
       - name: Restore signing keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
-          echo "${{ secrets.KEYSTORE_B64 }}" | base64 -d > android/debug.keystore
+          test -n "$ANDROID_KEYSTORE_BASE64"
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
 
       # What a Solo build needs, made before Gradle (as in ci.yml): Node, checked
       # against its pinned SHA-256, and the server.
@@ -122,6 +125,11 @@ jobs:
 
       - name: Build APKs (mobile + tv, remote + Solo)
         working-directory: android
+        env:
+          KEYSTORE_PATH: ${{ runner.temp }}/release.keystore
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           VERSION="${{ needs.version.outputs.tag }}"
           VERSION_CLEAN="${VERSION#v}"
